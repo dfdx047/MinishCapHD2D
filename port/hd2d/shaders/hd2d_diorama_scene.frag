@@ -217,6 +217,10 @@ float computeTiltShiftCoC(uint kind, vec3 worldPos) {
 void main() {
     uint kind = vParams.x & 15u;
     uint matFlags = vParams.x >> 4u;
+    if ((matFlags & 512u) != 0u) {
+        /* Shadow-only perpendicular cross-fin proxy (visible ONLY in Pass A Shadow Map). */
+        discard;
+    }
     ivec2 p = ivec2(floor(vUv));
     vec3 albedo = vec3(0.0);
     float alpha = 1.0;

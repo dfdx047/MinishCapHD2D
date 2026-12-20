@@ -66,7 +66,7 @@ T ReadOr(const nlohmann::json& j, const char* key, T defVal) {
 
 void SanitizeConfig(Hd2dConfig* cfg) {
     if (cfg->render_mode < 0 || cfg->render_mode >= HD2D_MODE_COUNT) {
-        cfg->render_mode = HD2D_MODE_DIORAMA;
+        cfg->render_mode = HD2D_MODE_MIRAGE;
     }
     cfg->split_pos = ClampF(cfg->split_pos, 0.05f, 0.95f);
     if (cfg->preset < 0 || cfg->preset >= HD2D_PRESET_COUNT) {
@@ -123,7 +123,7 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
         return;
     }
     cfg->enabled = false;
-    cfg->render_mode = HD2D_MODE_DIORAMA;
+    cfg->render_mode = HD2D_MODE_MIRAGE;
     cfg->split_screen = false;
     cfg->split_pos = 0.50f;
 #if defined(__ANDROID__)
@@ -133,18 +133,21 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
 #endif
     cfg->debug_view = HD2D_DEBUG_FINAL;
 
-    /* 2.5D Telephoto Pop-Up Diorama defaults calibrated to DOCS/refs/diorama/ */
-    cfg->diorama_pitch_deg = 65.0f;
+    /* Diorama Mirage (Pokemon Style) defaults calibrated to DOCS/refs/diorama/:
+     * Continuous telephoto plane (FOV 20, pitch 64 = 26 deg tilt), invisible 3D
+     * shadow-only casters (sun 340 deg / 34 deg elev -> long soft diagonal shadows),
+     * airy daylight Sun Bloom, filmic daylight grading, and creamy Tilt-Shift DoF. */
+    cfg->diorama_pitch_deg = 64.0f;
     cfg->diorama_fov_deg = 20.0f;
     cfg->diorama_zoom = 1.00f;
-    cfg->diorama_height_scale = 1.00f;
-    cfg->diorama_sun_azimuth = 325.0f;
-    cfg->diorama_sun_elevation = 42.0f;
-    cfg->diorama_shadow_strength = 0.72f;
-    cfg->diorama_shadow_softness = 1.15f;
-    cfg->diorama_dof_strength = 0.90f;
-    cfg->diorama_focus_band = 0.20f;
-    cfg->diorama_sun_bloom = 0.56f;
+    cfg->diorama_height_scale = 1.05f;
+    cfg->diorama_sun_azimuth = 340.0f;
+    cfg->diorama_sun_elevation = 34.0f;
+    cfg->diorama_shadow_strength = 0.80f;
+    cfg->diorama_shadow_softness = 1.65f;
+    cfg->diorama_dof_strength = 1.10f;
+    cfg->diorama_focus_band = 0.22f;
+    cfg->diorama_sun_bloom = 0.72f;
     cfg->diorama_wall_fade = false;
 
     /* Surface Renewal & 2D Flat defaults */
@@ -174,7 +177,7 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
 
     cfg->bloom_enabled = true;
     cfg->bloom_intensity = 0.55f;
-    cfg->color_grading = 0.65f;
+    cfg->color_grading = 0.90f;
     cfg->vignette_intensity = 0.85f;
     cfg->tilt_shift_enabled = false;
     cfg->tilt_shift_strength = 0.30f;
@@ -259,9 +262,11 @@ extern "C" void Hd2d_Config_Load(void) {
     }
     const char* envMode = std::getenv("TMC_HD2D_MODE");
     if (envMode && envMode[0]) {
-        if (std::strcmp(envMode, "diorama") == 0) {
+        if (std::strcmp(envMode, "mirage") == 0) {
+            sCfg.render_mode = HD2D_MODE_MIRAGE;
+        } else if (std::strcmp(envMode, "diorama") == 0 || std::strcmp(envMode, "extruded") == 0) {
             sCfg.render_mode = HD2D_MODE_DIORAMA;
-        } else if (std::strcmp(envMode, "flat") == 0) {
+        } else if (std::strcmp(envMode, "flat") == 0 || std::strcmp(envMode, "2d") == 0) {
             sCfg.render_mode = HD2D_MODE_FLAT_2D;
         } else if (std::strcmp(envMode, "orig") == 0 || std::strcmp(envMode, "original") == 0) {
             sCfg.render_mode = HD2D_MODE_ORIGINAL;
@@ -368,14 +373,16 @@ extern "C" Hd2dConfig* Hd2d_Config_GetMutable(void) {
 
 extern "C" const char* Hd2d_RenderMode_Name(int mode) {
     switch (mode) {
+        case HD2D_MODE_MIRAGE:
+            return "Diorama Mirage (Pokemon Style)";
         case HD2D_MODE_DIORAMA:
-            return "2.5D Diorama (Default)";
+            return "Diorama Extruded";
         case HD2D_MODE_FLAT_2D:
             return "2D Flat HD-2D";
         case HD2D_MODE_ORIGINAL:
             return "Original";
         default:
-            return "2.5D Diorama (Default)";
+            return "Diorama Mirage (Pokemon Style)";
     }
 }
 

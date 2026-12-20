@@ -912,16 +912,20 @@ extern "C" void Port_HD2D_Toggle(void) {
     Hd2dConfig* cfg = Hd2d_Config_GetMutable();
     cfg->enabled = !cfg->enabled;
     if (cfg->enabled && cfg->render_mode == HD2D_MODE_ORIGINAL) {
-        cfg->render_mode = HD2D_MODE_DIORAMA;
+        cfg->render_mode = HD2D_MODE_MIRAGE;
     }
     Hd2d_Config_Save();
     if (cfg->enabled) {
         Hd2d_World_ResetSmoothing();
         Hd2d_Particles_Reset();
     }
-    Port_DebugMenu_ToastFromExternal(
-        cfg->enabled ? (cfg->render_mode == HD2D_MODE_DIORAMA ? "HD-2D: 2.5D Diorama ON" : "HD-2D: 2D Flat ON")
-                     : "HD-2D Remaster: OFF (Original)");
+    const char* msg = "HD-2D Remaster: OFF (Original)";
+    if (cfg->enabled) {
+        if (cfg->render_mode == HD2D_MODE_MIRAGE) msg = "HD-2D: Diorama Mirage ON";
+        else if (cfg->render_mode == HD2D_MODE_DIORAMA) msg = "HD-2D: Diorama Extruded ON";
+        else msg = "HD-2D: 2D Flat ON";
+    }
+    Port_DebugMenu_ToastFromExternal(msg);
 }
 
 extern "C" bool Port_HD2D_IsEnabled(void) {
@@ -1107,10 +1111,10 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
     }
 
     /* =========================================================================
-     * 2.5D DIORAMA MODE (3D perspective, extruded room, billboards, 3D shadow
-     * map, sun bloom, 2-pass tilt-shift DoF + 100% pure 2D HudColor overlay)
+     * 2.5D DIORAMA MIRAGE (Pokemon Style) & EXTRUDED MODE
      * ========================================================================= */
-    if (cfg->render_mode == HD2D_MODE_DIORAMA && cfg->debug_view == HD2D_DEBUG_FINAL && Hd2d_Diorama_IsApplicable()) {
+    if ((cfg->render_mode == HD2D_MODE_MIRAGE || cfg->render_mode == HD2D_MODE_DIORAMA) &&
+        cfg->debug_view == HD2D_DEBUG_FINAL && Hd2d_Diorama_IsApplicable()) {
         Hd2dDioramaSharedGpu shared{};
         shared.dev = sGpu.dev;
         shared.swap_fmt = sGpu.swap_fmt;
@@ -1122,8 +1126,9 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
         shared.sampler_nearest = sGpu.sampler_nearest;
         shared.sampler_linear = sGpu.sampler_linear;
 
-        if (Hd2d_Diorama_Render(cmd, shared, swap_tex, swap_w, swap_h, original_tex, sGpu.hud_color, sGpu.occ_tex,
-                                sGpu.particle_vb, particleVerts, logW, logH, &sWorld, cfg)) {
+        if (Hd2d_Diorama_Render(cmd, shared, swap_tex, swap_w, swap_h, original_tex, sGpu.world_color,
+                                sGpu.world_meta, sGpu.mat_tex, sGpu.hud_color, sGpu.occ_tex, sGpu.particle_vb,
+                                particleVerts, logW, logH, &sWorld, cfg)) {
             sTelemetry.diorama_active = true;
             return true;
         }

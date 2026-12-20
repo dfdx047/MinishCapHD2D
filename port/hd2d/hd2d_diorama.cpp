@@ -67,6 +67,12 @@ static const unsigned char kDioramaSceneVertSpv[] = {
 static const unsigned char kDioramaSceneFragSpv[] = {
 #include "hd2d_diorama_scene.frag.spv.h"
 };
+static const unsigned char kMirageSceneVertSpv[] = {
+#include "hd2d_mirage_scene.vert.spv.h"
+};
+static const unsigned char kMirageSceneFragSpv[] = {
+#include "hd2d_mirage_scene.frag.spv.h"
+};
 static const unsigned char kDioramaBloomPreFragSpv[] = {
 #include "hd2d_diorama_bloom_pre.frag.spv.h"
 };
@@ -199,6 +205,24 @@ struct DioramaCamUbo {
     float lightMvp[16];
 };
 
+struct MirageCamUbo {
+    float camMvp[16];
+};
+
+struct MirageSceneUbo {
+    float lightMvp[16];
+    float sunDirAndShadow[4];
+    float sunColorAndSoft[4];
+    float ambientAndBiome[4];
+    float shadowTintAndAO[4];
+    float focusAndDof[4];
+    float scrollAndTime[4];
+    float roomAndMaxH[4];
+    float occInfoAndWater[4];
+    float screenAndScene[4];
+    float extraFlags[4];
+};
+
 struct DioramaSceneUbo {
     float camAndFade[4];
     float fadeParams[4];
@@ -258,6 +282,8 @@ struct DioramaState {
     SDL_GPUShader* fs_shadow = nullptr;
     SDL_GPUShader* vs_scene = nullptr;
     SDL_GPUShader* fs_scene = nullptr;
+    SDL_GPUShader* vs_mirage = nullptr;
+    SDL_GPUShader* fs_mirage = nullptr;
     SDL_GPUShader* fs_bloom_pre = nullptr;
     SDL_GPUShader* fs_dof = nullptr;
     SDL_GPUShader* fs_comp = nullptr;
@@ -265,18 +291,20 @@ struct DioramaState {
     SDL_GPUGraphicsPipeline* pipe_shadow = nullptr;
     SDL_GPUGraphicsPipeline* pipe_scene = nullptr;
     SDL_GPUGraphicsPipeline* pipe_sprite = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_mirage = nullptr;
     SDL_GPUGraphicsPipeline* pipe_bloom_pre = nullptr;
     SDL_GPUGraphicsPipeline* pipe_dof = nullptr;
     SDL_GPUGraphicsPipeline* pipe_comp = nullptr;
 
     SDL_GPUSampler* sampler_shadow = nullptr;
 
-    /* Live GBA GPU decode textures (VRAM, bottom+top maps, 512 palette, BG3/fg, prop masks). */
+    /* Live GBA GPU decode textures (VRAM, bottom+top maps, 512 palette, BG3/fg, prop masks, virtual height). */
     SDL_GPUTexture* vram_tex = nullptr;
     SDL_GPUTexture* map_tex = nullptr;
     SDL_GPUTexture* pal_tex = nullptr;
     SDL_GPUTexture* bgaux_tex = nullptr;
     SDL_GPUTexture* mask_tex = nullptr;
+    SDL_GPUTexture* height_tex = nullptr;
 
     SDL_GPUBuffer* vert_buf = nullptr;
     SDL_GPUTransferBuffer* xfer_dyn = nullptr;
@@ -308,6 +336,8 @@ struct DioramaState {
     float last_pitch_rad = -1.0f;
     int settle_frames = 0;
     Uint8 mask_pixels[256 * 256];
+    Uint8 height_pixels[128 * 128];
+    float max_virtual_height = 36.0f;
     int prop_count = 0;
     DioramaVert dyn_verts[kMaxDynVerts];
     uint32_t bgaux_pixels[MODE1_GBA_WIDTH * 480];
@@ -886,7 +916,9 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad) {
     };
 
     /* Erect Pop-Up Card helper: stands crisp 1:1 Capcom pixel art upright at ~56 deg
-     * from zAnchor (h0..h1 in GBA pixels along popDy/popDz) casting real 3D shadows! */
+     * from zAnchor (h0..h1 in GBA pixels along popDy/popDz) PLUS an invisible
+     * perpendicular north-south shadow cross-fin (matFlags |= 512u) so trees & bushes
+     * cast full volumetric shadows from ANY sun azimuth (including near East/West)! */
     auto popUpCard = [&](int x, int y, bool topLayer, float zAnchor, float hBot, float hTop, Uint32 mask,
                          Uint32 mflags) {
         const float x0 = x * 16.0f, x1 = x0 + 16.0f;
@@ -895,6 +927,16 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad) {
         const float c[4][3] = { { x0, yTop, zTop }, { x1, yTop, zTop }, { x0, yBot, zBot }, { x1, yBot, zBot } };
         EmitQuad(sD.map_verts, kMaxMapVerts, n, c, kNormPopUp, x0, y * 16.0f, x1, y * 16.0f + 16.0f,
                  ((mflags | 128u) << 4), topLayer ? 128u : 0u, topLayer ? tChar : bChar,
+                 (topLayer ? t8 : b8) | (mask << 8));
+
+        /* Shadow-only perpendicular cross-fin (rendered ONLY in Pass A Shadow Map!). */
+        const float xc = x0 + 8.0f;
+        const float zMid = 0.5f * (zBot + zTop);
+        const float finHalfZ = 7.5f * zScale;
+        const float cf[4][3] = { { xc, yTop, zMid - finHalfZ }, { xc, yTop, zMid + finHalfZ },
+                                 { xc, yBot, zMid - finHalfZ }, { xc, yBot, zMid + finHalfZ } };
+        EmitQuad(sD.map_verts, kMaxMapVerts, n, cf, kNormEast, x0, y * 16.0f, x1, y * 16.0f + 16.0f,
+                 ((mflags | 128u | 512u) << 4), topLayer ? 128u : 0u, topLayer ? tChar : bChar,
                  (topLayer ? t8 : b8) | (mask << 8));
     };
 
@@ -1315,6 +1357,51 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad) {
         }
     }
 
+    /* Build smooth 128x128 VirtualHeightTex for Diorama Mirage mode:
+     * Ground = 0 (receives full long 3D shadows), bushes/props = ~14.5px,
+     * houses/walls = hmap, pine/broadleaf trees = ~28px. Two passes of 3x3
+     * blur + LINEAR GPU sampling guarantee zero 16px grid steps! */
+    const float maxH = std::max(32.0f, 36.0f * heightScale);
+    sD.max_virtual_height = maxH;
+    static float rawHf[128 * 128], tmpHf[128 * 128];
+    for (int hy = 0; hy < 128; ++hy) {
+        const int ty = std::clamp((hy * H) / 128, 0, std::max(0, H - 1));
+        for (int hx = 0; hx < 128; ++hx) {
+            const int tx = std::clamp((hx * W) / 128, 0, std::max(0, W - 1));
+            const int t = ty * 64 + tx;
+            float vh = 0.0f;
+            if (kind[t] == 2 || kind[t] == 4) {
+                vh = hmap[t];
+            } else if (kind[t] == 5) {
+                vh = 28.0f * heightScale;
+            } else if (kind[t] == 6 || kind[t] == 1) {
+                vh = 14.5f * heightScale;
+            } else if (kind[t] == 0 && Cover(tx, ty) > 0 && outdoors && Foliage(tx, ty)) {
+                vh = 24.0f * heightScale;
+            }
+            rawHf[hy * 128 + hx] = std::clamp(vh / maxH, 0.0f, 1.0f);
+        }
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int y = 0; y < 128; ++y) {
+            for (int x = 0; x < 128; ++x) {
+                const int xm = std::max(0, x - 1), xp = std::min(127, x + 1);
+                tmpHf[y * 128 + x] =
+                    (rawHf[y * 128 + xm] + rawHf[y * 128 + x] * 2.0f + rawHf[y * 128 + xp]) * 0.25f;
+            }
+        }
+        for (int y = 0; y < 128; ++y) {
+            const int ym = std::max(0, y - 1), yp = std::min(127, y + 1);
+            for (int x = 0; x < 128; ++x) {
+                rawHf[y * 128 + x] =
+                    (tmpHf[ym * 128 + x] + tmpHf[y * 128 + x] * 2.0f + tmpHf[yp * 128 + x]) * 0.25f;
+            }
+        }
+    }
+    for (int i = 0; i < 128 * 128; ++i) {
+        sD.height_pixels[i] = (Uint8)std::clamp((int)(rawHf[i] * 255.0f + 0.5f), 0, 255);
+    }
+
     sD.map_vert_count = n;
 }
 
@@ -1455,6 +1542,10 @@ bool EnsureInit(const Hd2dDioramaSharedGpu& sh) {
                              "diorama_scene.vert");
     sD.fs_scene = MakeShader(dev, kDioramaSceneFragSpv, sizeof(kDioramaSceneFragSpv), SDL_GPU_SHADERSTAGE_FRAGMENT, 7,
                              2, "diorama_scene.frag");
+    sD.vs_mirage = MakeShader(dev, kMirageSceneVertSpv, sizeof(kMirageSceneVertSpv), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1,
+                              "mirage_scene.vert");
+    sD.fs_mirage = MakeShader(dev, kMirageSceneFragSpv, sizeof(kMirageSceneFragSpv), SDL_GPU_SHADERSTAGE_FRAGMENT, 5,
+                              2, "mirage_scene.frag");
     sD.fs_bloom_pre = MakeShader(dev, kDioramaBloomPreFragSpv, sizeof(kDioramaBloomPreFragSpv),
                                  SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1, "diorama_bloom_pre.frag");
     sD.fs_dof = MakeShader(dev, kDioramaDofFragSpv, sizeof(kDioramaDofFragSpv), SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1,
@@ -1462,8 +1553,8 @@ bool EnsureInit(const Hd2dDioramaSharedGpu& sh) {
     sD.fs_comp = MakeShader(dev, kDioramaCompFragSpv, sizeof(kDioramaCompFragSpv), SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 1,
                             "diorama_comp.frag");
 
-    if (!sD.vs_shadow || !sD.fs_shadow || !sD.vs_scene || !sD.fs_scene || !sD.fs_bloom_pre || !sD.fs_dof ||
-        !sD.fs_comp) {
+    if (!sD.vs_shadow || !sD.fs_shadow || !sD.vs_scene || !sD.fs_scene || !sD.vs_mirage || !sD.fs_mirage ||
+        !sD.fs_bloom_pre || !sD.fs_dof || !sD.fs_comp) {
         Hd2d_Diorama_Shutdown(dev);
         sD.init_tried = true;
         return false;
@@ -1531,6 +1622,25 @@ bool EnsureInit(const Hd2dDioramaSharedGpu& sh) {
         sD.pipe_sprite = SDL_CreateGPUGraphicsPipeline(dev, &pci);
     }
 
+    /* 2b. Diorama Mirage continuous single-quad scene pipeline (no depth target needed!). */
+    {
+        SDL_GPUColorTargetDescription ctd{};
+        ctd.format = sh.hdr_fmt;
+        SDL_GPUGraphicsPipelineCreateInfo pci{};
+        pci.vertex_shader = sD.vs_mirage;
+        pci.fragment_shader = sD.fs_mirage;
+        pci.vertex_input_state.vertex_buffer_descriptions = &vbd;
+        pci.vertex_input_state.num_vertex_buffers = 1;
+        pci.vertex_input_state.vertex_attributes = attrs;
+        pci.vertex_input_state.num_vertex_attributes = 4;
+        pci.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pci.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        pci.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pci.target_info.num_color_targets = 1;
+        pci.target_info.color_target_descriptions = &ctd;
+        sD.pipe_mirage = SDL_CreateGPUGraphicsPipeline(dev, &pci);
+    }
+
     /* 3. Fullscreen post-processing pipelines (Bloom prefilter, DoF, Final Composite). */
     auto makeQuad = [&](SDL_GPUShader* fs, SDL_GPUTextureFormat fmt) -> SDL_GPUGraphicsPipeline* {
         SDL_GPUColorTargetDescription ctd{};
@@ -1559,12 +1669,13 @@ bool EnsureInit(const Hd2dDioramaSharedGpu& sh) {
         sD.sampler_shadow = SDL_CreateGPUSampler(dev, &sci);
     }
 
-    /* Live GBA decode textures. */
+    /* Live GBA decode + Mirage VirtualHeightTex textures. */
     sD.vram_tex = MakeTex(dev, 256, 384, SDL_GPU_TEXTUREFORMAT_R8_UINT, samp);
     sD.map_tex = MakeTex(dev, 128, 256, SDL_GPU_TEXTUREFORMAT_R16_UINT, samp);
     sD.pal_tex = MakeTex(dev, 512, 1, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, samp);
     sD.bgaux_tex = MakeTex(dev, MODE1_GBA_WIDTH, 480, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, samp);
     sD.mask_tex = MakeTex(dev, 256, 256, SDL_GPU_TEXTUREFORMAT_R8_UNORM, samp);
+    sD.height_tex = MakeTex(dev, 128, 128, SDL_GPU_TEXTUREFORMAT_R8_UNORM, samp);
 
     {
         SDL_GPUBufferCreateInfo bci{};
@@ -1577,13 +1688,13 @@ bool EnsureInit(const Hd2dDioramaSharedGpu& sh) {
         tci.size = kVramBytes + 2 * kMapBytes + kPalBytes + kBgAuxBytes + (Uint32)(kMaxDynVerts * sizeof(DioramaVert));
         sD.xfer_dyn = SDL_CreateGPUTransferBuffer(dev, &tci);
 
-        tci.size = (Uint32)(sizeof(sD.map_verts) + sizeof(sD.mask_pixels));
+        tci.size = (Uint32)(sizeof(sD.map_verts) + sizeof(sD.mask_pixels) + sizeof(sD.height_pixels));
         sD.xfer_map = SDL_CreateGPUTransferBuffer(dev, &tci);
     }
 
-    if (!sD.pipe_shadow || !sD.pipe_scene || !sD.pipe_sprite || !sD.pipe_bloom_pre || !sD.pipe_dof || !sD.pipe_comp ||
-        !sD.sampler_shadow || !sD.vram_tex || !sD.map_tex || !sD.pal_tex || !sD.bgaux_tex || !sD.mask_tex ||
-        !sD.vert_buf || !sD.xfer_dyn || !sD.xfer_map) {
+    if (!sD.pipe_shadow || !sD.pipe_scene || !sD.pipe_sprite || !sD.pipe_mirage || !sD.pipe_bloom_pre || !sD.pipe_dof ||
+        !sD.pipe_comp || !sD.sampler_shadow || !sD.vram_tex || !sD.map_tex || !sD.pal_tex || !sD.bgaux_tex ||
+        !sD.mask_tex || !sD.height_tex || !sD.vert_buf || !sD.xfer_dyn || !sD.xfer_map) {
         Hd2d_Diorama_Shutdown(dev);
         sD.init_tried = true;
         return false;
@@ -1687,6 +1798,7 @@ void Hd2d_Diorama_Shutdown(SDL_GPUDevice* dev) {
         RelTex(dev, sD.pal_tex);
         RelTex(dev, sD.bgaux_tex);
         RelTex(dev, sD.mask_tex);
+        RelTex(dev, sD.height_tex);
         if (sD.vert_buf) { SDL_ReleaseGPUBuffer(dev, sD.vert_buf); sD.vert_buf = nullptr; }
         if (sD.xfer_dyn) { SDL_ReleaseGPUTransferBuffer(dev, sD.xfer_dyn); sD.xfer_dyn = nullptr; }
         if (sD.xfer_map) { SDL_ReleaseGPUTransferBuffer(dev, sD.xfer_map); sD.xfer_map = nullptr; }
@@ -1697,9 +1809,10 @@ void Hd2d_Diorama_Shutdown(SDL_GPUDevice* dev) {
         auto relS = [dev](SDL_GPUShader*& s) {
             if (s) { SDL_ReleaseGPUShader(dev, s); s = nullptr; }
         };
-        relP(sD.pipe_shadow); relP(sD.pipe_scene); relP(sD.pipe_sprite);
+        relP(sD.pipe_shadow); relP(sD.pipe_scene); relP(sD.pipe_sprite); relP(sD.pipe_mirage);
         relP(sD.pipe_bloom_pre); relP(sD.pipe_dof); relP(sD.pipe_comp);
         relS(sD.vs_shadow); relS(sD.fs_shadow); relS(sD.vs_scene); relS(sD.fs_scene);
+        relS(sD.vs_mirage); relS(sD.fs_mirage);
         relS(sD.fs_bloom_pre); relS(sD.fs_dof); relS(sD.fs_comp);
     }
     sD.dev = nullptr;
@@ -1710,13 +1823,15 @@ void Hd2d_Diorama_Shutdown(SDL_GPUDevice* dev) {
 }
 
 bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& sh, SDL_GPUTexture* swap_tex,
-                         int swap_w, int swap_h, SDL_GPUTexture* original_tex, SDL_GPUTexture* hud_color,
+                         int swap_w, int swap_h, SDL_GPUTexture* original_tex, SDL_GPUTexture* world_color,
+                         SDL_GPUTexture* world_meta, SDL_GPUTexture* mat_tex, SDL_GPUTexture* hud_color,
                          SDL_GPUTexture* occ_tex, SDL_GPUBuffer* particle_vb, int particle_verts, int log_w, int log_h,
                          const Hd2dWorldSnapshot* world, const Hd2dConfig* cfg) {
     if (!EnsureInit(sh) || !EnsureTargets(sh, swap_w, swap_h, cfg->preset)) {
         return false;
     }
 
+    const bool mirageMode = (cfg->render_mode == HD2D_MODE_MIRAGE) && world_color && world_meta && mat_tex;
     const int viewW = Port_Widescreen_EffectiveViewWidth();
     const float scrollX = (float)(gRoomControls.scroll_x - gRoomControls.origin_x);
     const float scrollY = (float)(gRoomControls.scroll_y - gRoomControls.origin_y);
@@ -1732,7 +1847,20 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     const float sinPitch = std::max(0.35f, std::sin(pitchRad));
     const float zScale = 1.0f / sinPitch;
 
-    /* 1. Rebuild static room mesh when room, height scale, or camera pitch/zScale changes. */
+    /* Compute sun direction early so Mirage OBJ shadow proxies can face the sun
+     * horizontally and cast 100% full-width character shadows at ANY sun azimuth! */
+    const float azRad = cfg->diorama_sun_azimuth * kPi / 180.0f;
+    const float elRad = cfg->diorama_sun_elevation * kPi / 180.0f;
+    const float sunDir[3] = {
+        std::cos(elRad) * std::cos(azRad),
+        std::sin(elRad),
+        std::cos(elRad) * std::sin(azRad),
+    };
+    const float sunRightLen = std::max(1e-4f, std::sqrt(sunDir[0] * sunDir[0] + sunDir[2] * sunDir[2]));
+    const float sunRightX = -sunDir[2] / sunRightLen;
+    const float sunRightZ = sunDir[0] / sunRightLen;
+
+    /* 1. Rebuild static room mesh + smooth VirtualHeightTex when room or pitch changes. */
     const Uint64 key = ComputeMapKey();
     bool mapDirty = (key != sD.map_key) || (std::fabs(hScale - sD.last_height_scale) > 0.005f) ||
                     (std::fabs(zScale - sD.last_z_scale) > 0.002f) ||
@@ -1750,7 +1878,8 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         sD.last_pitch_rad = pitchRad;
     }
 
-    /* 2. Build dynamic OBJ billboards (erect 1:1 height Pop-Up cards matching trees/bushes). */
+    /* 2. Build dynamic OBJ billboards (sun-facing full-width shadow proxies in Mirage
+     * mode; erect 1:1 height Pop-Up cards in Extruded mode). */
     const float camUpY = std::cos(pitchRad);
     const float camUpZ = -std::sin(pitchRad);
     const float cardTilt = std::clamp(pitchRad * 0.86f, 44.0f * kPi / 180.0f, 64.0f * kPi / 180.0f);
@@ -1766,6 +1895,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     for (int i = 127; i >= 0; --i) {
         const PortVoxelOamTag tag = gPortVoxelOamTags[i];
         if (tag.kind == PORT_VOXEL_OAM_HUD) continue;
+        if (mirageMode && tag.kind == PORT_VOXEL_OAM_DECAL) continue; /* decals don't cast 3D shadows */
         ObjRect o;
         if (!DecodeObj(i, obj1d, o)) continue;
         if (tag.parked) {
@@ -1786,6 +1916,23 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
             const float d[4][3] = { { x0, y, z0 }, { x1, y, z0 }, { x0, y, z1 }, { x1, y, z1 } };
             std::memcpy(c, d, sizeof(c));
             norm = flatNorm;
+        } else if (mirageMode) {
+            /* Mirage shadow-only upright billboard facing the sun horizontally ->
+             * Link, Zelda, NPCs & enemies cast crisp, full-width shadows from ANY azimuth! */
+            const int foot = std::max<int>(tag.groundY, sy1);
+            const float cx = 0.5f * (x0 + x1);
+            const float halfW = 0.5f * (float)o.w;
+            const float footZ = (foot + scrollY) * zScale;
+            const float footY = elev + 0.35f;
+            const float h0 = (float)(foot - sy0) * 1.10f * hScale;
+            const float h1 = (float)(foot - sy1) * 1.10f * hScale;
+            const float dx = sunRightX * halfW;
+            const float dz = sunRightZ * halfW * zScale;
+            const float d[4][3] = { { cx - dx, footY + h0, footZ - dz },
+                                    { cx + dx, footY + h0, footZ + dz },
+                                    { cx - dx, footY + h1, footZ - dz },
+                                    { cx + dx, footY + h1, footZ + dz } };
+            std::memcpy(c, d, sizeof(c));
         } else {
             const int foot = std::max<int>(tag.groundY, sy1);
             const float footZ = (foot + scrollY) * zScale, footY = elev + 0.45f;
@@ -1800,9 +1947,20 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     }
     const int spriteVerts = dynN;
 
-    /* Backdrop BG3 (skies / clouds / far mountains behind outdoor horizon). */
+    /* Single continuous Mirage quad (2 triangles = 6 vertices, ZERO 16px tile cuts!). */
+    const int mirageFirstVert = dynN;
+    if (mirageMode) {
+        const float mx0 = scrollX, mx1 = scrollX + (float)log_w;
+        const float mz0 = scrollY * zScale, mz1 = (scrollY + (float)log_h) * zScale;
+        const float mc[4][3] = { { mx0, 0.0f, mz0 }, { mx1, 0.0f, mz0 }, { mx0, 0.0f, mz1 }, { mx1, 0.0f, mz1 } };
+        EmitQuad(sD.dyn_verts, kMaxDynVerts, dynN, mc, flatNorm, 0.0f, 0.0f, 1.0f, 1.0f, 3u, 0u, 0u, 0u);
+    }
+    const int mirageVertCount = dynN - mirageFirstVert;
+
+    /* Backdrop BG3 (skies / clouds / far mountains behind outdoor horizon — Extruded mode). */
     bool hasBack = false;
-    {
+    const int backFirstVert = dynN;
+    if (!mirageMode) {
         const void* bgs[4] = { nullptr, &gScreen.bg1, &gScreen.bg2, nullptr };
         auto pkey = [](int i) { return (gIoMem[8 + i * 2] & 3) * 4 + i; };
         const int bottomBg = LayerBg(gMapBottom.bgSettings);
@@ -1887,6 +2045,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         if (m) {
             std::memcpy(m, sD.map_verts, (size_t)sD.map_vert_count * sizeof(DioramaVert));
             std::memcpy(m + sizeof(sD.map_verts), sD.mask_pixels, sizeof(sD.mask_pixels));
+            std::memcpy(m + sizeof(sD.map_verts) + sizeof(sD.mask_pixels), sD.height_pixels, sizeof(sD.height_pixels));
             SDL_UnmapGPUTransferBuffer(sh.dev, sD.xfer_map);
             if (sD.map_vert_count > 0) {
                 SDL_GPUTransferBufferLocation msrc{ sD.xfer_map, 0 };
@@ -1900,27 +2059,33 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
             SDL_GPUTextureRegion kdst{};
             kdst.texture = sD.mask_tex; kdst.w = 256; kdst.h = 256; kdst.d = 1;
             SDL_UploadToGPUTexture(cp, &ksrc, &kdst, false);
+
+            SDL_GPUTextureTransferInfo hsrc{};
+            hsrc.transfer_buffer = sD.xfer_map;
+            hsrc.offset = (Uint32)(sizeof(sD.map_verts) + sizeof(sD.mask_pixels));
+            hsrc.pixels_per_row = 128; hsrc.rows_per_layer = 128;
+            SDL_GPUTextureRegion hdst{};
+            hdst.texture = sD.height_tex; hdst.w = 128; hdst.h = 128; hdst.d = 1;
+            SDL_UploadToGPUTexture(cp, &hsrc, &hdst, false);
         }
     }
     SDL_EndGPUCopyPass(cp);
 
     /* 4. Telephoto Camera & Texel-Snapped Orthographic Sun Shadow Matrix. */
     const float fovRad = cfg->diorama_fov_deg * kPi / 180.0f;
-    const float target3[3] = { scrollX + viewW * 0.5f, 0.0f, (scrollY + 80.0f) * zScale };
-    const float camDist = (80.0f / std::max(0.5f, cfg->diorama_zoom)) / std::tan(fovRad * 0.5f);
+    const float target3[3] = { scrollX + (mirageMode ? (float)log_w : (float)viewW) * 0.5f, 0.0f,
+                               (scrollY + 80.0f) * zScale };
+    /* In Mirage mode, subtly tighten zoom by exact perspective-trapezoid guard
+     * (1 + cot(pitch)*tan(fov/2)) so all 4 screen corners stay 100% inside the
+     * continuous WorldColor quad (ZERO black corner triangles at any pitch/FOV!). */
+    const float mirageGuard =
+        mirageMode ? (1.0f + (std::cos(pitchRad) / sinPitch) * std::tan(fovRad * 0.5f) + 0.008f) : 1.0f;
+    const float camDist = (80.0f / (std::max(0.5f, cfg->diorama_zoom) * mirageGuard)) / std::tan(fovRad * 0.5f);
     const float eye[3] = { target3[0], camDist * std::sin(pitchRad), target3[2] + camDist * std::cos(pitchRad) };
     const float upYAxis[3] = { 0.0f, 1.0f, 0.0f };
 
     const Mat4 camMvp = Mul(Perspective(fovRad, (float)sD.scene_w / (float)std::max(1, sD.scene_h), 40.0f, 4000.0f),
                             LookAt(eye, target3, upYAxis));
-
-    const float azRad = cfg->diorama_sun_azimuth * kPi / 180.0f;
-    const float elRad = cfg->diorama_sun_elevation * kPi / 180.0f;
-    const float sunDir[3] = {
-        std::cos(elRad) * std::cos(azRad),
-        std::sin(elRad),
-        std::cos(elRad) * std::sin(azRad),
-    };
 
     /* Snap light frustum center to shadow-map texel grid to eliminate shadow edge shimmer! */
     constexpr float kShadowHalfExtent = 280.0f;
@@ -1985,9 +2150,124 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     }
 
     /* =========================================================================
-     * PASS B: 3D Diorama Lit Scene (RGBA16F + Depth; Tilt-Shift CoC in .a)
+     * PASS B: Diorama Mirage (Single Continuous Quad) OR Extruded 3D Scene
      * ========================================================================= */
-    {
+    if (mirageMode && mirageVertCount > 0) {
+        SDL_GPUColorTargetInfo ct{};
+        ct.texture = sD.scene_tex;
+        ct.clear_color = { 0.0f, 0.0f, 0.0f, 0.0f };
+        ct.load_op = SDL_GPU_LOADOP_CLEAR;
+        ct.store_op = SDL_GPU_STOREOP_STORE;
+
+        const bool isOutdoor = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
+        const float biomeShadowMul = isOutdoor ? 1.0f : (world->biome == HD2D_BIOME_INTERIOR ? 0.65f : 0.45f);
+        const float ambMul = cfg->ambient_intensity;
+
+        MirageSceneUbo mu{};
+        std::memcpy(mu.lightMvp, lightMvp.m, sizeof(mu.lightMvp));
+        mu.sunDirAndShadow[0] = sunDir[0];
+        mu.sunDirAndShadow[1] = sunDir[1];
+        mu.sunDirAndShadow[2] = sunDir[2];
+        mu.sunDirAndShadow[3] = cfg->diorama_shadow_strength * biomeShadowMul;
+
+        if (isOutdoor && !world->is_twilight_area) {
+            /* Bright airy sunlit daylight x cool slate-blue cast shadows (Pokemon reference). */
+            mu.sunColorAndSoft[0] = 0.56f * ambMul;
+            mu.sunColorAndSoft[1] = 0.53f * ambMul;
+            mu.sunColorAndSoft[2] = 0.46f * ambMul;
+            mu.ambientAndBiome[0] = world->ambient_rgb[0] * 0.90f * ambMul;
+            mu.ambientAndBiome[1] = world->ambient_rgb[1] * 0.92f * ambMul;
+            mu.ambientAndBiome[2] = world->ambient_rgb[2] * 0.96f * ambMul;
+            mu.shadowTintAndAO[0] = 0.42f;
+            mu.shadowTintAndAO[1] = 0.52f;
+            mu.shadowTintAndAO[2] = 0.74f;
+        } else {
+            mu.sunColorAndSoft[0] = world->sun_rgb[0] * 1.25f * ambMul;
+            mu.sunColorAndSoft[1] = world->sun_rgb[1] * 1.25f * ambMul;
+            mu.sunColorAndSoft[2] = world->sun_rgb[2] * 1.25f * ambMul;
+            mu.ambientAndBiome[0] = world->ambient_rgb[0] * ambMul;
+            mu.ambientAndBiome[1] = world->ambient_rgb[1] * ambMul;
+            mu.ambientAndBiome[2] = world->ambient_rgb[2] * ambMul;
+            mu.shadowTintAndAO[0] = world->shadow_tint[0];
+            mu.shadowTintAndAO[1] = world->shadow_tint[1];
+            mu.shadowTintAndAO[2] = world->shadow_tint[2];
+        }
+        mu.sunColorAndSoft[3] = cfg->diorama_shadow_softness;
+        mu.ambientAndBiome[3] = (float)world->biome;
+        mu.shadowTintAndAO[3] = cfg->surface_renewal_enabled ? cfg->contact_ao_strength : 0.0f;
+
+        /* Project Link's world position into screen Y [0..1] for Tilt-Shift focal center. */
+        float focusScreenY = 0.52f;
+        if (world->player_valid) {
+            const float px = (float)(gPlayerEntity.base.x.HALF.HI - gRoomControls.origin_x);
+            const float pz = (float)(gPlayerEntity.base.y.HALF.HI - gRoomControls.origin_y) * zScale;
+            const float cy = camMvp.m[1] * px + camMvp.m[9] * pz + camMvp.m[13];
+            const float cw = std::max(1e-4f, camMvp.m[3] * px + camMvp.m[11] * pz + camMvp.m[15]);
+            const float sy = 0.5f - 0.5f * (cy / cw);
+            focusScreenY = std::clamp(sy, 0.44f, 0.58f);
+        }
+        mu.focusAndDof[0] = focusScreenY;
+        mu.focusAndDof[1] = cfg->diorama_focus_band;
+        mu.focusAndDof[2] = sinPitch;
+        mu.focusAndDof[3] = (float)cfg->preset;
+
+        mu.scrollAndTime[0] = scrollX;
+        mu.scrollAndTime[1] = scrollY;
+        mu.scrollAndTime[2] = world->time_sec;
+        mu.scrollAndTime[3] = (float)world->light_count;
+
+        mu.roomAndMaxH[0] = (float)std::max(16, (int)gRoomControls.width);
+        mu.roomAndMaxH[1] = (float)std::max(16, (int)gRoomControls.height);
+        mu.roomAndMaxH[2] = sD.max_virtual_height;
+        mu.roomAndMaxH[3] = 1.0f / (float)sD.shadow_size;
+
+        mu.occInfoAndWater[0] = world->occ_offset_x;
+        mu.occInfoAndWater[1] = world->occ_offset_y;
+        mu.occInfoAndWater[2] = (float)HD2D_OCC_W;
+        mu.occInfoAndWater[3] = (float)HD2D_OCC_H;
+
+        mu.screenAndScene[0] = (float)log_w;
+        mu.screenAndScene[1] = (float)log_h;
+        mu.screenAndScene[2] = 1.0f / (float)sD.scene_w;
+        mu.screenAndScene[3] = 1.0f / (float)sD.scene_h;
+
+        mu.extraFlags[0] = cfg->water_shader_enabled ? cfg->water_intensity : 0.0f;
+        mu.extraFlags[1] = cfg->lighting_enabled ? cfg->dynamic_light_intensity : 0.0f;
+        mu.extraFlags[2] = cfg->color_grading;
+        mu.extraFlags[3] = 0.0f;
+
+        LightArrayUbo la{};
+        for (int i = 0; i < world->light_count && i < HD2D_MAX_LIGHTS; ++i) {
+            la.lights[i] = world->lights[i];
+            la.lights[i].pos_x += scrollX;
+            la.lights[i].pos_y = (la.lights[i].pos_y + scrollY) * zScale;
+        }
+
+        MirageCamUbo mcu{};
+        std::memcpy(mcu.camMvp, camMvp.m, sizeof(mcu.camMvp));
+
+        SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+        SDL_GPUViewport vp{ 0, 0, (float)sD.scene_w, (float)sD.scene_h, 0, 1 };
+        SDL_SetGPUViewport(rp, &vp);
+
+        SDL_GPUTextureSamplerBinding binds[5] = {
+            { world_color, sh.sampler_linear },
+            { world_meta, sh.sampler_nearest },
+            { mat_tex, sh.sampler_nearest },
+            { sD.height_tex, sh.sampler_linear },
+            { sD.shadow_tex, sD.sampler_shadow },
+        };
+        SDL_GPUBufferBinding vb{ sD.vert_buf, 0 };
+
+        SDL_BindGPUGraphicsPipeline(rp, sD.pipe_mirage);
+        SDL_BindGPUFragmentSamplers(rp, 0, binds, 5);
+        SDL_BindGPUVertexBuffers(rp, 0, &vb, 1);
+        SDL_PushGPUVertexUniformData(cmd, 0, &mcu, sizeof(mcu));
+        SDL_PushGPUFragmentUniformData(cmd, 0, &mu, sizeof(mu));
+        SDL_PushGPUFragmentUniformData(cmd, 1, &la, sizeof(la));
+        SDL_DrawGPUPrimitives(rp, (Uint32)mirageVertCount, 1, dynFirst + (Uint32)mirageFirstVert, 0);
+        SDL_EndGPURenderPass(rp);
+    } else {
         const u16 bd = gBgPltt[0];
         uint32_t bdc = ((bd & 31u) << 3) | (((bd >> 5) & 31u) << 11) | (((bd >> 10) & 31u) << 19);
         Port_PPU_ColorCorrectBuffer(&bdc, 1);
@@ -2103,14 +2383,14 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         SDL_PushGPUFragmentUniformData(cmd, 1, &la, sizeof(la));
 
         /* Optional BG3 sky/backdrop at far depth */
-        if (dynN > spriteVerts) {
+        if (dynN > backFirstVert) {
             DioramaCamUbo bcu{};
             Mat4 back = OrthoScreen((float)viewW, 160.0f);
             back.m[14] = 0.99999f;
             std::memcpy(bcu.camMvp, back.m, sizeof(bcu.camMvp));
             std::memcpy(bcu.lightMvp, lightMvp.m, sizeof(bcu.lightMvp));
             SDL_PushGPUVertexUniformData(cmd, 0, &bcu, sizeof(bcu));
-            SDL_DrawGPUPrimitives(rp, (Uint32)(dynN - spriteVerts), 1, dynFirst + (Uint32)spriteVerts, 0);
+            SDL_DrawGPUPrimitives(rp, (Uint32)(dynN - backFirstVert), 1, dynFirst + (Uint32)backFirstVert, 0);
         }
 
         DioramaCamUbo dcu{};
@@ -2138,8 +2418,8 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     {
         const bool sunnyBiome = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
         BloomPreUbo bp{};
-        bp.threshKneeTexel[0] = sunnyBiome ? 0.90f : world->bloom_threshold;
-        bp.threshKneeTexel[1] = sunnyBiome ? 0.30f : world->bloom_knee;
+        bp.threshKneeTexel[0] = sunnyBiome ? (mirageMode ? 0.68f : 0.88f) : world->bloom_threshold;
+        bp.threshKneeTexel[1] = sunnyBiome ? (mirageMode ? 0.36f : 0.30f) : world->bloom_knee;
         bp.threshKneeTexel[2] = 1.0f / (float)sD.scene_w;
         bp.threshKneeTexel[3] = 1.0f / (float)sD.scene_h;
 
@@ -2193,7 +2473,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
      * PASS D: 2-Pass Separable Tilt-Shift Bokeh DoF (Horizontal -> Vertical)
      * ========================================================================= */
     {
-        const float maxRad = (cfg->preset >= HD2D_PRESET_HIGH) ? 11.5f : 7.5f;
+        const float maxRad = (cfg->preset >= HD2D_PRESET_HIGH) ? 18.0f : 12.5f;
         /* Pass D1: Horizontal blur scene_tex -> dof_tmp */
         {
             DofParamsUbo dp{};
@@ -2258,8 +2538,10 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         cu.logicalAndSwap[1] = (float)log_h;
         cu.logicalAndSwap[2] = (float)swap_w;
         cu.logicalAndSwap[3] = (float)swap_h;
+        const bool sunnyBiomeComp = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
         cu.postParams[0] = cfg->diorama_dof_strength;
-        cu.postParams[1] = cfg->bloom_enabled ? cfg->diorama_sun_bloom : 0.0f;
+        cu.postParams[1] =
+            cfg->bloom_enabled ? (cfg->diorama_sun_bloom * (sunnyBiomeComp ? 1.0f : 0.56f)) : 0.0f;
         cu.postParams[2] = cfg->color_grading;
         cu.postParams[3] = world->vignette_strength * cfg->vignette_intensity * 0.75f;
         cu.splitAndState[0] = cfg->split_screen ? 1.0f : 0.0f;

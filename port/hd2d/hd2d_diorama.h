@@ -33,10 +33,12 @@ typedef struct Hd2dDioramaSharedGpu {
 /* True when the current room can render in 2.5D Diorama mode (not title/menu/subtask/barrel). */
 bool Hd2d_Diorama_IsApplicable(void);
 
-/* Render one frame through the 5-pass 2.5D Diorama pipeline into `swap_tex`,
- * compositing pure 2D `hud_color` and native-res HD particles on top. */
+/* Render one frame through the 5-pass 2.5D Diorama pipeline (`Diorama Mirage`
+ * continuous plane + shadow mirage OR `Diorama Extruded` 3D geometry) into
+ * `swap_tex`, compositing pure 2D `hud_color` and native-res HD particles on top. */
 bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& shared, SDL_GPUTexture* swap_tex,
-                         int swap_w, int swap_h, SDL_GPUTexture* original_tex, SDL_GPUTexture* hud_color,
+                         int swap_w, int swap_h, SDL_GPUTexture* original_tex, SDL_GPUTexture* world_color,
+                         SDL_GPUTexture* world_meta, SDL_GPUTexture* mat_tex, SDL_GPUTexture* hud_color,
                          SDL_GPUTexture* occ_tex, SDL_GPUBuffer* particle_vb, int particle_verts, int log_w, int log_h,
                          const Hd2dWorldSnapshot* world, const Hd2dConfig* cfg);
 

@@ -317,6 +317,35 @@ Pipeline gráfico **5-pass** em **SDL3 `SDL_GPU` (Vulkan 1.1 / SPIR-V)** conclu�
 - **Salas com `gMapTop` sobrepondo paredes (`collisionData`):** colisões de `gMapBottom` e `gMapTop` são mescladas por `max` no `OccluderTex`; pontes/plataformas suspensas com colisão apenas na camada superior podem exigir separação de oclusor por `collisionLayer` caso lancem sombra indesejada em andares inferiores.
 - **Validação em execução real (Wayland + Vulkan RTX 4080 SUPER):** confirmado em execução ao vivo (`dist/USA/tmc_pc`) rodando a ~150 FPS / 60 TPS com `Enable HD-2D` ativo, HUD 100% nítido/isolado e zero erros de shader/validação.
 
+---
+
+## Modo Padrão Definitivo — `Diorama Mirage (Pokémon Style)` (`HD2D_MODE_MIRAGE`)
+
+Pipeline **5-pass** em **SDL3 `SDL_GPU` (Vulkan 1.1 / SPIR-V)** otimizado para eliminar 100% de cortes horizontais de 16 px, fendas em telhados/pinheiros e blocos artificiais, preservando pixel art contínua nítida na câmera com sombras 3D reais projetadas por geometria invisível:
+
+1. **Pass A — Shadow Map 3D "Miragem Invisível" (`hd2d_diorama_shadow.{vert,frag}`, `1024²` Low/Med, `2048²` High):**
+   - Volumes 3D de casas, muros, cercas, árvores/pinheiros e arbustos (`Pop-Up Cards` + *cross-fins* perpendiculares invisíveis `matFlags & 512u`) + proxies OBJ verticais voltados para o sol (`sunDir.xz`) existem **somente no Shadow Map 3D** (nunca no buffer de cor da câmera), garantindo sombras diagonais longas e completas em qualquer azimute (`340°` / `34°` elevação por padrão).
+2. **Pass B — Plano Contínuo Teleobjetivo (`hd2d_mirage_scene.{vert,frag}` -> `RGBA16F`):**
+   - Renderiza `WorldColor` (MRT Pass 1) como **1 único quad contínuo (2 triângulos)** sob câmera telefoto (`FOV 20°`, `pitch 64°` = `26°` de inclinação, compensação `zScale = 1/sin(pitch)` + guarda exata de borda `1 + cot(pitch)*tan(fov/2)` sem cantos pretos), com amostragem *sharp-bilinear*, shaders vivos de água/gelo/pântano/lava (`MaterialMapTex`) e até 64 luzes dinâmicas 3D.
+   - **Altura Virtual Suave (`VirtualHeightTex`, `128×128` `R8_UNORM`, 2 passes de blur 3×3 + amostragem `LINEAR`):** chão (`H = 0`) recebe sombras completas com PCF Poisson-disk 9-tap (Low) / 16-tap (Med/High) + Contact AO orgânico sem marcas de grade; telhados, copas e arbustos elevam `recvY` de forma contínua (`smoothstep(0.06, 0.28, hNorm)`) para receber sol limpo sem auto-sombreamento.
+3. **Pass C — Sun Bloom Arejado (`hd2d_diorama_bloom_pre.frag` + Dual-Kawase 3–4 mips):**
+   - Extrai picos solares luminosos em exteriores (`thresh = 0.68`, `knee = 0.36`) e emissivos HDR em dungeons/cavernas.
+4. **Pass D — Tilt-Shift Bokeh DoF 2-Pass (`hd2d_diorama_dof.frag`):**
+   - Kernel disc-weighted separável 13-tap (`0.5×` Low/Med, `0.75×` High) com faixa focal central nítida (~44% centrada no Link, `CoC = 0`) e desfoque cremoso progressivo no terço superior (~28%) e faixa inferior (~22%).
+5. **Pass E — Daylight Filmic Grading + HUD 2D Puro (`hd2d_diorama_composite.frag`):**
+   - Rolloff fílmico de altas luzes + contenção da saturação neon de GBA em exteriores (calor solar suave × sombra fria cinza-azulada), Split-Screen 50/50 opcional, composição 100% pura de `HudColor` e partículas HD nativas.
+
+### Modos Disponíveis no `F8 → HD-2D → Render Mode`
+- `Diorama Mirage (Pokemon Style)` (`HD2D_MODE_MIRAGE`, padrão) — `TMC_HD2D_MODE=mirage`
+- `Diorama Extruded` (`HD2D_MODE_DIORAMA`) — `TMC_HD2D_MODE=diorama`
+- `2D Flat HD-2D` (`HD2D_MODE_FLAT_2D`) — `TMC_HD2D_MODE=flat`
+- `Original` (`HD2D_MODE_ORIGINAL`) — `TMC_HD2D_MODE=original`
+
+### Validação Visual (`DOCS/qa_screenshots/mirage/`)
+- 20/20 shaders SPIR-V aprovados em `spirv-val --target-env vulkan1.1`.
+- Capturas auditadas: `01_hyrule_town_{mirage,split}.png`, `02_minish_woods_{mirage,split}.png`, `03_lake_hylia_mirage.png`, `04_deepwood_mirage.png`, `05_cave_flames_mirage.png`.
+
+
 
 ---
 

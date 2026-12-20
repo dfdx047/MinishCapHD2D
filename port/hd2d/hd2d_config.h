@@ -14,9 +14,10 @@ extern "C" {
 #endif
 
 typedef enum Hd2dRenderMode {
-    HD2D_MODE_DIORAMA = 0,  /* 2.5D Diorama (3D perspective, shadow map, sun bloom, tilt-shift DoF) */
-    HD2D_MODE_FLAT_2D = 1,  /* 2D Flat HD-2D (top-down 6-pass lighting, water, surface renewal) */
-    HD2D_MODE_ORIGINAL = 2, /* Original 2D zero-cost stock renderer */
+    HD2D_MODE_MIRAGE = 0,   /* Diorama Mirage (Pokemon Style: continuous plane + 3D shadow mirage + DoF) */
+    HD2D_MODE_DIORAMA = 1,  /* Diorama Extruded (3D walls + Pop-Up cards + 3D shadow map + DoF) */
+    HD2D_MODE_FLAT_2D = 2,  /* 2D Flat HD-2D (top-down 6-pass lighting, water, surface renewal) */
+    HD2D_MODE_ORIGINAL = 3, /* Original 2D zero-cost stock renderer */
     HD2D_MODE_COUNT
 } Hd2dRenderMode;
 

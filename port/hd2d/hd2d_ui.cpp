@@ -55,7 +55,7 @@ void Port_HD2D_DrawImGui(void) {
     if (ImGui::Checkbox("Enable HD-2D Remaster", &cfg->enabled)) {
         if (cfg->enabled) {
             if (cfg->render_mode == HD2D_MODE_ORIGINAL) {
-                cfg->render_mode = HD2D_MODE_DIORAMA;
+                cfg->render_mode = HD2D_MODE_MIRAGE;
             }
             Hd2d_World_ResetSmoothing();
             Hd2d_Particles_Reset();
@@ -125,26 +125,29 @@ void Port_HD2D_DrawImGui(void) {
 
     ImGui::PushItemWidth(260.0f);
 
-    if (ImGui::CollapsingHeader("2.5D Diorama (Camera, 3D Shadows, Sun Bloom & Tilt-Shift)",
+    if (ImGui::CollapsingHeader("Diorama Mirage & 3D Shadows (Pokemon Style)",
                                 ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::SliderFloat("Tilt-Shift Strength", &cfg->diorama_dof_strength, 0.00f, 1.50f, "%.2f"))
+            changed = true;
+        if (ImGui::SliderFloat("Focus Band Width", &cfg->diorama_focus_band, 0.08f, 0.45f, "%.2f")) changed = true;
+        if (ImGui::SliderFloat("Sun Bloom Intensity", &cfg->diorama_sun_bloom, 0.00f, 1.80f, "%.2f")) changed = true;
+        if (ImGui::SliderFloat("Shadow Strength", &cfg->diorama_shadow_strength, 0.00f, 1.00f, "%.2f"))
+            changed = true;
+        if (ImGui::SliderFloat("Shadow Softness", &cfg->diorama_shadow_softness, 0.40f, 2.50f, "%.2f"))
+            changed = true;
+        if (ImGui::SliderFloat("Daylight Filmic Grading", &cfg->color_grading, 0.00f, 1.50f, "%.2f")) changed = true;
+        if (ImGui::SliderFloat("Mirage Height Scale", &cfg->diorama_height_scale, 0.50f, 1.80f, "%.2fx"))
+            changed = true;
         if (ImGui::SliderFloat("Camera Pitch (deg)", &cfg->diorama_pitch_deg, 35.0f, 82.0f, "%.1f deg")) changed = true;
         if (ImGui::SliderFloat("Camera FOV (deg)", &cfg->diorama_fov_deg, 12.0f, 52.0f, "%.1f deg")) changed = true;
         if (ImGui::SliderFloat("Camera Zoom", &cfg->diorama_zoom, 0.70f, 1.45f, "%.2fx")) changed = true;
-        if (ImGui::SliderFloat("Extrusion Height Scale", &cfg->diorama_height_scale, 0.50f, 1.80f, "%.2fx"))
-            changed = true;
         if (ImGui::SliderFloat("Sun Azimuth (deg)", &cfg->diorama_sun_azimuth, 0.0f, 360.0f, "%.0f deg"))
             changed = true;
         if (ImGui::SliderFloat("Sun Elevation (deg)", &cfg->diorama_sun_elevation, 18.0f, 75.0f, "%.0f deg"))
             changed = true;
-        if (ImGui::SliderFloat("3D Shadow Strength", &cfg->diorama_shadow_strength, 0.00f, 1.00f, "%.2f"))
-            changed = true;
-        if (ImGui::SliderFloat("3D Shadow Softness", &cfg->diorama_shadow_softness, 0.40f, 2.50f, "%.2f"))
-            changed = true;
-        if (ImGui::SliderFloat("Tilt-Shift DoF Strength", &cfg->diorama_dof_strength, 0.00f, 1.50f, "%.2f"))
-            changed = true;
-        if (ImGui::SliderFloat("Focus Band Width", &cfg->diorama_focus_band, 0.08f, 0.45f, "%.2f")) changed = true;
-        if (ImGui::SliderFloat("Sun Bloom Intensity", &cfg->diorama_sun_bloom, 0.00f, 1.80f, "%.2f")) changed = true;
-        if (ImGui::Checkbox("Wall Occlusion Fade (Keep Link Visible)", &cfg->diorama_wall_fade)) changed = true;
+        if (cfg->render_mode == HD2D_MODE_DIORAMA) {
+            if (ImGui::Checkbox("Wall Occlusion Fade (Extruded)", &cfg->diorama_wall_fade)) changed = true;
+        }
     }
 
     if (ImGui::CollapsingHeader("Surface Renewal & PBR-Lite Materials")) {
@@ -243,8 +246,10 @@ void Port_HD2D_DrawImGui(void) {
     ImGui::SeparatorText("Live Pipeline Telemetry");
     if (tel.active) {
         ImGui::Text("Active Path: %s | HUD Isolated: %s | Effect Weight: %.2f",
-                    tel.diorama_active ? "2.5D Diorama (3D Shadow + DoF)"
-                                       : (tel.is_gameplay ? "2D Flat HD-2D" : "Non-Gameplay (Passthrough)"),
+                    tel.diorama_active
+                        ? (cfg->render_mode == HD2D_MODE_MIRAGE ? "Diorama Mirage (Pokemon Style)"
+                                                                : "Diorama Extruded")
+                        : (tel.is_gameplay ? "2D Flat HD-2D" : "Non-Gameplay (Passthrough)"),
                     tel.hud_isolated ? "YES" : "NO", tel.effect_weight);
         ImGui::Text("Biome: %s (Area 0x%02X, Room 0x%02X) | Darkness: %.2f",
                     Hd2d_Biome_Name(tel.biome), tel.area_id, tel.room_id, tel.darkness);
