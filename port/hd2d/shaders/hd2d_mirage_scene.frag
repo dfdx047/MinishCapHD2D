@@ -38,7 +38,8 @@ layout(set = 3, binding = 0, std140) uniform MirageSceneUbo {
     vec4 screenAndScene;    /* xy = logicalSize (logW, 160), zw = 1/sceneSize */
     vec4 extraFlags;        /* x = waterIntensity, y = dynLightInt, z = gradingStr, w = unused */
     vec4 cloudAndRays;      /* x = cloudStr, y = cloudScale, z = driftPhase, w = sunRaysStr */
-    vec4 worldOrigin;       /* xy = gRoomControls.origin_x/y, zw = unused */
+    vec4 worldOrigin;       /* xy = gRoomControls.origin_x/y, zw = playerRoomPx (for mist clearing) */
+    vec4 fogColorAndDensity;/* rgb = low volumetric mist tint, w = mist density [0..1] */
 } u;
 
 struct GpuLight {
@@ -112,11 +113,12 @@ float sampleShadowMirage(vec3 samplePos, int preset) {
         return 1.0;
     }
 
-    /* Grounded DramaticVoxel-style depth bias + crisp-soft penumbra (eliminates
-     * both peter-panning/detached shadows and muddy washed-out blur). */
-    float bias = 0.00085;
+    /* DramaticVoxel / ALTTP crisp-soft shadow bias & silky penumbra (slightly softer in Forest canopies!). */
+    float bias = 0.00055;
     float refDepth = ndc.z - bias;
-    float radius = u.roomAndMaxH.w * u.sunColorAndSoft.w * 2.15;
+    int shBiome = int(u.ambientAndBiome.w + 0.5);
+    float penumbraMul = (shBiome == 1) ? 2.05 : 1.55;
+    float radius = u.roomAndMaxH.w * u.sunColorAndSoft.w * penumbraMul;
 
     /* Subtle interleaved gradient rotation eliminates banding without grainy noise. */
     float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
@@ -239,84 +241,97 @@ void main() {
     }
     float shadowVis = mix(1.0, rawShadow, effShadowStr);
 
-    /* === Seamless Soft Ground Contact AO (Wide 8-Tap Halo — ZERO Vertical/Horizontal Seams!) === */
+    /* === Deep Organic Ground Contact AO (Dual-Ring Smooth Halo — ZERO 16px Grid Seams!) ===
+     * Recreates the rich dark grounding under trees, pedestals, walls & cliffs in
+     * ALTTP HD-2D (t17_golden_clearing) without needing visible extruded cubes! */
     float contactAo = 1.0;
     float aoStr = u.shadowTintAndAO.w;
-    if (aoStr > 0.005 && !isEntity && !isWater && !isLava && hNorm < 0.42) {
-        vec2 duv = vec2(7.0) / max(u.roomAndMaxH.xy, vec2(16.0));
-        float nb = texture(uHeightTex, clamp(hUv + vec2( duv.x,  0.0), vec2(0.0), vec2(1.0))).r
-                 + texture(uHeightTex, clamp(hUv + vec2(-duv.x,  0.0), vec2(0.0), vec2(1.0))).r
-                 + texture(uHeightTex, clamp(hUv + vec2( 0.0,  duv.y), vec2(0.0), vec2(1.0))).r
-                 + texture(uHeightTex, clamp(hUv + vec2( 0.0, -duv.y), vec2(0.0), vec2(1.0))).r
-                 + texture(uHeightTex, clamp(hUv + vec2( duv.x,  duv.y) * 0.7, vec2(0.0), vec2(1.0))).r
-                 + texture(uHeightTex, clamp(hUv + vec2(-duv.x,  duv.y) * 0.7, vec2(0.0), vec2(1.0))).r
-                 + texture(uHeightTex, clamp(hUv + vec2( duv.x, -duv.y) * 0.7, vec2(0.0), vec2(1.0))).r
-                 + texture(uHeightTex, clamp(hUv + vec2(-duv.x, -duv.y) * 0.7, vec2(0.0), vec2(1.0))).r;
-        float halo = clamp(nb * 0.125, 0.0, 1.0);
-        float groundMask = 1.0 - smoothstep(0.0, 0.42, hNorm);
-        contactAo = clamp(1.0 - smoothstep(0.10, 0.65, halo) * groundMask * aoStr * 0.14, 0.85, 1.0);
+    if (aoStr > 0.005 && !isEntity && !isWater && !isLava && hNorm < 0.48) {
+        vec2 invRoom = 1.0 / max(u.roomAndMaxH.xy, vec2(16.0));
+        vec2 duv1 = vec2(6.0) * invRoom;
+        vec2 duv2 = vec2(11.5) * invRoom;
+        float nb1 = texture(uHeightTex, clamp(hUv + vec2( duv1.x,  0.0), vec2(0.0), vec2(1.0))).r
+                  + texture(uHeightTex, clamp(hUv + vec2(-duv1.x,  0.0), vec2(0.0), vec2(1.0))).r
+                  + texture(uHeightTex, clamp(hUv + vec2( 0.0,  duv1.y), vec2(0.0), vec2(1.0))).r
+                  + texture(uHeightTex, clamp(hUv + vec2( 0.0, -duv1.y), vec2(0.0), vec2(1.0))).r;
+        float nb2 = texture(uHeightTex, clamp(hUv + vec2( duv2.x,  duv2.y) * 0.707, vec2(0.0), vec2(1.0))).r
+                  + texture(uHeightTex, clamp(hUv + vec2(-duv2.x,  duv2.y) * 0.707, vec2(0.0), vec2(1.0))).r
+                  + texture(uHeightTex, clamp(hUv + vec2( duv2.x, -duv2.y) * 0.707, vec2(0.0), vec2(1.0))).r
+                  + texture(uHeightTex, clamp(hUv + vec2(-duv2.x, -duv2.y) * 0.707, vec2(0.0), vec2(1.0))).r;
+        float halo = clamp(nb1 * 0.165 + nb2 * 0.085, 0.0, 1.0);
+        float groundMask = 1.0 - smoothstep(0.02, 0.46, hNorm);
+        float aoDepth = (biome == 1 || biome == 3) ? 0.34 : 0.26;
+        contactAo = clamp(1.0 - smoothstep(0.08, 0.62, halo) * groundMask * aoStr * aoDepth, 0.64, 1.0);
     }
 
-    /* === Pokemon-Calibrated Crisp Sun-vs-Shadow Lighting (Zero Yellow Blowout, Zero Crush!) === */
+    /* === ALTTP HD-2D Warm Golden Sunlight x Deep Cool Emerald-Petroleum Shadows === */
     vec3 ambRgb = u.ambientAndBiome.rgb * contactAo;
     vec3 keyRgb = isWater ? (u.sunColorAndSoft.rgb * vec3(0.84, 0.98, 1.14)) : u.sunColorAndSoft.rgb;
     vec3 sunlit = ambRgb + keyRgb;
 
-    /* Clean, unmistakable cool slate-blue cast shadows (~56-62% of sunlit outdoors
-     * matching the bold Pokemon shadows, readable ~68-74% indoors/dungeons). */
-    float shadeFloor = (biome <= 1) ? 0.74 : 0.88;
-    vec3 shadowFill = ambRgb * mix(vec3(1.0), u.shadowTintAndAO.rgb, 0.88) * shadeFloor;
+    /* Deep, dense, rich cast shadows (never washed-out gray-green!):
+     * Forest canopies drop into rich cool emerald-petroleum (#142930 feel),
+     * Overworld casts crisp cool slate-teal shadows, Dungeons keep moody indigo depth. */
+    float shadeFloor = (biome == 1) ? 0.58 : ((biome == 0) ? 0.64 : 0.78);
+    vec3 shadowFill = ambRgb * mix(vec3(1.0), u.shadowTintAndAO.rgb, 0.92) * shadeFloor;
     if (isWater) {
-        shadowFill = mix(shadowFill, ambRgb * vec3(0.76, 0.85, 0.98), 0.45);
+        shadowFill = mix(shadowFill, ambRgb * vec3(0.68, 0.82, 0.96), 0.45);
     }
     vec3 totalLight = mix(shadowFill, sunlit, shadowVis);
 
-    /* === Pokemon-Style Sweeping Giant Diagonal Cloud Shadows ===
-     * Capcom's pixelated GBA BG3 cloud puddles are stripped in Pass 1 so ONLY these
-     * silky-soft, world-anchored 3-octave quintic sky clouds sweep seamlessly across
-     * the entire overworld with ZERO cutoffs and ZERO pixelated blobs! */
+    /* === Two-Layer World-Space Clouds, Canopy Clearings & Golden God Rays ===
+     * Anchored strictly in worldAbs (never slides with camera):
+     *   - Deep cool emerald/indigo cloud & canopy framing shadows
+     *   - Warm golden sunlit clearings (+poolGlow * gap^2) like t17_golden_clearing
+     *   - Painterly diagonal golden sun shafts filtering through canopy openings */
     float cloudStr = u.cloudAndRays.x;
     float rayStr   = u.cloudAndRays.w;
+    vec2 worldAbs  = roomPx + u.worldOrigin.xy;
     vec3 sunShaftAdd = vec3(0.0);
     if (cloudStr > 0.001 || rayStr > 0.001) {
-        vec2 worldAbs = roomPx + u.worldOrigin.xy;
         float cScale  = max(u.cloudAndRays.y, 0.35);
         float drift   = u.cloudAndRays.z;
 
-        /* Large sweeping diagonal cloud bands (matches Pokemon references!) */
-        vec2 windDir  = normalize(vec2(-0.82, 0.57));
+        /* Two drifting layers (SLOW=0.63, LAG=0.62) anchored to worldAbs */
+        vec2 windDir  = normalize(vec2(-0.84, 0.54));
         vec2 windPerp = vec2(-windDir.y, windDir.x);
-        vec2 cp = vec2(dot(worldAbs, windDir) * 0.46, dot(worldAbs, windPerp) * 1.08)
-                  * (0.0052 / cScale) - vec2(drift * 0.052, drift * 0.014);
+        vec2 wCoord   = vec2(dot(worldAbs, windDir) * 0.56, dot(worldAbs, windPerp) * 1.05);
 
-        /* Smooth 3-octave quintic fBm: broad sweeping clouds + feathered wispy edges. */
-        float n1 = vNoise(cp);
-        float n2 = vNoise(cp * 2.05 + vec2(3.7, -2.1) - vec2(drift * 0.018, 0.0));
-        float n3 = vNoise(cp * 4.10 + vec2(-5.2, 6.4));
-        float cloudField = n1 * 0.62 + n2 * 0.28 + n3 * 0.10;
+        vec2 uvA = wCoord * (0.0068 / cScale) - vec2(drift * 0.12, drift * 0.040);
+        vec2 uvB = wCoord * (0.0068 * 0.63 / cScale) - vec2(drift * 0.12 * 0.62, drift * 0.040 * 0.62) + vec2(7.3, -4.1);
 
-        /* Silky feathered cloud coverage matching Pokemon reference contrast. */
-        float cloudMask  = smoothstep(0.38, 0.72, cloudField);
-        cloudMask = cloudMask * cloudMask * (3.0 - 2.0 * cloudMask);
-        float sunOpening = 1.0 - cloudMask;
+        float cA = vNoise(uvA) * 0.70 + vNoise(uvA * 2.08 + vec2(2.4, -1.7)) * 0.30;
+        float cB = vNoise(uvB) * 0.70 + vNoise(uvB * 2.04 + vec2(-3.1, 4.2)) * 0.30;
 
-        /* Clean, unmistakable cool-sky cloud shadow (~22-28% dip under clouds) +
-         * crisp airy sunlit clearings between cloud bands! */
-        float effCloud = cloudMask * cloudStr * ((biome == 1) ? 0.85 : 1.0);
-        vec3 cloudMod  = mix(vec3(1.04, 1.03, 0.99), vec3(0.46, 0.56, 0.78), clamp(effCloud * 1.48, 0.0, 0.46));
-        totalLight *= cloudMod;
+        float cover = clamp(cloudStr * 2.1, 0.0, 0.92);
+        float cut   = mix(0.62, 0.38, cover);
+        float gain  = 1.0 / max(0.22, 1.0 - cut);
+        float stack = min(1.8, (max(0.0, cA - cut) + max(0.0, cB - cut)) * gain);
+        float darkAmt = clamp(cloudStr * ((biome == 1) ? 1.32 : 1.15) * stack, 0.0, 0.50);
 
-        /* Whisper-soft airy daylight lift inside cloud clearings (no harsh white stripes!). */
+        /* Warm golden sunlit pool lift in clearings between clouds/canopies! */
+        float gap = max(0.0, cut - max(cA, cB)) / max(cut, 0.15);
+        float poolGlow = (gap * gap) * clamp(cloudStr * 0.92, 0.0, 0.26) * shadowVis;
+
+        vec3 shadeRgb  = (biome == 1) ? vec3(0.36, 0.52, 0.60) : vec3(0.46, 0.58, 0.78);
+        vec3 cloudTint = mix(vec3(1.0), shadeRgb, darkAmt);
+        vec3 poolRgb   = (biome == 1) ? vec3(1.12, 1.00, 0.76) : vec3(1.08, 1.01, 0.86);
+        totalLight = totalLight * cloudTint + poolRgb * poolGlow;
+
+        /* Warm golden diagonal God Rays (ALTTP t15/t17 look) inside sunlit openings! */
         if (rayStr > 0.001) {
             vec2 sDir  = normalize(vec2(u.sunDirAndShadow.x, u.sunDirAndShadow.z));
             vec2 sPerp = vec2(-sDir.y, sDir.x);
-            float across = dot(worldAbs, sPerp) * 0.012 + drift * 0.025;
-            float s1 = 0.5 + 0.5 * sin(across * 1.8 + n1 * 2.2);
-            float shaft = smoothstep(0.28, 0.90, s1);
+            float across = dot(worldAbs, sPerp) * 0.020 + drift * 0.032;
+            float along  = dot(worldAbs, sDir) * 0.006 - drift * 0.018;
+            float b1 = 0.5 + 0.5 * sin(across * 1.9 + cA * 2.2);
+            float b2 = 0.5 + 0.5 * sin(across * 3.4 - 1.1 + along);
+            float shaft = smoothstep(0.38, 0.92, b1 * 0.62 + b2 * 0.38);
 
-            float openVis  = mix(0.05, 1.0, sunOpening) * mix(0.20, 1.0, shadowVis);
-            float shaftAmt = shaft * openVis * rayStr * 0.42 * ((biome == 1) ? 1.15 : 0.90);
-            vec3 rayColor  = (biome == 1) ? vec3(0.96, 1.02, 0.88) : vec3(1.03, 1.00, 0.92);
+            float sunOpening = (cloudStr > 0.001) ? (1.0 - clamp(stack * 0.75, 0.0, 1.0)) : 0.78;
+            float openVis  = mix(0.14, 1.0, sunOpening) * mix(0.28, 1.0, shadowVis);
+            float shaftAmt = shaft * openVis * rayStr * 0.92 * ((biome == 1) ? 1.25 : 1.0);
+            vec3 rayColor  = (biome == 1) ? vec3(1.00, 0.92, 0.64) : vec3(1.00, 0.91, 0.68);
             sunShaftAdd = rayColor * shaftAmt;
         }
     }
@@ -329,13 +344,17 @@ void main() {
                            vec3(0.299, 0.587, 0.114));
         float lumaLt = dot(texture(uWorldColor, clamp(sharpUv - vec2(texStep.x, 0.0), 0.0, 1.0)).rgb,
                            vec3(0.299, 0.587, 0.114));
-        float relief = clamp((lumaC - 0.5 * (lumaUp + lumaLt)) * 1.45, -0.14, 0.16);
+        float relief = clamp((lumaC - 0.5 * (lumaUp + lumaLt)) * 1.55, -0.15, 0.18);
         totalLight *= (1.0 + relief);
     }
 
-    /* === Dynamic 3D Point Lights (Torches, Lantern, Lava, Portals) === */
+    /* === Dynamic 3D Colored Point Lights + Atmospheric Mist Light Scatter ===
+     * Every colored light (torches, lantern, Minish portals, fairies, rupees/elements,
+     * charged sword, fire, lava) illuminates BOTH the terrain/trees AND scatters
+     * atmospheric glow into the surrounding mist (matching ALTTP t08 orbs & sword!). */
     int lcount = int(u.scrollAndTime.w + 0.5);
-    float dynInt = u.extraFlags.y * ((biome == 3) ? 1.28 : 1.0);
+    float dynInt = u.extraFlags.y * ((biome == 3 || biome == 1) ? 1.32 : 1.08);
+    vec3 mistLightScatter = vec3(0.0);
     if (lcount > 0 && dynInt > 0.005) {
         vec3 litPos = vec3(vWorld.x, recvY * 0.35, vWorld.z);
         for (int i = 0; i < 64; ++i) {
@@ -348,12 +367,11 @@ void main() {
             vec3 toL = lightPos - litPos;
             float distSq = dot(toL, toL);
             float rad = pdi.z;
-            if (distSq >= rad * rad) {
+            float scatterRad = rad * 1.38;
+            if (distSq >= scatterRad * scatterRad) {
                 continue;
             }
             float dist = sqrt(distSq + 1e-4);
-            float atten = clamp(1.0 - dist / rad, 0.0, 1.0);
-            atten *= atten;
 
             uint packed = uint(cf.w + 0.5);
             uint lflags = packed & 255u;
@@ -364,47 +382,97 @@ void main() {
             } else if ((lflags & FLAG_SOFT_PULSE) != 0u) {
                 modI = 0.92 + 0.08 * sin(t * 3.1 + seed);
             }
-            totalLight += cf.rgb * (pdi.w * atten * modI * dynInt * 0.85);
+
+            if (dist < rad) {
+                float atten = clamp(1.0 - dist / rad, 0.0, 1.0);
+                atten *= atten;
+                totalLight += cf.rgb * (pdi.w * atten * modI * dynInt * 0.92);
+            }
+            /* Soft radial light scatter in mist & air around colored light sources! */
+            float sAtt = clamp(1.0 - dist / scatterRad, 0.0, 1.0);
+            sAtt = sAtt * sAtt * (0.45 + 0.55 * sAtt);
+            mistLightScatter += cf.rgb * (pdi.w * sAtt * modI * dynInt * 0.22);
         }
     }
 
-    /* Soft knee on totalLight prevents any combination of sun + dynamic lights from blowing out. */
-    vec3 clampedLight = totalLight / (vec3(1.0) + max(totalLight - vec3(1.16), vec3(0.0)) * 0.55);
+    /* Soft knee keeps sunlit clearings & colored lights radiant without hard clipping. */
+    vec3 clampedLight = totalLight / (vec3(1.0) + max(totalLight - vec3(1.22), vec3(0.0)) * 0.45);
     vec3 lit = albedo * clampedLight;
 
-    /* Highlight-safe airy clearing blend (zero clipped roofs/paths/ice/faces!). */
+    /* === Low Volumetric Mist with Real Layer Height Separation (ALTTP t02/t08) ===
+     * Uses WorldMeta.r (BG2 ground = 0.0 vs BG1 high canopies/roofs = 0.40) + VirtualHeightTex:
+     *   - Soft layered mist hovers over BG2 ground (Minish Woods, Deepwood, Swamp, Twilight)
+     *   - Thins naturally over BG1 tall canopies so treetops rise crisp & clear above the mist!
+     *   - Gently clears around Link and absorbs colored light scatter from orbs/torches/portals! */
+    float fogDens = u.fogColorAndDensity.w;
+    if (fogDens > 0.005) {
+        float bg1Lift    = smoothstep(0.22, 0.42, meta.r) * 0.74;
+        float canopyLift = smoothstep(0.22, 0.68, hNorm) * 0.48;
+        float heightMask = clamp(1.0 - max(bg1Lift, canopyLift), 0.08, 1.0);
+        if (isEntity) {
+            /* Link & characters stand partially above ground mist so faces stay crisp! */
+            heightMask *= 0.42;
+        }
+        if (isLava) {
+            heightMask *= 0.25;
+        }
+
+        /* World-space drifting volumetric mist layers (2 octaves, zero camera slide!) */
+        vec2 mUv1 = worldAbs * 0.0115 + vec2(t * 0.065, -t * 0.025);
+        vec2 mUv2 = worldAbs * 0.0240 - vec2(t * 0.042,  t * 0.032) + vec2(5.1, -3.7);
+        float mistTex = 0.62 + 0.38 * (vNoise(mUv1) * 0.65 + vNoise(mUv2) * 0.35);
+
+        /* Subtle clearing right around Link so he remains the sharp focal point */
+        float linkDist = length(roomPx - u.worldOrigin.zw);
+        float linkClear = mix(0.58, 1.0, smoothstep(14.0, 56.0, linkDist));
+
+        float mistAlpha = clamp(fogDens * heightMask * mistTex * linkClear, 0.0, 0.56);
+        /* Mist itself catches colored point lights & warm golden sun shafts! */
+        vec3 mistCol = u.fogColorAndDensity.rgb * (0.78 + 0.35 * shadowVis)
+                     + mistLightScatter * 1.15
+                     + sunShaftAdd * 0.42;
+        lit = mix(lit, mistCol, mistAlpha);
+    }
+
+    /* Atmospheric air halo from strong colored lights (portals, fairies, torches, charged sword).
+     * Keep Cave of Flames restrained so Link & stone stairs stay razor-crisp near bright braziers! */
+    if (lcount > 0 && dynInt > 0.005) {
+        float haloWeight = (biome == 4) ? 0.16 : ((fogDens > 0.05) ? 0.44 : 0.24);
+        lit += mistLightScatter * haloWeight * (isEntity ? 0.28 : 1.0);
+    }
+
+    /* Highlight-safe golden sun shaft blend inside sunlit clearings! */
     if (rayStr > 0.001) {
         float peak = max(lit.r, max(lit.g, lit.b));
-        float hiGuard = 1.0 - smoothstep(0.55, 0.94, peak);
-        float entGuard = isEntity ? 0.25 : 1.0;
-        lit += sunShaftAdd * (0.20 + 0.80 * hiGuard) * entGuard;
+        float hiGuard = 1.0 - smoothstep(0.68, 1.12, peak);
+        float entGuard = isEntity ? 0.30 : 1.0;
+        lit += sunShaftAdd * (0.32 + 0.68 * hiGuard) * entGuard;
     }
 
-    /* Preserve crisp HDR glow on lava, torches, fire & Minish portals. */
+    /* Preserve crisp HDR glow on lava, torches, fire, fairies, charged sword & Minish portals. */
     if (isLava) {
-        lit = max(lit, albedo * 1.30);
+        lit = max(lit, albedo * 1.36);
     } else if (emMask > 0.15) {
-        lit = max(lit, albedo * (1.05 + emMask * 0.65));
+        lit = max(lit, albedo * (1.08 + emMask * 0.72));
     }
 
-    /* === Miniature Tilt-Shift Circle of Confusion (CoC in oScene.a) ===
-     * Wide 55-60% razor-sharp central focal band (CoC == 0.0 strictly!) so every
-     * pixel of Link, Zelda, houses, ice rings & lava stays 100% crisp. Creamy
-     * miniature bokeh concentrates cleanly on the extreme top (~22-24%) & bottom (~15-18%). */
+    /* === Restrained ALTTP Tilt-Shift CoC (~66-70% Center 100% Razor Sharp!) ===
+     * Exact 0.0 bypass across the entire middle ~68% (Link, pedestal, lava, houses);
+     * elegant miniature bokeh restricted strictly to extreme top (~18%) & bottom (~14%). */
     float screenY = gl_FragCoord.y * u.screenAndScene.w;
     float focusY  = u.focusAndDof.x;
-    float band    = max(u.focusAndDof.y, 0.10);
-    float topEdge = max(0.06, focusY - band);
-    float botEdge = min(0.94, focusY + band);
+    float band    = max(u.focusAndDof.y, 0.14);
+    float topEdge = max(0.05, focusY - band);
+    float botEdge = min(0.95, focusY + band);
     float coc = 0.0;
     if (screenY < topEdge) {
-        coc = smoothstep(0.0, max(topEdge, 0.16), topEdge - screenY);
+        coc = smoothstep(0.0, max(topEdge, 0.14), topEdge - screenY);
     } else if (screenY > botEdge) {
-        coc = smoothstep(0.0, max(1.0 - botEdge, 0.14), screenY - botEdge);
+        coc = smoothstep(0.0, max(1.0 - botEdge, 0.12), screenY - botEdge);
     }
-    /* Protect key entities (Link, Zelda, NPCs) in the main action frame from DoF haze. */
-    if (isEntity && screenY > 0.10 && screenY < 0.86) {
-        coc = (abs(screenY - focusY) < band * 1.15) ? 0.0 : (coc * 0.20);
+    /* Protect key entities (Link, Zelda, NPCs) and hot lava in the main action frame. */
+    if ((isEntity || isLava) && screenY > 0.12 && screenY < 0.88) {
+        coc = (abs(screenY - focusY) < band * 1.18) ? 0.0 : (coc * 0.18);
     }
 
     oScene = vec4(lit, clamp(coc, 0.0, 1.0));

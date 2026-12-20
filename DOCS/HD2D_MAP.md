@@ -408,3 +408,20 @@ Inspirado diretamente nas 3 referências em [`DOCS/refs/diorama/`](refs/diorama/
 - `Low (Mobile)`: Shadow Map `1024×1024` (PCF 5-tap), cena 3D a `0.75×`, DoF `0.50×`, 3 mips de Sun Bloom, ≤48 partículas nativas.
 - `Medium`: Shadow Map `1024×1024` (PCF 9-tap), cena 3D a `0.85×`, DoF `0.50×`, 3 mips de Sun Bloom, ≤96 partículas.
 - `High (PC)`: Shadow Map `2048×2048` (PCF 9-tap), cena 3D a `1.00×`, DoF `0.75×`, 4 mips de Sun Bloom, ≤160 partículas (~132–150 FPS na RTX 4080 SUPER em Wayland/Vulkan).
+
+---
+
+## Fase 6 — Calibração Final de Lançamento "ALTTP HD-2D Look" (`Diorama Mirage`, PC + Android)
+
+Sobre a arquitetura contínua `Diorama Mirage` (sem cubos extrudados visíveis e com `HudColor` 100% 2D isolado), a calibração final de lançamento unifica PC e Android (`arm64-v8a`, Vulkan 1.1 Core, todos os `.spv` validados com `spirv-val --target-env vulkan1.1`):
+
+- **`MirageSceneUbo` (`port/hd2d/hd2d_diorama.cpp` + `hd2d_mirage_scene.frag`):**
+  - Adicionado `fogColorAndDensity` (névoa baixa por bioma separada por altura via `WorldMeta.r` `BG2` vs `BG1` + `uHeightTex`) e posição do jogador em `worldOrigin.zw` para clareira sutil ao redor do Link.
+  - Sombras estanques (`emitSolidShadowBox`) com cúpula chanfrada em árvores (`mirageTreeShadow`), selamento de frestas de 1 tile em `casterTopY[]`, Contact AO duplo anel suave (`6 px + 11.5 px`), nuvens em 2 camadas ancoradas em `worldAbs` com clareiras solares douradas, God Rays diagonais e *light scatter* colorido das até 64 luzes dinâmicas na névoa.
+- **Bloom Cirúrgico & Grading Anti-Neon (`hd2d_diorama_bloom_pre.frag`, `hd2d_diorama_composite.frag`):**
+  - Prefilter focado em núcleos emissivos/picos solares (`threshold = 0.90`, `knee = 0.14`) sem halo borrado em personagens; grading anti-neon convertendo verde-limão cru de GBA em verde esmeralda/musgo rico com split-tone Sol Dourado (`#FFE4A4`) × Sombras Esmeralda-Petróleo/Índigo (`#142930`).
+- **Partículas 4 Pontas Pixel-Art (`✦`) (`hd2d_particle.frag`, `hd2d_particles.cpp`):**
+  - Esporos de `Minish Woods`, motes arcanos de `Deepwood Shrine`, portais Minish e carga de espada desenhados como estrelas pixel-snapped de 4 pontas (`✦`).
+- **Tilt-Shift Contido + Bypass Real na GPU (`hd2d_config.*`, `hd2d_ui.cpp`, `hd2d_diorama.cpp`, `Hd2dSettings.kt`):**
+  - Faixa focal ampliada para `0.34f` (~68% centrais 100% nítidos, `tiltShiftStrength = 0.88f`) e chave `tilt_shift_enabled` (também via `TMC_HD2D_TILTSHIFT=0/1` e overlay Android) pulando integralmente `Pass D1` + `Pass D2` quando desativada.
+- **Evidências de QA:** `DOCS/qa_screenshots/alttp_look/` (`01_hyrule_town`, `02_minish_woods`, `02_minish_woods_notilt`, `03_lake_hylia`, `04_deepwood`, `05_cave_flames` + splits 50/50) validados lado a lado com `DOCS/refs/frames/alttp/`.

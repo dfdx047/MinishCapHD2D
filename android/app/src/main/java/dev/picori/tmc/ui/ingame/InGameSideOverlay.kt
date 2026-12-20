@@ -306,7 +306,9 @@ fun InGameHudAndSideOverlay(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = stringResource(R.string.action_exit_launcher),
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                             )
                         }
                     }

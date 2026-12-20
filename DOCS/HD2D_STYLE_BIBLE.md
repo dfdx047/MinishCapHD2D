@@ -73,3 +73,26 @@
 | **Pass 5 Dual-Kawase Bloom** | 3 níveis mip (`RGBA16F`/`RGBA8`) | 3 níveis mip (`RGBA16F`) | 4 níveis mip (`RGBA16F`) |
 | **Pass 6 HD Particles (Native)** | Máx. 48 partículas ativas | Máx. 96 partículas ativas | Máx. 160 partículas ativas |
 | **Pass 7 Final Composite** | Sharp-bilinear + grading + HUD | + God Rays + Fog + Specular | + God Rays + Fog + Tilt-Shift (opcional) |
+
+---
+
+## 5. Calibração Visual Definitiva de Lançamento — "ALTTP HD-2D Look" (`Diorama Mirage`)
+
+Calibrada lado a lado com a referência em `DOCS/refs/frames/alttp/` (`t02_mist_forest`, `t08_orbs_glow`, `t15_sunrays_transition`, `t17_golden_clearing`) preservando o plano contínuo sem cubos/seams do modo `Diorama Mirage` e conformidade total Vulkan 1.1 mobile (`60 FPS` no Android, `~133–149 FPS` no PC):
+
+1. **Contraste Quente × Frio & Grading Anti-Neon (`hd2d_diorama.cpp`, `hd2d_diorama_composite.frag`):**
+   - Sol dourado quente (`~#FFE4A4`) contra sombras profundas esmeralda-petróleo/índigo (`~#142930` em `Minish Woods`, azul-ardósia rico em `Hyrule Town/Field/Lake Hylia`, índigo/vinho profundo em `Deepwood Shrine` e `Cave of Flames`).
+   - Correção seletiva de verde-limão cru de GBA para verde esmeralda/musgo pictórico sem apagar flores vermelhas/laranjas, rupias, cabelo e túnica do Link.
+2. **Sombras de Copa em Cúpula + Contact AO Profundo (`hd2d_diorama.cpp`, `hd2d_mirage_scene.frag`):**
+   - Blocos de sombra estanques (`emitSolidShadowBox`) sem frestas em nenhum ângulo solar, com chanfro/cúpula nas quinas externas de árvores (`mirageTreeShadow`), selamento de frestas de 1 tile em `casterTopY[]`, penumbra orgânica em florestas e Contact AO duplo anel suave (`6 px + 11.5 px`) sem linhas de grade 16 px.
+3. **Névoa Volumétrica Baixa com Separação de Altura (`WorldMeta.r` + `uHeightTex`):**
+   - Bruma ciano-azulada baixa (`#4A7B91`, densidade `0.36`) em `Minish Woods` / `Deepwood Shrine`, verde-musgo em `Castor Wilds`, índigo em `Royal Valley` e fumaça âmbar sutil (`0.13`) em `Cave of Flames` — pairando sobre `BG2` chão e afinando sobre copas `BG1` e ao redor do Link; ar limpo (`0.03`) em `Hyrule Town / Field / Lake Hylia`.
+4. **Luzes Pontuais Coloridas + Scatter na Névoa:**
+   - Tochas, lanterna, portais Minish, fadas, rupias/elementos, espada carregada e lava iluminam o cenário ao redor e espalham halo colorido na névoa baixa.
+5. **Bloom Cirúrgico de Núcleo (`hd2d_diorama_bloom_pre.frag`, threshold `0.90`, knee `0.14`):**
+   - Concentrado em núcleos emissivos e picos solares reais, sem borrar o rosto do Link/Zelda nem lavar telhados.
+6. **God Rays Dourados + Partículas em Estrela Pixel-Art (`✦`):**
+   - Feixes diagonais dourados acompanhando o ângulo solar e aberturas das nuvens; esporos mágicos em `Minish Woods`, `Deepwood Shrine`, portais e carga de espada renderizados como estrelas pixel-art nítidas de 4 pontas (`✦`) em `hd2d_particle.frag`.
+7. **Tilt-Shift Contido (`~68%` centro 100% nítido) + Bypass Real na GPU (`tilt_shift_enabled`):**
+   - `focusBandWidth = 0.34f`, `tiltShiftStrength = 0.88f` (bokeh restrito aos extremos topo `~18%` e base `~14%`).
+   - Quando `tilt_shift_enabled == false` (ou `TMC_HD2D_TILTSHIFT=0`), ambos os passes GPU de DoF (`Pass D1` + `Pass D2`) são completamente pulados — zero custo de GPU e nitidez integral ponta a ponta (validado em `DOCS/qa_screenshots/alttp_look/02_minish_woods_notilt.png`).

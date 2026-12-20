@@ -72,13 +72,18 @@ void main() {
         float ring = exp(-pow((r - 0.68) * 6.5, 2.0));
         alpha = ring * smoothstep(1.0, 0.85, r);
     } else {
-        /* Crisp 4-point diamond spark (sword charge / portal sparkle) */
-        float ax = abs(vLocalUv.x);
-        float ay = abs(vLocalUv.y);
-        float crossShape = exp(-(ax * 6.0 + ay * 1.8)) + exp(-(ay * 6.0 + ax * 1.8));
-        float centerDot = exp(-r * r * 12.0);
-        alpha = clamp((crossShape * 0.65 + centerDot) * smoothstep(1.0, 0.6, r), 0.0, 1.0);
-        col = mix(col, vec3(1.0), centerDot * 0.6);
+        /* Crisp 4-point pixel-art star sparkle (✦ — ALTTP t02/t08 forest spores,
+         * magic motes, portals & sword charge): pixel-grid snapped arms + bright core! */
+        vec2 qp = floor((vLocalUv * 0.5 + 0.5) * 9.0) / 9.0 * 2.0 - 1.0;
+        float ax = abs(qp.x);
+        float ay = abs(qp.y);
+        float horizArm = step(ay, 0.16) * (1.0 - smoothstep(0.22, 0.96, ax));
+        float vertArm  = step(ax, 0.16) * (1.0 - smoothstep(0.22, 0.96, ay));
+        float diamond  = 1.0 - smoothstep(0.18, 0.46, ax + ay);
+        float starPix  = clamp(max(max(horizArm, vertArm), diamond), 0.0, 1.0);
+        float softHalo = exp(-r * r * 5.2) * 0.30;
+        alpha = clamp(starPix * 0.96 + softHalo, 0.0, 1.0) * smoothstep(1.02, 0.86, r);
+        col = mix(col, vec3(1.0, 1.0, 0.98), clamp(diamond * 0.78 + starPix * 0.25, 0.0, 1.0));
     }
 
     float finalAlpha = alpha * vColor.a * hudMask * params.splitAndEffect.z;

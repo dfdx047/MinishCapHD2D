@@ -22,8 +22,8 @@ data class Hd2dSettings(
     val cameraPitchDeg: Float = 64.0f,             // 45..76
     val cameraFovDeg: Float = 20.0f,               // 14..36
     val tiltShiftEnabled: Boolean = true,          // false = full GPU DoF pass bypass (100% sharp)
-    val tiltShiftStrength: Float = 1.05f,          // 0..2
-    val focusBandWidth: Float = 0.28f,             // 0.14..0.44
+    val tiltShiftStrength: Float = 0.88f,          // 0..2 (ALTTP restrained top/bottom bokeh)
+    val focusBandWidth: Float = 0.34f,             // 0.14..0.44 (~68% razor-sharp center)
 
     // ---- Shadows & 3D Mirage Relief ----
     val shadowStrength: Float = 0.78f,             // 0..1.2
@@ -34,7 +34,7 @@ data class Hd2dSettings(
     val contactAoStrength: Float = 0.85f,          // 0..1.5
 
     // ---- Sunlight & Bloom ----
-    val sunBloomIntensity: Float = 0.44f,          // 0..1.2
+    val sunBloomIntensity: Float = 0.46f,          // 0..1.2
     val daylightGradingStrength: Float = 0.90f,    // 0..1.4
     val ambientIntensity: Float = 1.00f,           // 0.5..1.5
     val dynamicLightIntensity: Float = 1.05f,      // 0..1.8

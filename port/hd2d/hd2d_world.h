@@ -80,6 +80,7 @@ typedef struct Hd2dWorldSnapshot {
     int tileset_id;
     bool is_swamp_area;
     bool is_twilight_area;
+    bool is_clean_interior; /* normal houses/shops/buildings (lightType==0, not dungeon/cave/overworld): 100% clean bypass */
 
     /* Temporally smoothed (~0.25s) scene lighting & Style Bible parameters. */
     float ambient_rgb[3];

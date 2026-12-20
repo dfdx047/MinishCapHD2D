@@ -539,7 +539,7 @@ void CollectEntityLightsAndActions(Hd2dWorldSnapshot* out, int scrollX, int scro
         PushLight(out, px, py, 48.0f, 0.65f, 0.52f, 0.88f, 1.00f,
                   HD2D_LIGHT_FLAG_SOFT_PULSE | HD2D_LIGHT_FLAG_EMISSIVE_HALO, 61u, frame_w, frame_h);
     }
-    if (!hasLantern && (biome == HD2D_BIOME_DUNGEON || biome == HD2D_BIOME_LAVA || darkness > 0.20f)) {
+    if (!hasLantern && (biome == HD2D_BIOME_DUNGEON || biome == HD2D_BIOME_LAVA || gArea.lightType > 0)) {
         const float rad = (darkness > 0.25f) ? 64.0f : 58.0f;
         const float inten = (darkness > 0.25f) ? 0.58f : 0.32f;
         PushLight(out, px, py, rad, inten, 0.92f, 0.88f, 0.78f, HD2D_LIGHT_FLAG_CASTS_SHADOW, 3u, frame_w, frame_h);
@@ -950,6 +950,20 @@ extern "C" void Hd2d_World_Collect(Hd2dWorldSnapshot* out, int frame_width, int 
     const Hd2dBiome biome = ClassifyBiome(out->area_id);
     out->biome = (int)biome;
 
+    /* Normal building/house/shop interiors (not overworld, not dungeon, not cave, not dark):
+     * 100% clean bypass of Mirage shadows, Contact AO, fake lights, clouds, fog & particles. */
+    const uint8_t metaFlags = gArea.areaMetadata;
+    const bool isOutdoorOpenSky =
+        ((metaFlags & AR_IS_OVERWORLD) != 0u) ||
+        (out->area_id == AREA_MINISH_VILLAGE) ||
+        (out->area_id == AREA_CASTLE_GARDEN) ||
+        (out->area_id == AREA_DEEPWOOD_SHRINE_ENTRY) ||
+        (out->area_id == AREA_MINISH_PATHS);
+    const bool isDungeonOrCave =
+        ((metaFlags & (AR_IS_DUNGEON | AR_IS_MOLE_CAVE)) != 0u) ||
+        (biome == HD2D_BIOME_DUNGEON) || (biome == HD2D_BIOME_LAVA);
+    out->is_clean_interior = (!isOutdoorOpenSky && !isDungeonOrCave && gArea.lightType == 0);
+
     float targetDarkness = 0.0f;
     if (gArea.lightType == 1 || gArea.lightType == 2) {
         const float lit = Clamp01((float)gArea.lightLevel / 256.0f);
@@ -1113,10 +1127,12 @@ extern "C" void Hd2d_World_Collect(Hd2dWorldSnapshot* out, int frame_width, int 
     out->world_scroll_x = (float)(scrollX + shakeX);
     out->world_scroll_y = (float)(scrollY + shakeY);
 
-    BuildOccluderAndMaterialGrids(out, scrollLocalX, scrollLocalY, (int)gRoomControls.width, (int)gRoomControls.height,
-                                  biome);
-    CollectEntityLightsAndActions(out, scrollX, scrollY, shakeX, shakeY, frame_width, frame_height, biome,
-                                  out->darkness);
-    CollectTileLights(out, scrollLocalX, scrollLocalY, scrollX + shakeX, scrollY + shakeY, (int)gRoomControls.width,
-                      (int)gRoomControls.height, frame_width, frame_height);
+    if (!out->is_clean_interior) {
+        BuildOccluderAndMaterialGrids(out, scrollLocalX, scrollLocalY, (int)gRoomControls.width, (int)gRoomControls.height,
+                                      biome);
+        CollectEntityLightsAndActions(out, scrollX, scrollY, shakeX, shakeY, frame_width, frame_height, biome,
+                                      out->darkness);
+        CollectTileLights(out, scrollLocalX, scrollLocalY, scrollX + shakeX, scrollY + shakeY, (int)gRoomControls.width,
+                          (int)gRoomControls.height, frame_width, frame_height);
+    }
 }

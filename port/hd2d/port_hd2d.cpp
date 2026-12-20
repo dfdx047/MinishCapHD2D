@@ -1456,7 +1456,7 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
         cu.gradingAndBloom[0] = cfg->bloom_enabled ? cfg->bloom_intensity : 0.0f;
         cu.gradingAndBloom[1] = cfg->color_grading;
         cu.gradingAndBloom[2] = sWorld.vignette_strength * cfg->vignette_intensity;
-        cu.gradingAndBloom[3] = sWorld.effect_weight;
+        cu.gradingAndBloom[3] = sWorld.is_clean_interior ? 0.0f : sWorld.effect_weight;
         cu.atmoParams[0] = (cfg->atmosphere_enabled && cfg->preset >= HD2D_PRESET_MEDIUM)
                                ? (sWorld.god_rays_opacity * cfg->god_rays_intensity)
                                : (cfg->atmosphere_enabled ? sWorld.god_rays_opacity * cfg->god_rays_intensity * 0.55f

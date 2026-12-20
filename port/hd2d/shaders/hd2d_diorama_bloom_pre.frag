@@ -19,17 +19,19 @@ layout(location = 0) out vec4 oBloom;
 
 vec3 extractSunBloom(vec2 uv) {
     vec3 c = texture(uDioramaScene, uv).rgb;
-    float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    /* Surgical ALTTP Core Bloom: focuses cleanly on HDR emissive cores (charged sword,
+     * torches, lava, portals, fairies, water glints) & true sunlit peaks — NEVER
+     * producing muddy haze over Link's/Zelda's face or washing out sunlit roofs/paths! */
+    float peak = max(c.r, max(c.g, c.b));
+    float luma = dot(c, vec3(0.299, 0.587, 0.114));
+    float level = mix(luma, peak, 0.68);
     float threshold = params.threshKneeTexel.x;
-    float knee = params.threshKneeTexel.y;
+    float knee = max(params.threshKneeTexel.y, 0.02);
 
-    float soft = clamp(luma - threshold + knee, 0.0, 2.0 * knee);
-    soft = (soft * soft) / (4.0 * knee + 1e-4);
-    float contrib = max(luma - threshold, soft) / max(luma, 1e-4);
-
-    vec3 outC = c * clamp(contrib, 0.0, 1.5);
-    /* Karis-style stabilization so single sparkly pixels never strobe. */
-    return outC / (1.0 + 0.22 * max(outC.r, max(outC.g, outC.b)));
+    float t = clamp((level - threshold + knee) / (2.0 * knee), 0.0, 1.0);
+    float coreWeight = t * t * (0.45 + 0.55 * smoothstep(threshold, threshold + 0.45, peak));
+    vec3 outC = c * coreWeight;
+    return outC / (1.0 + 0.24 * max(outC.r, max(outC.g, outC.b)));
 }
 
 void main() {

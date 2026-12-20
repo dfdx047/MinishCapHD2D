@@ -158,9 +158,9 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
     cfg->diorama_shadow_strength = 0.78f;
     cfg->diorama_shadow_softness = 1.45f;
     cfg->diorama_dof_enabled = true;
-    cfg->diorama_dof_strength = 1.05f;
-    cfg->diorama_focus_band = 0.28f;
-    cfg->diorama_sun_bloom = 0.44f;
+    cfg->diorama_dof_strength = 0.88f;
+    cfg->diorama_focus_band = 0.34f;
+    cfg->diorama_sun_bloom = 0.46f;
     cfg->diorama_wall_fade = false;
 
     /* Surface Renewal & 2D Flat defaults */
@@ -196,7 +196,7 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
     cfg->bloom_intensity = 0.55f;
     cfg->color_grading = 0.90f;
     cfg->vignette_intensity = 0.85f;
-    cfg->tilt_shift_enabled = false;
+    cfg->tilt_shift_enabled = true;
     cfg->tilt_shift_strength = 0.30f;
 }
 
@@ -301,6 +301,12 @@ extern "C" void Hd2d_Config_Load(void) {
     const char* envDebug = std::getenv("TMC_HD2D_DEBUG");
     if (envDebug && envDebug[0]) {
         sCfg.debug_view = std::atoi(envDebug);
+    }
+    const char* envTilt = std::getenv("TMC_HD2D_TILTSHIFT");
+    if (envTilt && envTilt[0]) {
+        const bool on = (envTilt[0] != '0');
+        sCfg.tilt_shift_enabled = on;
+        sCfg.diorama_dof_enabled = on;
     }
 
     SanitizeConfig(&sCfg);

@@ -225,8 +225,9 @@ struct MirageSceneUbo {
     float occInfoAndWater[4];
     float screenAndScene[4];
     float extraFlags[4];
-    float cloudAndRays[4]; /* x = cloudStr, y = cloudScale, z = cloudDriftPhase, w = sunRaysStr */
-    float worldOrigin[4];  /* xy = room origin_x/y for seamless world-space clouds, zw = unused */
+    float cloudAndRays[4];       /* x = cloudStr, y = cloudScale, z = cloudDriftPhase, w = sunRaysStr */
+    float worldOrigin[4];        /* xy = room origin_x/y, zw = playerRoomPx (for mist clearing) */
+    float fogColorAndDensity[4]; /* rgb = low volumetric mist tint, w = mist density */
 };
 
 struct DioramaSceneUbo {
@@ -679,7 +680,23 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad, bool mirag
     const bool topBelow = TopMapShown() && (ct & 3) > (cb & 3);
     const bool hasTop = TopMapShown() && !topBelow;
     const Uint32 tChar = ((ct >> 2) & 3u) * 0x4000u, t8 = (ct & 0x80) ? 1u : 0u;
-    const bool outdoors = (gArea.areaMetadata & AR_IS_OVERWORLD) != 0;
+    const bool outdoors = ((gArea.areaMetadata & AR_IS_OVERWORLD) != 0) ||
+                          (gRoomControls.area == AREA_MINISH_VILLAGE) ||
+                          (gRoomControls.area == AREA_CASTLE_GARDEN) ||
+                          (gRoomControls.area == AREA_DEEPWOOD_SHRINE_ENTRY);
+
+    /* In Mirage mode outdoors, disable 100% of tile-based box shadow casters and
+     * tile-grid VirtualHeightTex / Contact AO so ZERO hard 90-deg dark rectangles
+     * ever appear on trees, bushes, tall grass (ACT_TILE_47), flowers, mushrooms,
+     * stumps, yards, or islands! Outdoor depth is carried organically by silky
+     * world-space cloud/canopy shadows, Capcom's hand-painted pixel-art shadows,
+     * and soft grounded character shadows (Link / Zelda / NPCs). */
+    if (mirageMode && outdoors) {
+        std::memset(sD.height_pixels, 0, sizeof(sD.height_pixels));
+        sD.max_virtual_height = std::max(40.0f, 44.0f * heightScale);
+        sD.map_vert_count = 0;
+        return;
+    }
     const float topLift = kBaseTopLayerLift * heightScale;
 
     auto inRoom = [&](int x, int y) { return x >= 0 && y >= 0 && x < W && y < H; };
@@ -958,37 +975,56 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad, bool mirag
                  (topLayer ? t8 : b8) | (mask << 8));
     };
 
-    /* Grounded shadow-only volume for compact bushes/fences/props so every single
-     * bush & signpost casts a clean, continuous Pokemon-style shadow onto the grass
-     * WITHOUT self-shadowing or punching square height-map holes! */
-    auto bushShadowCore = [&](int x, int y, float coreH, float yBase = 2.0f, float shiftNW = 1.6f) {
-        const float xc = x * 16.0f + 8.0f - shiftNW;
-        const float zc = (y * 16.0f + 8.5f - shiftNW) * zScale;
-        const float hw = 5.4f;
-        const float hz = 5.4f * zScale;
+    /* Watertight solid 3D shadow-only box (top + 4 vertical faces, matFlags = 256u|512u).
+     * Eliminates ALL window-blind / cross-fin gaps at ANY sun angle (0..360) or elevation! */
+    auto emitSolidShadowBox = [&](float x0, float x1, float y0, float y1, float z0, float z1) {
         const Uint32 shFlags = ((256u | 512u) << 4);
-        const float cEW[4][3] = { { xc - hw, coreH, zc }, { xc + hw, coreH, zc },
-                                  { xc - hw, yBase, zc }, { xc + hw, yBase, zc } };
-        EmitQuad(sD.map_verts, kMaxMapVerts, n, cEW, kNormSouth, 0, 0, 16, 16, shFlags, 0u, bChar, b8);
-        const float cNS[4][3] = { { xc, coreH, zc - hz }, { xc, coreH, zc + hz },
-                                  { xc, yBase, zc - hz }, { xc, yBase, zc + hz } };
-        EmitQuad(sD.map_verts, kMaxMapVerts, n, cNS, kNormEast, 0, 0, 16, 16, shFlags, 0u, bChar, b8);
+        /* Top lid */
+        const float cTop[4][3] = { { x0, y1, z0 }, { x1, y1, z0 }, { x0, y1, z1 }, { x1, y1, z1 } };
+        EmitQuad(sD.map_verts, kMaxMapVerts, n, cTop, kNormUp, 0, 0, 16, 16, shFlags, 0u, bChar, b8);
+        /* South wall */
+        const float cS[4][3] = { { x0, y1, z1 }, { x1, y1, z1 }, { x0, y0, z1 }, { x1, y0, z1 } };
+        EmitQuad(sD.map_verts, kMaxMapVerts, n, cS, kNormSouth, 0, 0, 16, 16, shFlags, 0u, bChar, b8);
+        /* North wall */
+        const float cN[4][3] = { { x0, y1, z0 }, { x1, y1, z0 }, { x0, y0, z0 }, { x1, y0, z0 } };
+        EmitQuad(sD.map_verts, kMaxMapVerts, n, cN, kNormNorth, 0, 0, 16, 16, shFlags, 0u, bChar, b8);
+        /* West wall */
+        const float cW[4][3] = { { x0, y1, z0 }, { x0, y1, z1 }, { x0, y0, z0 }, { x0, y0, z1 } };
+        EmitQuad(sD.map_verts, kMaxMapVerts, n, cW, kNormWest, 0, 0, 16, 16, shFlags, 0u, bChar, b8);
+        /* East wall */
+        const float cE[4][3] = { { x1, y1, z0 }, { x1, y1, z1 }, { x1, y0, z0 }, { x1, y0, z1 } };
+        EmitQuad(sD.map_verts, kMaxMapVerts, n, cE, kNormEast, 0, 0, 16, 16, shFlags, 0u, bChar, b8);
     };
 
-    /* Mirage-only vertical volumetric canopy proxy for big trees (strictly centered
-     * on the tree's tile footprint -> ZERO tilted overhang stripes on neighbor trees!). */
-    auto mirageTreeShadow = [&](int x, int y, float topY) {
+    /* Grounded watertight shadow mini-box for outdoor bushes/fences/props:
+     * Solid silhouette at ANY sun angle, zero gaps, zero height-map cutouts! */
+    auto bushShadowCore = [&](int x, int y, float coreH, float yBase = 1.5f, float inset = 2.5f) {
+        const float x0 = x * 16.0f + inset, x1 = (x + 1) * 16.0f - inset;
+        const float z0 = (y * 16.0f + inset) * zScale, z1 = ((y + 1) * 16.0f - inset) * zScale;
+        emitSolidShadowBox(x0, x1, yBase, coreH, z0, z1);
+    };
+
+    /* Mirage watertight domed canopy block for big trees:
+     * Interior tiles merge seamlessly (0 inset, full 24px height -> ZERO slits at any sun angle!),
+     * while outer corner tiles of 3x3 pine/broadleaf trees bevel inward (4.5px) and step down
+     * (16px) to form an organic rounded canopy dome silhouette instead of sharp 90-deg brick corners! */
+    auto mirageTreeShadow = [&](int x, int y, float topY, const Uint8* tileKind) {
         if (inRoom(x, y)) {
-            casterTopY[y * 64 + x] = std::max(casterTopY[y * 64 + x], topY + 2.0f);
+            casterTopY[y * 64 + x] = std::max(casterTopY[y * 64 + x], topY + 3.0f);
         }
-        const float x0 = x * 16.0f + 1.5f, x1 = x * 16.0f + 14.5f;
-        const float z0 = (y * 16.0f + 1.5f) * zScale, z1 = (y * 16.0f + 14.5f) * zScale;
-        const float xc = x * 16.0f + 8.0f, zc = (y * 16.0f + 8.0f) * zScale;
-        const Uint32 shFlags = ((256u | 512u) << 4);
-        const float cEW[4][3] = { { x0, topY, zc }, { x1, topY, zc }, { x0, 2.5f, zc }, { x1, 2.5f, zc } };
-        EmitQuad(sD.map_verts, kMaxMapVerts, n, cEW, kNormSouth, 0, 0, 16, 16, shFlags, 0u, bChar, b8);
-        const float cNS[4][3] = { { xc, topY, z0 }, { xc, topY, z1 }, { xc, 2.5f, z0 }, { xc, 2.5f, z1 } };
-        EmitQuad(sD.map_verts, kMaxMapVerts, n, cNS, kNormEast, 0, 0, 16, 16, shFlags, 0u, bChar, b8);
+        const bool nL = inRoom(x - 1, y) && tileKind[y * 64 + (x - 1)] == 5;
+        const bool nR = inRoom(x + 1, y) && tileKind[y * 64 + (x + 1)] == 5;
+        const bool nU = inRoom(x, y - 1) && tileKind[(y - 1) * 64 + x] == 5;
+        const bool nD = inRoom(x, y + 1) && tileKind[(y + 1) * 64 + x] == 5;
+        const int nbCount = (int)nL + (int)nR + (int)nU + (int)nD;
+        const bool isCorner = (nbCount <= 2) && !((nL && nR) || (nU && nD));
+        const float outerInset = isCorner ? 4.6f : 2.2f;
+        const float tileTopY = isCorner ? (topY * 0.66f) : (nbCount == 3 ? topY * 0.92f : topY);
+        const float x0 = x * 16.0f + (nL ? 0.0f : outerInset);
+        const float x1 = (x + 1) * 16.0f - (nR ? 0.0f : outerInset);
+        const float z0 = (y * 16.0f + (nU ? 0.0f : outerInset)) * zScale;
+        const float z1 = ((y + 1) * 16.0f - (nD ? 0.0f : outerInset)) * zScale;
+        emitSolidShadowBox(x0, x1, 1.5f, tileTopY, z0, z1);
     };
 
     auto wallV = [&](int x, int y, float zFace, float h0, float hh, Uint32 mask, Uint32 fill,
@@ -1207,7 +1243,9 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad, bool mirag
                  * when bushes/stumps sit inside a big tree shadow!). */
                 if (mirageMode) {
                     const bool isFlatStump = DarkTile(x, y) && !Foliage(x, y);
-                    bushShadowCore(x, y, (isFlatStump ? 4.5f : 11.5f) * heightScale, 2.2f, 1.8f);
+                    if (!isFlatStump) {
+                        bushShadowCore(x, y, 10.5f * heightScale, 1.5f, 2.6f);
+                    }
                 } else {
                     underlay(x, y);
                     const float zAnc = z1 - 1.5f * zScale;
@@ -1232,7 +1270,9 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad, bool mirag
             } else if (kind[t] == 1) {
                 if (mirageMode) {
                     const bool isFlatStump = DarkTile(x, y) && !Foliage(x, y);
-                    bushShadowCore(x, y, (isFlatStump ? 4.5f : 11.5f) * heightScale, 2.2f, 1.8f);
+                    if (!isFlatStump) {
+                        bushShadowCore(x, y, 10.5f * heightScale, 1.5f, 2.6f);
+                    }
                 } else {
                     underlay(x, y);
                     popUpCard(x, y, false, z1 - 2.0f * zScale, 0.0f, 15.0f * heightScale, propSlot[t], mf);
@@ -1312,7 +1352,7 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad, bool mirag
             if (mirageMode) {
                 for (int r = yt; r <= yb; ++r) {
                     if (Cover(x, r) > 0 || !DarkTile(x, r)) {
-                        mirageTreeShadow(x, r, 25.0f * heightScale);
+                        mirageTreeShadow(x, r, 24.0f * heightScale, kind);
                     }
                 }
                 continue;
@@ -1334,14 +1374,45 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad, bool mirag
             continue;
         }
 
-        /* In Mirage mode, prevent south-facing outdoor cliff drops (walkable plateau grass
-         * directly north of the brown cliff wall) from sticking up like freestanding walls
-         * and casting a rectangular shadow box backward onto the flower plateau above them! */
-        if (mirageMode && outdoors && !rn.lowBlock && Cover(x, yb) == 0 &&
-            (isWalkableLand(x, yt - 1) || isWalkableLand(x, yt - 2))) {
+        /* In Mirage mode, handle outdoor cliff drops cleanly so:
+         * - South-facing brown rock faces below a walkable flower plateau NEVER cast
+         *   phantom shadows onto the flowers or onto themselves (s07/s08/s25 bug!).
+         * - Vertical west/east cliff edges (walkable grass on left AND right) cast a
+         *   clean solid shadow onto the lower path (s86/s87!) without self-shadowing.
+         * - Real houses & buildings (Cover > 0 or solid roofs) cast bold, solid 3D shadows! */
+        if (mirageMode && outdoors && Cover(x, yb) == 0 && Cover(x, yt) == 0) {
+            const bool walkNorth = isWalkableLand(x, yt - 1) || isWalkableLand(x, yt - 2);
+            const bool walkSouth = isWalkableLand(x, yb + 1) || isWalkableLand(x, yb + 2);
+            const bool walkWest  = isWalkableLand(x - 1, (yt + yb) / 2);
+            const bool walkEast  = isWalkableLand(x + 1, (yt + yb) / 2);
+            if (walkWest && walkEast && (yb - yt + 1) >= 2) {
+                const float ridgeH = 18.0f * heightScale;
+                emitSolidShadowBox(x * 16.0f + 2.0f, (x + 1) * 16.0f - 2.0f, 1.0f, ridgeH,
+                                   yt * 16.0f * zScale, (yb + 1) * 16.0f * zScale);
+                for (int r = yt; r <= yb; ++r) {
+                    casterTopY[r * 64 + x] = ridgeH + 3.0f;
+                    hmap[r * 64 + x] = ridgeH;
+                }
+                continue;
+            }
+            if (walkNorth && walkSouth) {
+                for (int r = yt; r <= yb; ++r) {
+                    casterTopY[r * 64 + x] = 0.0f;
+                    hmap[r * 64 + x] = 0.0f;
+                }
+                continue;
+            }
+        }
+        /* In Mirage mode, emit watertight solid shadow blocks for houses, walls & indoor
+         * obstacles so shadows have ZERO seams, ZERO gaps & ZERO corner leaks! */
+        if (mirageMode) {
+            const float boxH = rn.lowBlock ? (10.0f * heightScale) : topH;
+            const float inset = rn.lowBlock ? 2.0f : 0.0f;
+            emitSolidShadowBox(x * 16.0f + inset, (x + 1) * 16.0f - inset, 0.5f, boxH,
+                               (yt * 16.0f + inset) * zScale, ((yb + 1) * 16.0f - inset) * zScale);
             for (int r = yt; r <= yb; ++r) {
-                casterTopY[r * 64 + x] = 0.0f;
-                hmap[r * 64 + x] = 0.0f;
+                casterTopY[r * 64 + x] = rn.lowBlock ? 0.0f : (boxH + 3.0f);
+                hmap[r * 64 + x] = rn.lowBlock ? 0.0f : boxH;
             }
             continue;
         }
@@ -1449,6 +1520,24 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad, bool mirag
      * canopies, houses & walls (>= 18px) — short props/bushes/stumps stay strictly 0.0
      * so big tree shadows flow continuously without bright 16x16 square cutouts!
      * Two passes of soft blur eliminate any straight 16x16 tile seams! */
+    /* Seal any 1-tile dark seam/notch between adjacent tall tree canopies or walls
+     * so neighbor shadow boxes NEVER cast a rectangular cutout into a canopy seam! */
+    for (int y = 0; y < H; ++y) {
+        for (int x = 0; x < W; ++x) {
+            const int t = y * 64 + x;
+            if (!Geom(x, y) || casterTopY[t] >= 16.0f * heightScale) continue;
+            const float cL = inRoom(x - 1, y) ? casterTopY[y * 64 + (x - 1)] : 0.0f;
+            const float cR = inRoom(x + 1, y) ? casterTopY[y * 64 + (x + 1)] : 0.0f;
+            const float cU = inRoom(x, y - 1) ? casterTopY[(y - 1) * 64 + x] : 0.0f;
+            const float cD = inRoom(x, y + 1) ? casterTopY[(y + 1) * 64 + x] : 0.0f;
+            if (cL >= 18.0f * heightScale && cR >= 18.0f * heightScale) {
+                casterTopY[t] = std::min(cL, cR);
+            } else if (cU >= 18.0f * heightScale && cD >= 18.0f * heightScale) {
+                casterTopY[t] = std::min(cU, cD);
+            }
+        }
+    }
+
     float actualMaxH = std::max(40.0f, 44.0f * heightScale);
     for (int y = 0; y < H; ++y) {
         for (int x = 0; x < W; ++x) {
@@ -2022,15 +2111,15 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
             std::memcpy(c, d, sizeof(c));
             norm = flatNorm;
         } else if (mirageMode) {
-            /* Mirage shadow-only upright billboard facing the sun horizontally ->
-             * Link, Zelda, NPCs & enemies cast crisp, full-width shadows from ANY azimuth! */
+            /* Mirage grounded upright shadow billboard facing the sun horizontally ->
+             * anchored tightly at footY=0.0 so Link & NPC shadows touch their boots with zero gap! */
             const int foot = std::max<int>(tag.groundY, sy1);
             const float cx = 0.5f * (x0 + x1);
-            const float halfW = 0.5f * (float)o.w;
+            const float halfW = 0.38f * (float)o.w;
             const float footZ = (foot + scrollY) * zScale;
-            const float footY = elev + 0.35f;
-            const float h0 = (float)(foot - sy0) * 1.10f * hScale;
-            const float h1 = (float)(foot - sy1) * 1.10f * hScale;
+            const float footY = elev;
+            const float h0 = (float)(foot - sy0) * 0.96f * hScale;
+            const float h1 = (float)(foot - sy1) * 0.96f * hScale;
             const float dx = sunRightX * halfW;
             const float dz = sunRightZ * halfW * zScale;
             const float d[4][3] = { { cx - dx, footY + h0, footZ - dz },
@@ -2242,8 +2331,9 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
 
     /* =========================================================================
      * PASS A: 3D Directional Shadow Map (Depth-Only with Alpha Cutout)
+     * Skipped completely in clean house/shop interiors (zero GPU cost!).
      * ========================================================================= */
-    {
+    if (!world->is_clean_interior) {
         SDL_GPUDepthStencilTargetInfo dep{};
         dep.texture = sD.shadow_tex;
         dep.clear_depth = 1.0f;
@@ -2281,8 +2371,12 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
 
     /* =========================================================================
      * PASS B: Diorama Mirage (Single Continuous Quad) OR Extruded 3D Scene
+     * Skipped completely in clean house/shop interiors (renders 100% clean original
+     * sharp-bilinear widescreen + pure 2D isolated HUD in Pass E!).
      * ========================================================================= */
-    if (mirageMode && mirageVertCount > 0) {
+    if (world->is_clean_interior) {
+        /* Complete bypass: zero shadows, Contact AO, fake lights, clouds, fog, bloom, DoF. */
+    } else if (mirageMode && mirageVertCount > 0) {
         SDL_GPUColorTargetInfo ct{};
         ct.texture = sD.scene_tex;
         ct.clear_color = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -2290,7 +2384,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         ct.store_op = SDL_GPU_STOREOP_STORE;
 
         const bool isOutdoor = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
-        const float biomeShadowMul = isOutdoor ? 1.0f : (world->biome == HD2D_BIOME_INTERIOR ? 0.65f : 0.45f);
+        const float biomeShadowMul = isOutdoor ? 0.56f : (world->biome == HD2D_BIOME_INTERIOR ? 0.0f : 0.45f);
         const float ambMul = cfg->ambient_intensity;
 
         MirageSceneUbo mu{};
@@ -2301,39 +2395,53 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         mu.sunDirAndShadow[3] = cfg->diorama_shadow_strength * biomeShadowMul;
 
         if (isOutdoor && !world->is_twilight_area) {
-            /* Pokemon-calibrated neutral crisp daylight (ZERO banana-yellow blowout!)
-             * Sunlit sum ~1.06 neutral-airy white-cream; cast shadows crisp cool slate-blue! */
-            mu.sunColorAndSoft[0] = 0.42f * ambMul;
-            mu.sunColorAndSoft[1] = 0.42f * ambMul;
-            mu.sunColorAndSoft[2] = 0.40f * ambMul;
-            mu.ambientAndBiome[0] = 0.63f * ambMul;
-            mu.ambientAndBiome[1] = 0.66f * ambMul;
-            mu.ambientAndBiome[2] = 0.72f * ambMul;
-            mu.shadowTintAndAO[0] = 0.56f;
-            mu.shadowTintAndAO[1] = 0.64f;
-            mu.shadowTintAndAO[2] = 0.84f;
+            /* ALTTP HD-2D Golden Sunlight (#FFE4A4) x Deep Cool Emerald-Petroleum Shadows:
+             * Sunlit clearings & foliage gleam warm gold; canopy/building shadows drop into
+             * rich, cinematic emerald-teal/indigo depth (zero washed-out neon GBA look!). */
+            if (world->biome == HD2D_BIOME_FOREST) {
+                mu.sunColorAndSoft[0] = 0.58f * ambMul;
+                mu.sunColorAndSoft[1] = 0.50f * ambMul;
+                mu.sunColorAndSoft[2] = 0.33f * ambMul;
+                mu.ambientAndBiome[0] = 0.44f * ambMul;
+                mu.ambientAndBiome[1] = 0.54f * ambMul;
+                mu.ambientAndBiome[2] = 0.60f * ambMul;
+                mu.shadowTintAndAO[0] = 0.34f;
+                mu.shadowTintAndAO[1] = 0.52f;
+                mu.shadowTintAndAO[2] = 0.62f;
+            } else {
+                mu.sunColorAndSoft[0] = 0.56f * ambMul;
+                mu.sunColorAndSoft[1] = 0.49f * ambMul;
+                mu.sunColorAndSoft[2] = 0.34f * ambMul;
+                mu.ambientAndBiome[0] = 0.50f * ambMul;
+                mu.ambientAndBiome[1] = 0.56f * ambMul;
+                mu.ambientAndBiome[2] = 0.64f * ambMul;
+                mu.shadowTintAndAO[0] = 0.42f;
+                mu.shadowTintAndAO[1] = 0.56f;
+                mu.shadowTintAndAO[2] = 0.70f;
+            }
         } else if (world->biome == HD2D_BIOME_INTERIOR) {
-            /* Warm, cozy, 100% readable interiors (never murky or crushed dark). */
-            mu.sunColorAndSoft[0] = 0.28f * ambMul;
-            mu.sunColorAndSoft[1] = 0.25f * ambMul;
-            mu.sunColorAndSoft[2] = 0.20f * ambMul;
-            mu.ambientAndBiome[0] = 0.68f * ambMul;
-            mu.ambientAndBiome[1] = 0.64f * ambMul;
-            mu.ambientAndBiome[2] = 0.60f * ambMul;
-            mu.shadowTintAndAO[0] = 0.64f;
-            mu.shadowTintAndAO[1] = 0.66f;
-            mu.shadowTintAndAO[2] = 0.78f;
+            /* Warm, cozy, crisp interiors with gentle window sunlight contrast. */
+            mu.sunColorAndSoft[0] = 0.32f * ambMul;
+            mu.sunColorAndSoft[1] = 0.27f * ambMul;
+            mu.sunColorAndSoft[2] = 0.19f * ambMul;
+            mu.ambientAndBiome[0] = 0.64f * ambMul;
+            mu.ambientAndBiome[1] = 0.60f * ambMul;
+            mu.ambientAndBiome[2] = 0.58f * ambMul;
+            mu.shadowTintAndAO[0] = 0.54f;
+            mu.shadowTintAndAO[1] = 0.58f;
+            mu.shadowTintAndAO[2] = 0.72f;
         } else {
-            /* Atmospheric Dungeons / Caves / Lava / Twilight: readable cool ambience + vivid torches. */
-            mu.sunColorAndSoft[0] = std::max(0.22f, world->sun_rgb[0] * 1.15f) * ambMul;
-            mu.sunColorAndSoft[1] = std::max(0.22f, world->sun_rgb[1] * 1.15f) * ambMul;
-            mu.sunColorAndSoft[2] = std::max(0.24f, world->sun_rgb[2] * 1.15f) * ambMul;
-            mu.ambientAndBiome[0] = std::max(0.46f, world->ambient_rgb[0] * 1.18f) * ambMul;
-            mu.ambientAndBiome[1] = std::max(0.46f, world->ambient_rgb[1] * 1.18f) * ambMul;
-            mu.ambientAndBiome[2] = std::max(0.50f, world->ambient_rgb[2] * 1.18f) * ambMul;
-            mu.shadowTintAndAO[0] = std::max(0.54f, world->shadow_tint[0]);
-            mu.shadowTintAndAO[1] = std::max(0.56f, world->shadow_tint[1]);
-            mu.shadowTintAndAO[2] = std::max(0.66f, world->shadow_tint[2]);
+            /* Deepwood Shrine / Cave of Flames / Twilight: deep indigo/wine shadows + vivid HDR lights. */
+            const bool isLavaBiome = (world->biome == HD2D_BIOME_LAVA);
+            mu.sunColorAndSoft[0] = std::max(0.20f, world->sun_rgb[0] * 1.12f) * ambMul;
+            mu.sunColorAndSoft[1] = std::max(0.20f, world->sun_rgb[1] * 1.10f) * ambMul;
+            mu.sunColorAndSoft[2] = std::max(0.22f, world->sun_rgb[2] * 1.10f) * ambMul;
+            mu.ambientAndBiome[0] = std::max(0.40f, world->ambient_rgb[0] * 1.08f) * ambMul;
+            mu.ambientAndBiome[1] = std::max(0.42f, world->ambient_rgb[1] * 1.08f) * ambMul;
+            mu.ambientAndBiome[2] = std::max(0.46f, world->ambient_rgb[2] * 1.12f) * ambMul;
+            mu.shadowTintAndAO[0] = isLavaBiome ? 0.50f : 0.38f;
+            mu.shadowTintAndAO[1] = isLavaBiome ? 0.36f : 0.46f;
+            mu.shadowTintAndAO[2] = isLavaBiome ? 0.44f : 0.68f;
         }
         mu.sunColorAndSoft[3] = cfg->diorama_shadow_softness;
         mu.ambientAndBiome[3] = (float)world->biome;
@@ -2390,14 +2498,61 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         const bool isOpenSky = isOpenSkyArea && isOutdoor && !world->is_twilight_area;
         const float presetAtmMul = (cfg->preset == HD2D_PRESET_LOW) ? 0.90f : 1.0f;
         const bool atmOn = cfg->atmosphere_enabled && isOpenSky;
+        const bool interiorRays = cfg->atmosphere_enabled && (world->biome == HD2D_BIOME_INTERIOR);
         mu.cloudAndRays[0] = atmOn ? (cfg->cloud_shadow_strength * presetAtmMul) : 0.0f;
         mu.cloudAndRays[1] = cfg->cloud_scale;
         mu.cloudAndRays[2] = world->time_sec * cfg->cloud_drift_speed;
-        mu.cloudAndRays[3] = atmOn ? (cfg->sun_rays_overworld * presetAtmMul) : 0.0f;
+        mu.cloudAndRays[3] = atmOn ? (cfg->sun_rays_overworld * presetAtmMul)
+                           : (interiorRays ? (cfg->sun_rays_overworld * 0.45f * presetAtmMul) : 0.0f);
         mu.worldOrigin[0] = (float)gRoomControls.origin_x;
         mu.worldOrigin[1] = (float)gRoomControls.origin_y;
-        mu.worldOrigin[2] = 0.0f;
-        mu.worldOrigin[3] = 0.0f;
+        mu.worldOrigin[2] = world->player_valid ? (float)(gPlayerEntity.base.x.HALF.HI - gRoomControls.origin_x)
+                                                : (scrollX + (float)log_w * 0.5f);
+        mu.worldOrigin[3] = world->player_valid ? (float)(gPlayerEntity.base.y.HALF.HI - gRoomControls.origin_y)
+                                                : (scrollY + (float)log_h * 0.5f);
+
+        /* Pillar 3: Height-separated low volumetric mist (ALTTP t02/t08 look).
+         * Minish Woods / Deepwood / Swamp / Royal Valley get soft ground mist (#4A7B91 etc.)
+         * that thins over BG1 canopies; sunny Hyrule Town/Field/Lake Hylia stays crystal clear! */
+        const float fogScale = cfg->atmosphere_enabled ? (cfg->fog_intensity * presetAtmMul) : 0.0f;
+        if (world->is_swamp_area) {
+            mu.fogColorAndDensity[0] = 0.28f;
+            mu.fogColorAndDensity[1] = 0.46f;
+            mu.fogColorAndDensity[2] = 0.34f;
+            mu.fogColorAndDensity[3] = 0.34f * fogScale;
+        } else if (world->is_twilight_area) {
+            mu.fogColorAndDensity[0] = 0.24f;
+            mu.fogColorAndDensity[1] = 0.33f;
+            mu.fogColorAndDensity[2] = 0.48f;
+            mu.fogColorAndDensity[3] = 0.36f * fogScale;
+        } else if (world->biome == HD2D_BIOME_FOREST) {
+            /* #4A7B91 cool cyan-blue forest floor mist matching ALTTP t02/t08! */
+            mu.fogColorAndDensity[0] = 0.29f;
+            mu.fogColorAndDensity[1] = 0.48f;
+            mu.fogColorAndDensity[2] = 0.57f;
+            mu.fogColorAndDensity[3] = 0.36f * fogScale;
+        } else if (world->biome == HD2D_BIOME_DUNGEON) {
+            mu.fogColorAndDensity[0] = 0.24f;
+            mu.fogColorAndDensity[1] = 0.41f;
+            mu.fogColorAndDensity[2] = 0.51f;
+            mu.fogColorAndDensity[3] = 0.34f * fogScale;
+        } else if (world->biome == HD2D_BIOME_LAVA) {
+            mu.fogColorAndDensity[0] = 0.43f;
+            mu.fogColorAndDensity[1] = 0.24f;
+            mu.fogColorAndDensity[2] = 0.15f;
+            mu.fogColorAndDensity[3] = 0.13f * fogScale;
+        } else if (world->biome == HD2D_BIOME_INTERIOR) {
+            mu.fogColorAndDensity[0] = 0.62f;
+            mu.fogColorAndDensity[1] = 0.56f;
+            mu.fogColorAndDensity[2] = 0.46f;
+            mu.fogColorAndDensity[3] = 0.04f * fogScale;
+        } else {
+            /* Sunny Hyrule Town / Field / Lake Hylia: crystal-clear air (~0.03) */
+            mu.fogColorAndDensity[0] = 0.56f;
+            mu.fogColorAndDensity[1] = 0.72f;
+            mu.fogColorAndDensity[2] = 0.84f;
+            mu.fogColorAndDensity[3] = 0.03f * fogScale;
+        }
 
         LightArrayUbo la{};
         for (int i = 0; i < world->light_count && i < HD2D_MAX_LIGHTS; ++i) {
@@ -2578,11 +2733,14 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
      * PASS C: Selective Sun Bloom & Emissive Glow (Dual-Kawase, 3-4 mips)
      * ========================================================================= */
     const int bloomLevels = (cfg->preset >= HD2D_PRESET_HIGH) ? 4 : 3;
-    {
+    if (!world->is_clean_interior) {
         const bool sunnyBiome = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
         BloomPreUbo bp{};
-        bp.threshKneeTexel[0] = sunnyBiome ? (mirageMode ? 0.98f : 0.96f) : world->bloom_threshold;
-        bp.threshKneeTexel[1] = sunnyBiome ? (mirageMode ? 0.16f : 0.20f) : world->bloom_knee;
+        /* Surgical ALTTP Core Bloom threshold (0.90, knee 0.14):
+         * Focuses cleanly on emissive cores (charged sword, torches, lava, portals,
+         * water sparkles) & true sunlit peaks — zero muddy halo on Link's face! */
+        bp.threshKneeTexel[0] = sunnyBiome ? (mirageMode ? 0.90f : 0.88f) : std::max(0.86f, world->bloom_threshold);
+        bp.threshKneeTexel[1] = sunnyBiome ? 0.14f : world->bloom_knee;
         bp.threshKneeTexel[2] = 1.0f / (float)sD.scene_w;
         bp.threshKneeTexel[3] = 1.0f / (float)sD.scene_h;
 
@@ -2637,7 +2795,8 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
      * True GPU bypass: when diorama_dof_enabled == false, skip BOTH blur passes
      * completely (zero GPU cost, 100% razor-sharp edge-to-edge image).
      * ========================================================================= */
-    const bool runDof = cfg->diorama_dof_enabled && (cfg->diorama_dof_strength > 0.001f);
+    const bool runDof = !world->is_clean_interior && cfg->tilt_shift_enabled && cfg->diorama_dof_enabled &&
+                        (cfg->diorama_dof_strength > 0.001f);
     if (runDof) {
         const float maxRad = (cfg->preset >= HD2D_PRESET_HIGH) ? 18.0f : 12.5f;
         /* Pass D1: Horizontal blur scene_tex -> dof_tmp */
@@ -2727,12 +2886,12 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         const bool sunnyBiomeComp = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
         cu.postParams[0] = runDof ? cfg->diorama_dof_strength : 0.0f;
         cu.postParams[1] =
-            cfg->bloom_enabled ? (cfg->diorama_sun_bloom * (sunnyBiomeComp ? 0.45f : 0.48f)) : 0.0f;
+            cfg->bloom_enabled ? (cfg->diorama_sun_bloom * (sunnyBiomeComp ? 0.72f : 0.78f)) : 0.0f;
         cu.postParams[2] = cfg->color_grading;
         cu.postParams[3] = world->vignette_strength * cfg->vignette_intensity * 0.75f;
         cu.splitAndState[0] = cfg->split_screen ? 1.0f : 0.0f;
         cu.splitAndState[1] = cfg->split_pos;
-        cu.splitAndState[2] = world->effect_weight;
+        cu.splitAndState[2] = world->is_clean_interior ? 0.0f : world->effect_weight;
         cu.splitAndState[3] = (float)world->biome;
 
         SDL_GPUColorTargetInfo ct{};

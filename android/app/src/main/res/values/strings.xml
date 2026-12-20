@@ -176,7 +176,7 @@
     <string name="action_reset_defaults">Restore Launch Calibration</string>
     <string name="action_pause">Pause</string>
     <string name="action_resume">Resume</string>
-    <string name="action_exit_launcher">Exit to Launcher</string>
+    <string name="action_exit_launcher">Launcher</string>
     <string name="action_close_overlay">Close</string>
     <string name="overlay_title">HD-2D Live Studio</string>
     <string name="overlay_subtitle">Changes preview live in Hyrule</string>

@@ -98,21 +98,26 @@ void SpawnAmbientParticle(const Hd2dWorldSnapshot* w, int logW, int logH, int bu
     const float viewY0 = w->world_scroll_y;
 
     if (w->biome == HD2D_BIOME_FOREST) {
-        const bool firefly = (Rand01() < 0.42f);
+        const bool starSpore = (Rand01() < 0.64f);
         p->alive = true;
         p->age = 0.0f;
         p->phase = RandRange(0.0f, 6.283f);
-        if (firefly) {
+        if (starSpore) {
+            /* ALTTP t02/t08 crisp 4-point pixel-art star spores (✦): cyan-white & golden-lime */
             p->kind = PK_FIREFLY;
             p->wx = viewX0 + RandRange(8.0f, (float)logW - 8.0f);
             p->wy = viewY0 + RandRange(12.0f, (float)logH - 12.0f);
-            p->vx = RandRange(-5.0f, 5.0f);
-            p->vy = RandRange(-4.5f, 3.5f);
-            p->life = RandRange(3.2f, 5.8f);
-            p->size = RandRange(1.8f, 3.0f);
+            p->vx = RandRange(-3.2f, 3.2f);
+            p->vy = RandRange(-3.8f, 2.2f);
+            p->life = RandRange(3.4f, 6.2f);
+            p->size = RandRange(2.2f, 3.6f);
             p->rot = 0.0f;
             p->rot_speed = 0.0f;
-            p->r = 0.85f; p->g = 1.00f; p->b = 0.42f; p->a = 0.82f;
+            if (Rand01() < 0.65f) {
+                p->r = 0.84f; p->g = 0.97f; p->b = 1.00f; p->a = 0.92f;
+            } else {
+                p->r = 0.98f; p->g = 1.00f; p->b = 0.72f; p->a = 0.88f;
+            }
         } else {
             p->kind = PK_LEAF;
             p->wx = viewX0 + RandRange(-10.0f, (float)logW + 10.0f);
@@ -210,18 +215,18 @@ void SpawnAmbientParticle(const Hd2dWorldSnapshot* w, int logW, int logH, int bu
         return;
     }
 
-    /* Dungeon: subtle moody dust motes floating in torchlight */
+    /* Dungeon (Deepwood Shrine): subtle twinkling 4-point cyan/silver magic star motes */
     p->alive = true;
-    p->kind = PK_DUST;
+    p->kind = PK_FIREFLY;
     p->age = 0.0f;
     p->phase = RandRange(0.0f, 6.283f);
     p->wx = viewX0 + RandRange(8.0f, (float)logW - 8.0f);
     p->wy = viewY0 + RandRange(8.0f, (float)logH - 8.0f);
-    p->vx = RandRange(-2.5f, 2.5f);
-    p->vy = RandRange(-3.2f, 1.2f);
-    p->life = RandRange(3.2f, 5.5f);
-    p->size = RandRange(1.1f, 1.8f);
-    p->r = 0.78f; p->g = 0.86f; p->b = 1.00f; p->a = 0.36f;
+    p->vx = RandRange(-2.2f, 2.2f);
+    p->vy = RandRange(-3.0f, 1.2f);
+    p->life = RandRange(3.4f, 5.8f);
+    p->size = RandRange(2.0f, 3.2f);
+    p->r = 0.80f; p->g = 0.94f; p->b = 1.00f; p->a = 0.68f;
 }
 
 void SpawnEmberFromEmitter(float wx, float wy, int budget) {
@@ -313,7 +318,7 @@ extern "C" int Hd2d_Particles_UpdateAndBuild(const Hd2dWorldSnapshot* world, con
     if (out_active_count) {
         *out_active_count = 0;
     }
-    if (!world || !cfg || !out_verts || !world->is_gameplay || !cfg->particles_enabled ||
+    if (!world || !cfg || !out_verts || !world->is_gameplay || world->is_clean_interior || !cfg->particles_enabled ||
         cfg->particle_density <= 0.01f || world->effect_weight <= 0.01f) {
         return 0;
     }
@@ -425,9 +430,9 @@ extern "C" int Hd2d_Particles_UpdateAndBuild(const Hd2dWorldSnapshot* world, con
             p.rot += p.rot_speed * dt_sec;
             shapeType = 1.0f;
         } else if (p.kind == PK_FIREFLY) {
-            swayX = std::sin(p.age * 1.9f + p.phase) * 7.5f;
-            swayY = std::cos(p.age * 2.3f + p.phase * 1.3f) * 5.5f;
-            shapeType = 0.0f;
+            swayX = std::sin(p.age * 1.9f + p.phase) * 5.5f;
+            swayY = std::cos(p.age * 2.3f + p.phase * 1.3f) * 4.2f;
+            shapeType = 3.0f; /* Crisp 4-point pixel-art star (✦) matching ALTTP t02/t08 */
         } else if (p.kind == PK_EMBER) {
             swayX = std::sin(p.age * 5.2f + p.phase) * 5.0f;
             size = p.size * (1.0f - lifeFrac * 0.45f);

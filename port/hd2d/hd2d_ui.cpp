@@ -127,8 +127,11 @@ void Port_HD2D_DrawImGui(void) {
 
     if (ImGui::CollapsingHeader("Diorama Mirage & 3D Shadows (Pokemon Style)",
                                 ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (ImGui::Checkbox("Tilt-Shift Blur (GPU Pass)", &cfg->diorama_dof_enabled)) changed = true;
-        ImGui::BeginDisabled(!cfg->diorama_dof_enabled);
+        if (ImGui::Checkbox("Tilt-Shift Blur (GPU Pass)", &cfg->tilt_shift_enabled)) {
+            cfg->diorama_dof_enabled = cfg->tilt_shift_enabled;
+            changed = true;
+        }
+        ImGui::BeginDisabled(!cfg->tilt_shift_enabled);
         if (ImGui::SliderFloat("Tilt-Shift Strength", &cfg->diorama_dof_strength, 0.00f, 1.50f, "%.2f"))
             changed = true;
         if (ImGui::SliderFloat("Focus Band Width", &cfg->diorama_focus_band, 0.08f, 0.45f, "%.2f")) changed = true;
