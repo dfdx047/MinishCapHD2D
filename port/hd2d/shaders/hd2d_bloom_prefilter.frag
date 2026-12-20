@@ -1,50 +1,54 @@
 #version 450
 /*
- * hd2d_bloom_prefilter.frag — Pass 4a: Selective Bloom Extraction (RGBA16F).
+ * hd2d_bloom_prefilter.frag — Pass 5a: Selective HDR Bloom Prefilter.
  *
- * Extracts ONLY emissive pixels (WorldMeta.G > 0) and bright hot highlights
- * above a selective threshold so daytime overworld scenes never wash out and
- * the HUD never receives bloom.
+ * Calibrated to DOCS/HD2D_STYLE_BIBLE.md:
+ *   - Uses per-biome bloom threshold & knee so daytime Overworld roofs/sand
+ *     NEVER blow out, while flames, lantern, portals, lava veins, water glints,
+ *     and magical VFX bloom cleanly.
  */
 
-layout(set = 2, binding = 0) uniform sampler2D uWorldColor;
+layout(set = 2, binding = 0) uniform sampler2D uWorldStyled;
 layout(set = 2, binding = 1) uniform sampler2D uWorldMeta;
 layout(set = 2, binding = 2) uniform sampler2D uLightMap;
 
 layout(set = 3, binding = 0, std140) uniform BloomPreParams {
-    vec4 threshKneeTexel; /* x = threshold, y = softKnee, zw = 1 / srcSize */
+    vec4 threshKneeTexel; /* x = threshold, y = knee, zw = 1/dstSize */
 } params;
 
 layout(location = 0) in vec2 vTexCoord;
 layout(location = 0) out vec4 oBloom;
 
-vec3 extractAt(vec2 uv) {
-    vec3 world = texture(uWorldColor, uv).rgb;
-    vec4 meta  = texture(uWorldMeta, uv);
-    vec3 light = texture(uLightMap, uv).rgb;
-    vec3 lit = world * light;
+vec3 extractSample(vec2 uv) {
+    vec4 styled = texture(uWorldStyled, uv);
+    vec4 meta   = texture(uWorldMeta, uv);
+    vec3 light  = texture(uLightMap, uv).rgb;
+    vec3 lit    = styled.rgb * light;
 
+    float luma = dot(lit, vec3(0.2126, 0.7152, 0.0722));
     float threshold = params.threshKneeTexel.x;
     float knee = params.threshKneeTexel.y;
 
-    float br = max(lit.r, max(lit.g, lit.b));
-    float soft = clamp(br - threshold + knee, 0.0, 2.0 * knee);
-    soft = (soft * soft) / max(4.0 * knee, 0.0001);
-    float brightFactor = max(br - threshold, soft) / max(br, 0.0001);
+    float soft = clamp(luma - threshold + knee, 0.0, 2.0 * knee);
+    soft = (soft * soft) / (4.0 * knee + 1e-4);
+    float hiWeight = max(luma - threshold, soft) / max(luma, 1e-4);
 
-    /* Emissive pixels bypass the high threshold cleanly with strong color saturation. */
-    float emissiveWeight = smoothstep(0.08, 0.70, meta.g);
-    vec3 emissiveGlow = world * (emissiveWeight * 1.15);
-    vec3 peakGlow = lit * clamp(brightFactor, 0.0, 1.5);
+    /* Explicit emissive mask (flames, portals, sparks, fairy orbs) and
+     * incandescent HDR lava/water glints (>1.05) get guaranteed selective bloom. */
+    float isLava = step(0.80, styled.a);
+    float emBoost = max(meta.g * 0.85, isLava * 0.55);
+    float weight = clamp(max(hiWeight, emBoost), 0.0, 1.35);
 
-    return max(emissiveGlow, peakGlow);
+    /* Karis-style firefly suppression to avoid single-pixel flickering. */
+    vec3 c = lit * weight;
+    return c / (1.0 + 0.25 * max(c.r, max(c.g, c.b)));
 }
 
 void main() {
     vec2 ts = params.threshKneeTexel.zw * 0.5;
-    vec3 c = extractAt(vTexCoord + vec2(-ts.x, -ts.y))
-           + extractAt(vTexCoord + vec2( ts.x, -ts.y))
-           + extractAt(vTexCoord + vec2(-ts.x,  ts.y))
-           + extractAt(vTexCoord + vec2( ts.x,  ts.y));
+    vec3 c = extractSample(vTexCoord + vec2(-ts.x, -ts.y))
+           + extractSample(vTexCoord + vec2( ts.x, -ts.y))
+           + extractSample(vTexCoord + vec2(-ts.x,  ts.y))
+           + extractSample(vTexCoord + vec2( ts.x,  ts.y));
     oBloom = vec4(c * 0.25, 1.0);
 }

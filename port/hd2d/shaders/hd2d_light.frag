@@ -1,21 +1,15 @@
 #version 450
 /*
  * hd2d_light.frag — Pass 3: 2D Dynamic Lighting + Real 2D Raymarched Shadows
- * (RGBA16F; 384x160 on Low/Medium, 768x320 on High).
- *
- * Features:
- *   - 2D raymarching over 8x8 sub-quadrant OccluderTex (budget by preset: 16/28/44)
- *   - Wall-Face Bias (~6-10 px entry margin into solid walls) so front faces of
- *     dungeon walls/pillars catch torch & lantern light while casting shadows behind
- *   - Procedural normal-map wrap diffuse NdotL
- *   - Biome ambient + directional sun key + cool shadow bounce
- *   - Organic flicker / soft pulse for fire, lantern, crystals, and portals
+ * + Dynamic Cast Sprite Shadows (Sea of Stars) + Contact AO + PBR-Lite Specular
+ * + Foliage Subsurface Scattering (RGBA16F).
  */
 
 layout(set = 2, binding = 0) uniform sampler2D uWorldColor;
 layout(set = 2, binding = 1) uniform sampler2D uWorldMeta;
-layout(set = 2, binding = 2) uniform sampler2D uNormalMap;
+layout(set = 2, binding = 2) uniform sampler2D uNormalRough;
 layout(set = 2, binding = 3) uniform sampler2D uOccluderTex;
+layout(set = 2, binding = 4) uniform sampler2D uSurfaceAux;
 
 layout(set = 3, binding = 0, std140) uniform LightScene {
     vec4 screenAndOccSize;   /* xy = logical frameW/H (384,160), zw = occW/H (52,24) */
@@ -24,7 +18,8 @@ layout(set = 3, binding = 0, std140) uniform LightScene {
     vec4 sunDirAndDynInt;    /* xyz = sun_dir, w = dynamic_light_intensity */
     vec4 sunRgbAndShadowStr; /* rgb = sun_rgb, w = shadow_strength */
     vec4 shadowTintAndSteps; /* rgb = shadow_tint, w = shadow_steps (16/28/44) */
-    vec4 presetAndFlags;     /* x = preset (0/1/2), y = darkness (0..1), z = biome, w = effect_weight */
+    vec4 presetAndFlags;     /* x = preset (0/1/2), y = darkness (0..1), z = biome (0..4), w = effect_weight */
+    vec4 featureParams;      /* x = lightingEnabled, y = castShadowOpacity, z = specularStr, w = contactAoWeight */
 } scene;
 
 struct GpuLight {
@@ -53,10 +48,6 @@ float sampleOccluder(vec2 screenPx) {
     return texture(uOccluderTex, occUv).r;
 }
 
-/* Single ray march from `origin` (pixel) toward `target` (light) in logical px.
- * Implements Wall-Face Bias: the first ~6-10 px traveled inside an occluder
- * cell is allowed to transmit light so the visible front face of walls/pillars
- * lights up naturally while pixels behind the wall receive real shadows. */
 float traceShadowRay(vec2 origin, vec2 target, int maxSteps) {
     vec2 delta = target - origin;
     float dist = length(delta);
@@ -66,13 +57,9 @@ float traceShadowRay(vec2 origin, vec2 target, int maxSteps) {
 
     vec2 dir = delta / dist;
     float stepLen = dist / float(maxSteps);
-    /* Start slightly toward the light to avoid self-aliasing on wall edges. */
     float t = max(2.0, stepLen * 0.5);
     float insideWallPx = 0.0;
     bool startedInsideWall = (sampleOccluder(origin) > 0.5);
-    /* If the pixel itself is on a solid wall tile (e.g. front wall face),
-     * give it a generous wall-face allowance (~9.5 px); open floor pixels get
-     * a crisp ~5.5 px doorway/corner forgiveness so shadows stay tight. */
     float biasStart = startedInsideWall ? 6.0 : 3.5;
     float biasEnd   = startedInsideWall ? 11.5 : 8.5;
 
@@ -94,8 +81,6 @@ float traceShadowRay(vec2 origin, vec2 target, int maxSteps) {
     return 1.0 - smoothstep(biasStart, biasEnd, insideWallPx);
 }
 
-/* Preset-aware shadow evaluation: 1 ray on Low (Mobile), soft 3-ray penumbra
- * on Medium/High (tiny perpendicular spread at the light source). */
 float computeShadow(vec2 origin, vec2 lightPos, int maxSteps, int preset) {
     float c = traceShadowRay(origin, lightPos, maxSteps);
     if (preset <= 0) {
@@ -114,33 +99,127 @@ float computeShadow(vec2 origin, vec2 lightPos, int maxSteps, int preset) {
     return (c * 2.0 + l1 + l2) * 0.25;
 }
 
+/* Dynamic Cast Sprite Shadows (Sea of Stars style):
+ * Projects soft directional ground shadows for world OBJ sprites (WorldMeta.B==1)
+ * onto non-wall, non-entity ground pixels without ever touching walls or HUD. */
+float computeCastSpriteShadow(vec2 pixelPos, vec2 logicalSize, vec2 toLight2D, int preset, float centerOcc,
+                              bool isEntity, int matId) {
+    /* Never double-shadow solid walls, sprites themselves, or incandescent lava. */
+    if (isEntity || centerOcc > 0.45 || matId == 7) {
+        return 0.0;
+    }
+    float len2D = length(toLight2D);
+    if (len2D < 0.001) {
+        return 0.0;
+    }
+    /* Direction from ground pixel toward the casting sprite (same direction as light source). */
+    vec2 dir = toLight2D / len2D;
+    /* Compress vertical elongation slightly to respect Minish Cap's top-down 3/4 view. */
+    vec2 stepVec = vec2(dir.x, dir.y * 0.72);
+
+    float accum = 0.0;
+    float wSum = 0.0;
+
+    if (preset <= 0) {
+        /* Low (Mobile): 2 cheap taps */
+        vec2 uv1 = (pixelPos + stepVec * 3.5) / logicalSize;
+        vec2 uv2 = (pixelPos + stepVec * 6.5) / logicalSize;
+        if (uv1.x >= 0.0 && uv1.x <= 1.0 && uv1.y >= 0.0 && uv1.y <= 1.0) {
+            accum += texture(uWorldMeta, uv1).b * 0.65;
+        }
+        if (uv2.x >= 0.0 && uv2.x <= 1.0 && uv2.y >= 0.0 && uv2.y <= 1.0) {
+            accum += texture(uWorldMeta, uv2).b * 0.35;
+        }
+        wSum = 1.0;
+    } else {
+        int taps = (preset >= 2) ? 5 : 3;
+        float maxDist = (preset >= 2) ? 9.5 : 7.5;
+        for (int i = 1; i <= 5; ++i) {
+            if (i > taps) {
+                break;
+            }
+            float frac = float(i) / float(taps);
+            float dist = mix(2.0, maxDist, frac);
+            float w = 1.15 - 0.55 * frac;
+            vec2 samplePx = pixelPos + stepVec * dist;
+            vec2 uv = samplePx / logicalSize;
+            if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
+                vec4 m = texture(uWorldMeta, uv);
+                /* Only cast from non-emissive solid OBJ sprites (ignore faint glowing sparks/flames). */
+                float caster = m.b * (1.0 - smoothstep(0.35, 0.75, m.g));
+                accum += caster * w;
+            }
+            wSum += w;
+        }
+    }
+
+    float raw = clamp(accum / max(wSum, 0.001), 0.0, 1.0);
+    return smoothstep(0.12, 0.78, raw);
+}
+
 void main() {
     vec2 logicalSize = scene.screenAndOccSize.xy;
     vec2 pixelPos = vTexCoord * logicalSize;
 
     vec4 meta = texture(uWorldMeta, vTexCoord);
-    vec3 normal = normalize(texture(uNormalMap, vTexCoord).rgb * 2.0 - 1.0);
+    vec4 normRough = texture(uNormalRough, vTexCoord);
+    vec4 surfAux = texture(uSurfaceAux, vTexCoord);
+
+    vec3 normal = normalize(normRough.rgb * 2.0 - 1.0);
+    float roughness = clamp(normRough.a, 0.08, 1.0);
+    float contactAo = mix(1.0, surfAux.r, clamp(scene.featureParams.w, 0.0, 1.5));
+    float specMask = surfAux.b * scene.featureParams.z;
+    int matId = int(floor(surfAux.a * 10.0 + 0.5));
     bool isEntity = (meta.b > 0.5);
+    float centerOcc = sampleOccluder(pixelPos);
 
-    /* 1. Biome Ambient + Directional Key (Golden Overworld Sun / Dungeon Cool Fill). */
-    vec3 sunDir = normalize(scene.sunDirAndDynInt.xyz);
-    float wrapSun = isEntity ? 0.65 : 0.45;
-    float sunNdotL = clamp((dot(normal, sunDir) + wrapSun) / (1.0 + wrapSun), 0.0, 1.0);
+    /* If Dynamic Lighting is explicitly disabled by user toggle, return clean
+     * Contact-AO-only neutral lighting so Surface Renewal can still be inspected. */
+    if (scene.featureParams.x < 0.5) {
+        oLight = vec4(vec3(contactAo), 1.0);
+        return;
+    }
 
-    vec3 baseAmb = scene.ambientAndInt.rgb * scene.ambientAndInt.w;
-    vec3 shadowFill = baseAmb * mix(vec3(1.0), scene.shadowTintAndSteps.rgb, 0.35);
-    vec3 totalLight = mix(shadowFill, baseAmb, 0.55 + 0.45 * sunNdotL)
-                    + scene.sunRgbAndShadowStr.rgb * sunNdotL * scene.ambientAndInt.w;
-
-    /* 2. Dynamic 2D Lights + 2D Raymarched Shadows. */
+    int preset = int(scene.presetAndFlags.x + 0.5);
+    int biome = int(scene.presetAndFlags.z + 0.5);
     int count = int(scene.occOffsetAndTime.w + 0.5);
     int maxSteps = int(scene.shadowTintAndSteps.w + 0.5);
-    int preset = int(scene.presetAndFlags.x + 0.5);
     float timeSec = scene.occOffsetAndTime.z;
     float dynScale = scene.sunDirAndDynInt.w;
     float shadowStr = scene.sunRgbAndShadowStr.w;
 
+    /* 1. Biome Ambient + Directional Sun Key + Foliage SSS + Contact AO. */
+    vec3 sunDir = normalize(scene.sunDirAndDynInt.xyz);
+    float wrapSun = isEntity ? 0.68 : 0.46;
+    float sunNdotL = clamp((dot(normal, sunDir) + wrapSun) / (1.0 + wrapSun), 0.0, 1.0);
+
+    vec3 baseAmb = scene.ambientAndInt.rgb * scene.ambientAndInt.w;
+    vec3 shadowFill = baseAmb * mix(vec3(1.0), scene.shadowTintAndSteps.rgb, 0.42);
+    vec3 totalLight = mix(shadowFill, baseAmb, 0.52 + 0.48 * sunNdotL)
+                    + scene.sunRgbAndShadowStr.rgb * sunNdotL * scene.ambientAndInt.w;
+
+    /* Warm sunlit subsurface scattering on Grass/Foliage in Overworld & Forest. */
+    if (matId == 2 && (biome == 0 || biome == 1)) {
+        float sss = pow(sunNdotL, 1.5) * 0.14 * scene.ambientAndInt.w;
+        totalLight += vec3(0.32, 0.42, 0.12) * sss;
+    }
+
+    /* Sun specular glint (strongest on water/ice/metallic accents). */
+    vec3 V = vec3(0.0, 0.0, 1.0);
+    if (specMask > 0.04 && (biome == 0 || biome == 1 || biome == 2)) {
+        vec3 Hsun = normalize(sunDir + V);
+        float shininess = mix(64.0, 10.0, roughness);
+        float sunSpec = pow(max(dot(normal, Hsun), 0.0), shininess) * specMask * 0.28;
+        totalLight += scene.sunRgbAndShadowStr.rgb * sunSpec;
+    }
+
+    /* Apply Contact AO cleanly to indirect/ambient lighting. */
+    totalLight *= contactAo;
+
+    /* 2. Dynamic 2D Lights + 2D Raymarched Shadows + Specular + Dominant Light Tracker. */
     float minShadowVis = 1.0;
+    vec2 domLightDir = sunDir.xy;
+    float domLightWeight = (biome == 0 || biome == 1) ? 0.85 : 0.18;
 
     for (int i = 0; i < 64; ++i) {
         if (i >= count) {
@@ -162,7 +241,6 @@ void main() {
 
         float dist = sqrt(distSq);
         float normD = dist / rad;
-        /* Smooth physically-inspired quadratic attenuation with zero hard edge. */
         float atten = (1.0 - normD * normD);
         atten = atten * atten / (1.0 + 0.95 * normD * normD);
 
@@ -182,21 +260,50 @@ void main() {
             minShadowVis = min(minShadowVis, shadowVis);
         }
 
-        /* 2.5D diffuse NdotL using the procedural normal map. */
+        /* Track dominant nearby light for indoor/dungeon cast sprite shadows. */
+        float contribScore = pdi.w * atten * shadowVis;
+        if (contribScore > domLightWeight && dist > 6.0) {
+            domLightWeight = contribScore;
+            domLightDir = toLight / dist;
+        }
+
         float lightZ = max(14.0, rad * 0.26);
         vec3 L = normalize(vec3(toLight.x, toLight.y, lightZ));
-        float wrap = isEntity ? 0.72 : 0.48;
+        float wrap = isEntity ? 0.72 : 0.46;
         float ndotl = clamp((dot(normal, L) + wrap) / (1.0 + wrap), 0.0, 1.0);
 
-        /* Keep shadowed wall interiors gently tinted instead of crushing to pitch black. */
-        vec3 lightContrib = cf.rgb * (pdi.w * atten * modFactor * ndotl * dynScale);
+        /* Blinn-Phong PBR-Lite specular under torch/lantern/crystal light. */
+        float specTerm = 0.0;
+        if (specMask > 0.04) {
+            vec3 H = normalize(L + V);
+            float shininess = mix(72.0, 12.0, roughness);
+            specTerm = pow(max(dot(normal, H), 0.0), shininess) * specMask * 0.55;
+        }
+
+        /* Cold stone/dungeon brick picks up slightly crisper torch sheen. */
+        vec3 specColor = (matId == 1) ? mix(cf.rgb, vec3(0.85, 0.92, 1.0), 0.25) : cf.rgb;
+        vec3 lightContrib = (cf.rgb * ndotl + specColor * specTerm) * (pdi.w * atten * modFactor * dynScale);
         totalLight += lightContrib * shadowVis;
     }
 
-    /* Emissive surfaces (flames, glowing portals, sparks) self-illuminate so
-     * they never appear darkened in dungeons or shadows. */
+    /* 3. Dynamic Cast Sprite Shadows (Sea of Stars) */
+    float castOpacity = scene.featureParams.y;
+    if (castOpacity > 0.005) {
+        /* Overworld/Forest use consistent sun direction; Interiors/Dungeons/Lava
+         * react dynamically to Link's lantern or nearest torch. */
+        vec2 castDir = (biome == 0 || biome == 1) ? sunDir.xy : domLightDir;
+        float castMask = computeCastSpriteShadow(pixelPos, logicalSize, castDir, preset, centerOcc, isEntity, matId);
+        if (castMask > 0.001) {
+            vec3 tintDark = mix(vec3(1.0), scene.shadowTintAndSteps.rgb * 0.52, castMask * clamp(castOpacity, 0.0, 0.72));
+            totalLight *= tintDark;
+        }
+    }
+
+    /* Emissive surfaces (flames, portals, lava, magic sparks) self-illuminate. */
     if (meta.g > 0.05) {
-        totalLight = max(totalLight, vec3(0.95 + meta.g * 0.45));
+        totalLight = max(totalLight, vec3(0.95 + meta.g * 0.48));
+    } else if (matId == 7) {
+        totalLight = max(totalLight, vec3(1.18, 0.88, 0.68));
     }
 
     oLight = vec4(max(totalLight, vec3(0.02)), minShadowVis);

@@ -1,21 +1,30 @@
 /*
- * port_hd2d.cpp — 5-Pass SDL3 SDL_GPU (Vulkan 1.1 / SPIR-V) HD-2D Remaster Core.
+ * port_hd2d.cpp — 6-Pass SDL3 SDL_GPU (Vulkan 1.1 / SPIR-V) HD-2D Remaster
+ * Pipeline + Surface Renewal + Living Water/Lava + Cast Shadows + Native HD VFX.
  *
  * Passes:
- *   1. MRT PPU (384x160):      WorldColor, WorldMeta, HudColor (zero CPU readback)
- *   2. Normal Map (384x160):   Procedural 2.5D Scharr normals (BG vs OBJ strength)
- *   3. Lighting + Shadows:     2D dynamic lights (<=64) + 2D raymarched shadows
- *                              over 8x8 OccluderTex with Wall-Face Bias
- *                              (384x160 Low/Med, 768x320 High, RGBA16F)
- *   4. Dual-Kawase Bloom:      Selective emissive/highlight prefilter + 3-4 mip pyramid
- *   5. Final Composite:        Sharp pixel-art upscale + biome grading + pure crisp
- *                              HudColor overlay + 50/50 split-screen + 8 Debug Views
+ *   1. MRT PPU (W x 160):         WorldColor, WorldMeta, HudColor (zero CPU readback)
+ *   2. Surface Renewal (W x 160): Hybrid world-space Normal+Roughness, Contact AO,
+ *                                 Micro-Albedo, Specular Mask, Semantic Material ID
+ *                                 + optional HD Texture/Material Pack override
+ *   3. Lighting & Shadows:        2D dynamic lights (<=64), 2D raymarched shadows
+ *                                 with Wall-Face Bias, Dynamic Cast Sprite Shadows,
+ *                                 PBR-Lite Specular & Foliage SSS (RGBA16F)
+ *   4. Water/Ice/Swamp/Lava:      World-space ripples, caustics, shoreline foam,
+ *                                 inverted OBJ reflections, incandescent lava (RGBA16F)
+ *   5. Dual-Kawase Bloom:         Biome-thresholded selective prefilter + 3-4 mips
+ *   6. Final Composite + HD VFX:  Sharp-bilinear upscale, God Rays, Low Fog, optional
+ *                                 Tilt-Shift DoF, 5-biome Grading, pure HUD overlay,
+ *                                 native-res HD particles (HUD-masked), 50/50 Split,
+ *                                 and all 10 live Debug Views
  *
  * Portable across Linux desktop and future Android (arm64-v8a) Vulkan 1.1.
  */
 
 #include "port_hd2d.h"
 #include "hd2d_config.h"
+#include "hd2d_pack.h"
+#include "hd2d_particles.h"
 #include "hd2d_world.h"
 
 #ifndef TMC_GPU_RENDERER
@@ -23,17 +32,12 @@
 extern "C" void Port_HD2D_Toggle(void) {}
 extern "C" bool Port_HD2D_IsEnabled(void) { return false; }
 extern "C" bool Port_HD2D_IsActive(void) { return false; }
+extern "C" void Port_HD2D_ReloadPacks(void) {}
 extern "C" void Port_HD2D_Shutdown(void) {}
 
 bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int swap_w, int swap_h,
                        SDL_GPUTexture* original_tex, int orig_w, int orig_h) {
-    (void)cmd;
-    (void)swap_tex;
-    (void)swap_w;
-    (void)swap_h;
-    (void)original_tex;
-    (void)orig_w;
-    (void)orig_h;
+    (void)cmd; (void)swap_tex; (void)swap_w; (void)swap_h; (void)original_tex; (void)orig_w; (void)orig_h;
     return false;
 }
 
@@ -43,6 +47,7 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
 #include <SDL3/SDL_gpu.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -67,11 +72,14 @@ static const unsigned char kHd2dQuadVertSpv[] = {
 static const unsigned char kHd2dPpuMrtFragSpv[] = {
 #include "hd2d_ppu_mrt.frag.spv.h"
 };
-static const unsigned char kHd2dNormalFragSpv[] = {
-#include "hd2d_normal.frag.spv.h"
+static const unsigned char kHd2dSurfaceFragSpv[] = {
+#include "hd2d_surface.frag.spv.h"
 };
 static const unsigned char kHd2dLightFragSpv[] = {
 #include "hd2d_light.frag.spv.h"
+};
+static const unsigned char kHd2dWaterFragSpv[] = {
+#include "hd2d_water.frag.spv.h"
 };
 static const unsigned char kHd2dBloomPreFragSpv[] = {
 #include "hd2d_bloom_prefilter.frag.spv.h"
@@ -85,6 +93,12 @@ static const unsigned char kHd2dBloomUpFragSpv[] = {
 static const unsigned char kHd2dCompositeFragSpv[] = {
 #include "hd2d_composite.frag.spv.h"
 };
+static const unsigned char kHd2dParticleVertSpv[] = {
+#include "hd2d_particle.vert.spv.h"
+};
+static const unsigned char kHd2dParticleFragSpv[] = {
+#include "hd2d_particle.frag.spv.h"
+};
 
 /* Live telemetry exposed to hd2d_ui.cpp for the F8 HD-2D Remaster panel. */
 struct Hd2dLiveTelemetry {
@@ -96,6 +110,7 @@ struct Hd2dLiveTelemetry {
     int area_id = 0;
     int room_id = 0;
     int light_count = 0;
+    int particle_count = 0;
     float darkness = 0.0f;
     float effect_weight = 0.0f;
     int logical_w = 0;
@@ -139,11 +154,15 @@ struct MrtParamsUbo {
     uint32_t hudOamMask[4];
     uint32_t emissiveOamMask[4];
     uint32_t decalOamMask[4];
-    uint32_t mrtFlags[4]; /* x=hud_isolated, y=suppress_dark_veil, z=color_correct, w=is_gameplay */
+    uint32_t mrtFlags[4];
 };
 
-struct NormalParamsUbo {
+struct SurfaceParamsUbo {
     float texelAndStrength[4];
+    float screenAndOccSize[4];
+    float worldScrollAndOccOff[4];
+    float surfaceFlags[4];
+    float packWeights[4];
 };
 
 struct LightSceneUbo {
@@ -154,10 +173,18 @@ struct LightSceneUbo {
     float sunRgbAndShadowStr[4];
     float shadowTintAndSteps[4];
     float presetAndFlags[4];
+    float featureParams[4];
 };
 
 struct LightArrayUbo {
     Hd2dGpuLight lights[HD2D_MAX_LIGHTS];
+};
+
+struct WaterParamsUbo {
+    float screenAndOccSize[4];
+    float worldScrollAndOccOff[4];
+    float waterAndTime[4];
+    float packAndBiome[4];
 };
 
 struct BloomPreUbo {
@@ -171,8 +198,16 @@ struct KawaseUbo {
 struct CompositeUbo {
     float logicalAndViewport[4];
     float occInfo[4];
+    float worldScrollAndTime[4];
     float gradingAndBloom[4];
+    float atmoParams[4];
+    float fogColorAndDark[4];
     float splitAndDebug[4];
+};
+
+struct ParticleParamsUbo {
+    float logicalAndViewport[4];
+    float splitAndEffect[4];
 };
 
 struct Hd2dGpuState {
@@ -185,23 +220,29 @@ struct Hd2dGpuState {
 
     SDL_GPUShader* vert_quad = nullptr;
     SDL_GPUShader* frag_mrt = nullptr;
-    SDL_GPUShader* frag_normal = nullptr;
+    SDL_GPUShader* frag_surface = nullptr;
     SDL_GPUShader* frag_light = nullptr;
+    SDL_GPUShader* frag_water = nullptr;
     SDL_GPUShader* frag_bloom_pre = nullptr;
     SDL_GPUShader* frag_bloom_down = nullptr;
     SDL_GPUShader* frag_bloom_up = nullptr;
     SDL_GPUShader* frag_composite = nullptr;
+    SDL_GPUShader* vert_particle = nullptr;
+    SDL_GPUShader* frag_particle = nullptr;
 
     SDL_GPUGraphicsPipeline* pipe_mrt = nullptr;
-    SDL_GPUGraphicsPipeline* pipe_normal = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_surface = nullptr;
     SDL_GPUGraphicsPipeline* pipe_light = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_water = nullptr;
     SDL_GPUGraphicsPipeline* pipe_bloom_pre = nullptr;
     SDL_GPUGraphicsPipeline* pipe_bloom_down = nullptr;
     SDL_GPUGraphicsPipeline* pipe_bloom_up = nullptr;
     SDL_GPUGraphicsPipeline* pipe_composite = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_particle = nullptr;
 
     SDL_GPUSampler* sampler_nearest = nullptr;
     SDL_GPUSampler* sampler_linear = nullptr;
+    SDL_GPUSampler* sampler_repeat = nullptr;
 
     /* 8 SSBOs + single coalesced upload arena (zero CPU readback). */
     SDL_GPUBuffer* ssbo[SSBO_SLOT_COUNT] = {};
@@ -209,9 +250,16 @@ struct Hd2dGpuState {
     SDL_GPUTransferBuffer* arena = nullptr;
     Uint32 arena_cap = 0;
 
-    /* 8x8 sub-quadrant collision occluder texture (R8_UNORM). */
+    /* 8x8 sub-quadrant OccluderTex (R8) + MaterialMapTex (RGBA8). */
     SDL_GPUTexture* occ_tex = nullptr;
     SDL_GPUTransferBuffer* occ_xfer = nullptr;
+    SDL_GPUTexture* mat_tex = nullptr;
+    SDL_GPUTransferBuffer* mat_xfer = nullptr;
+
+    /* Fixed-capacity dynamic vertex buffer for native-res HD particles. */
+    SDL_GPUBuffer* particle_vb = nullptr;
+    SDL_GPUTransferBuffer* particle_xfer = nullptr;
+    Hd2dParticleVertex particle_cpu[HD2D_MAX_PARTICLE_VERTS];
 
     /* Logical-res targets (W x 160). */
     int log_w = 0;
@@ -219,7 +267,9 @@ struct Hd2dGpuState {
     SDL_GPUTexture* world_color = nullptr;
     SDL_GPUTexture* world_meta = nullptr;
     SDL_GPUTexture* hud_color = nullptr;
-    SDL_GPUTexture* normal_tex = nullptr;
+    SDL_GPUTexture* normal_rough = nullptr;
+    SDL_GPUTexture* surface_aux = nullptr;
+    SDL_GPUTexture* world_styled = nullptr;
 
     /* Lightmap target (1x on Low/Med, 2x on High). */
     int light_w = 0;
@@ -287,7 +337,69 @@ SDL_GPUGraphicsPipeline* MakeQuadPipeline(SDL_GPUDevice* dev, SDL_GPUShader* ver
     return p;
 }
 
-SDL_GPUTexture* CreateTargetTex(SDL_GPUDevice* dev, int w, int h, SDL_GPUTextureFormat fmt, SDL_GPUTextureUsageFlags usage) {
+SDL_GPUGraphicsPipeline* MakeParticlePipeline(SDL_GPUDevice* dev, SDL_GPUShader* vert, SDL_GPUShader* frag,
+                                              SDL_GPUTextureFormat swapFmt) {
+    SDL_GPUColorTargetDescription ctd;
+    SDL_zero(ctd);
+    ctd.format = swapFmt;
+    ctd.blend_state.enable_blend = true;
+    ctd.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+    ctd.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    ctd.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+    ctd.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    ctd.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    ctd.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+
+    SDL_GPUVertexBufferDescription vbd;
+    SDL_zero(vbd);
+    vbd.slot = 0;
+    vbd.pitch = sizeof(Hd2dParticleVertex);
+    vbd.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+    vbd.instance_step_rate = 0;
+
+    SDL_GPUVertexAttribute attrs[4];
+    SDL_zero(attrs);
+    attrs[0].location = 0;
+    attrs[0].buffer_slot = 0;
+    attrs[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
+    attrs[0].offset = (Uint32)offsetof(Hd2dParticleVertex, ndc_x);
+
+    attrs[1].location = 1;
+    attrs[1].buffer_slot = 0;
+    attrs[1].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
+    attrs[1].offset = (Uint32)offsetof(Hd2dParticleVertex, local_u);
+
+    attrs[2].location = 2;
+    attrs[2].buffer_slot = 0;
+    attrs[2].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
+    attrs[2].offset = (Uint32)offsetof(Hd2dParticleVertex, r);
+
+    attrs[3].location = 3;
+    attrs[3].buffer_slot = 0;
+    attrs[3].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
+    attrs[3].offset = (Uint32)offsetof(Hd2dParticleVertex, shape_type);
+
+    SDL_GPUGraphicsPipelineCreateInfo pci;
+    SDL_zero(pci);
+    pci.vertex_shader = vert;
+    pci.fragment_shader = frag;
+    pci.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    pci.vertex_input_state.vertex_buffer_descriptions = &vbd;
+    pci.vertex_input_state.num_vertex_buffers = 1;
+    pci.vertex_input_state.vertex_attributes = attrs;
+    pci.vertex_input_state.num_vertex_attributes = 4;
+    pci.target_info.num_color_targets = 1;
+    pci.target_info.color_target_descriptions = &ctd;
+
+    SDL_GPUGraphicsPipeline* p = SDL_CreateGPUGraphicsPipeline(dev, &pci);
+    if (!p) {
+        std::fprintf(stderr, "[hd2d] CreateGPUGraphicsPipeline(hd2d_particle) failed: %s\n", SDL_GetError());
+    }
+    return p;
+}
+
+SDL_GPUTexture* CreateTargetTex(SDL_GPUDevice* dev, int w, int h, SDL_GPUTextureFormat fmt,
+                                SDL_GPUTextureUsageFlags usage) {
     SDL_GPUTextureCreateInfo ti;
     SDL_zero(ti);
     ti.type = SDL_GPU_TEXTURETYPE_2D;
@@ -312,7 +424,9 @@ void ReleaseTargets(void) {
     ReleaseTexture(d, sGpu.world_color);
     ReleaseTexture(d, sGpu.world_meta);
     ReleaseTexture(d, sGpu.hud_color);
-    ReleaseTexture(d, sGpu.normal_tex);
+    ReleaseTexture(d, sGpu.normal_rough);
+    ReleaseTexture(d, sGpu.surface_aux);
+    ReleaseTexture(d, sGpu.world_styled);
     ReleaseTexture(d, sGpu.light_tex);
     for (int i = 0; i < kMaxBloomLevels; ++i) {
         ReleaseTexture(d, sGpu.bloom_down[i]);
@@ -329,9 +443,7 @@ void ReleaseTargets(void) {
 }
 
 bool EnsureSsbo(int slot, Uint32 size) {
-    if (size == 0) {
-        size = 4;
-    }
+    if (size == 0) size = 4;
     if (sGpu.ssbo[slot] && sGpu.ssbo_cap[slot] >= size) {
         return true;
     }
@@ -401,10 +513,12 @@ bool EnsureInit(void) {
                                      0, "hd2d_quad.vert");
     sGpu.frag_mrt = MakeSpirvShader(dev, kHd2dPpuMrtFragSpv, sizeof(kHd2dPpuMrtFragSpv), SDL_GPU_SHADERSTAGE_FRAGMENT, 0,
                                     SSBO_SLOT_COUNT, 2, "hd2d_ppu_mrt.frag");
-    sGpu.frag_normal = MakeSpirvShader(dev, kHd2dNormalFragSpv, sizeof(kHd2dNormalFragSpv), SDL_GPU_SHADERSTAGE_FRAGMENT,
-                                       2, 0, 1, "hd2d_normal.frag");
-    sGpu.frag_light = MakeSpirvShader(dev, kHd2dLightFragSpv, sizeof(kHd2dLightFragSpv), SDL_GPU_SHADERSTAGE_FRAGMENT, 4,
+    sGpu.frag_surface = MakeSpirvShader(dev, kHd2dSurfaceFragSpv, sizeof(kHd2dSurfaceFragSpv),
+                                        SDL_GPU_SHADERSTAGE_FRAGMENT, 7, 0, 1, "hd2d_surface.frag");
+    sGpu.frag_light = MakeSpirvShader(dev, kHd2dLightFragSpv, sizeof(kHd2dLightFragSpv), SDL_GPU_SHADERSTAGE_FRAGMENT, 5,
                                       0, 2, "hd2d_light.frag");
+    sGpu.frag_water = MakeSpirvShader(dev, kHd2dWaterFragSpv, sizeof(kHd2dWaterFragSpv), SDL_GPU_SHADERSTAGE_FRAGMENT, 6,
+                                      0, 1, "hd2d_water.frag");
     sGpu.frag_bloom_pre = MakeSpirvShader(dev, kHd2dBloomPreFragSpv, sizeof(kHd2dBloomPreFragSpv),
                                           SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 0, 1, "hd2d_bloom_prefilter.frag");
     sGpu.frag_bloom_down = MakeSpirvShader(dev, kHd2dBloomDownFragSpv, sizeof(kHd2dBloomDownFragSpv),
@@ -412,10 +526,15 @@ bool EnsureInit(void) {
     sGpu.frag_bloom_up = MakeSpirvShader(dev, kHd2dBloomUpFragSpv, sizeof(kHd2dBloomUpFragSpv),
                                          SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0, 1, "hd2d_bloom_up.frag");
     sGpu.frag_composite = MakeSpirvShader(dev, kHd2dCompositeFragSpv, sizeof(kHd2dCompositeFragSpv),
-                                          SDL_GPU_SHADERSTAGE_FRAGMENT, 7, 0, 1, "hd2d_composite.frag");
+                                          SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 0, 1, "hd2d_composite.frag");
+    sGpu.vert_particle = MakeSpirvShader(dev, kHd2dParticleVertSpv, sizeof(kHd2dParticleVertSpv),
+                                         SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, "hd2d_particle.vert");
+    sGpu.frag_particle = MakeSpirvShader(dev, kHd2dParticleFragSpv, sizeof(kHd2dParticleFragSpv),
+                                         SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 1, "hd2d_particle.frag");
 
-    if (!sGpu.vert_quad || !sGpu.frag_mrt || !sGpu.frag_normal || !sGpu.frag_light || !sGpu.frag_bloom_pre ||
-        !sGpu.frag_bloom_down || !sGpu.frag_bloom_up || !sGpu.frag_composite) {
+    if (!sGpu.vert_quad || !sGpu.frag_mrt || !sGpu.frag_surface || !sGpu.frag_light || !sGpu.frag_water ||
+        !sGpu.frag_bloom_pre || !sGpu.frag_bloom_down || !sGpu.frag_bloom_up || !sGpu.frag_composite ||
+        !sGpu.vert_particle || !sGpu.frag_particle) {
         Port_HD2D_Shutdown();
         sGpu.init_tried = true;
         return false;
@@ -426,17 +545,22 @@ bool EnsureInit(void) {
         SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
         SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
     };
-    const SDL_GPUTextureFormat rgba8 = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    const SDL_GPUTextureFormat surfFmts[2] = {
+        SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+        SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+    };
 
     sGpu.pipe_mrt = MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_mrt, mrtFmts, 3, "hd2d_mrt");
-    sGpu.pipe_normal = MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_normal, &rgba8, 1, "hd2d_normal");
+    sGpu.pipe_surface = MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_surface, surfFmts, 2, "hd2d_surface");
     sGpu.pipe_light = MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_light, &sGpu.hdr_fmt, 1, "hd2d_light");
+    sGpu.pipe_water = MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_water, &sGpu.hdr_fmt, 1, "hd2d_water");
     sGpu.pipe_bloom_pre = MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_bloom_pre, &sGpu.hdr_fmt, 1, "hd2d_bloom_pre");
     sGpu.pipe_bloom_down =
         MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_bloom_down, &sGpu.hdr_fmt, 1, "hd2d_bloom_down");
     sGpu.pipe_bloom_up = MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_bloom_up, &sGpu.hdr_fmt, 1, "hd2d_bloom_up");
     sGpu.pipe_composite =
         MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_composite, &sGpu.swap_fmt, 1, "hd2d_composite");
+    sGpu.pipe_particle = MakeParticlePipeline(dev, sGpu.vert_particle, sGpu.frag_particle, sGpu.swap_fmt);
 
     SDL_GPUSamplerCreateInfo sci;
     SDL_zero(sci);
@@ -453,19 +577,42 @@ bool EnsureInit(void) {
     sci.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
     sGpu.sampler_linear = SDL_CreateGPUSampler(dev, &sci);
 
+    sci.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    sci.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    sGpu.sampler_repeat = SDL_CreateGPUSampler(dev, &sci);
+
     sGpu.occ_tex =
         CreateTargetTex(dev, HD2D_OCC_W, HD2D_OCC_H, SDL_GPU_TEXTUREFORMAT_R8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    sGpu.mat_tex = CreateTargetTex(dev, HD2D_OCC_W, HD2D_OCC_H, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                   SDL_GPU_TEXTUREUSAGE_SAMPLER);
+
     {
         SDL_GPUTransferBufferCreateInfo tci;
         SDL_zero(tci);
         tci.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
         tci.size = HD2D_OCC_W * HD2D_OCC_H;
         sGpu.occ_xfer = SDL_CreateGPUTransferBuffer(dev, &tci);
+
+        tci.size = HD2D_OCC_W * HD2D_OCC_H * 4;
+        sGpu.mat_xfer = SDL_CreateGPUTransferBuffer(dev, &tci);
+
+        const Uint32 pBytes = (Uint32)(HD2D_MAX_PARTICLE_VERTS * sizeof(Hd2dParticleVertex));
+        tci.size = pBytes;
+        sGpu.particle_xfer = SDL_CreateGPUTransferBuffer(dev, &tci);
+
+        SDL_GPUBufferCreateInfo bci;
+        SDL_zero(bci);
+        bci.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+        bci.size = pBytes;
+        sGpu.particle_vb = SDL_CreateGPUBuffer(dev, &bci);
     }
 
-    if (!sGpu.pipe_mrt || !sGpu.pipe_normal || !sGpu.pipe_light || !sGpu.pipe_bloom_pre || !sGpu.pipe_bloom_down ||
-        !sGpu.pipe_bloom_up || !sGpu.pipe_composite || !sGpu.sampler_nearest || !sGpu.sampler_linear || !sGpu.occ_tex ||
-        !sGpu.occ_xfer) {
+    Hd2d_Pack_Init(dev);
+
+    if (!sGpu.pipe_mrt || !sGpu.pipe_surface || !sGpu.pipe_light || !sGpu.pipe_water || !sGpu.pipe_bloom_pre ||
+        !sGpu.pipe_bloom_down || !sGpu.pipe_bloom_up || !sGpu.pipe_composite || !sGpu.pipe_particle ||
+        !sGpu.sampler_nearest || !sGpu.sampler_linear || !sGpu.sampler_repeat || !sGpu.occ_tex || !sGpu.occ_xfer ||
+        !sGpu.mat_tex || !sGpu.mat_xfer || !sGpu.particle_vb || !sGpu.particle_xfer) {
         Port_HD2D_Shutdown();
         sGpu.init_tried = true;
         return false;
@@ -473,7 +620,8 @@ bool EnsureInit(void) {
 
     sGpu.ready = true;
     sTelemetry.gpu_ready = true;
-    std::fprintf(stderr, "[hd2d] SDL_GPU 5-pass pipeline ready (SPIR-V Vulkan 1.1, hdr_fmt=%d, swap_fmt=%d)\n",
+    std::fprintf(stderr,
+                 "[hd2d] SDL_GPU 6-pass HD-2D Remaster pipeline ready (SPIR-V Vulkan 1.1, hdr_fmt=%d, swap_fmt=%d)\n",
                  (int)sGpu.hdr_fmt, (int)sGpu.swap_fmt);
     return true;
 }
@@ -483,7 +631,8 @@ bool EnsureTargets(int logW, int logH, int preset) {
     const int wantLightH = (preset >= HD2D_PRESET_HIGH) ? (logH * 2) : logH;
 
     if (sGpu.log_w == logW && sGpu.log_h == logH && sGpu.light_w == wantLightW && sGpu.light_h == wantLightH &&
-        sGpu.world_color && sGpu.light_tex && sGpu.bloom_down[0]) {
+        sGpu.world_color && sGpu.normal_rough && sGpu.surface_aux && sGpu.world_styled && sGpu.light_tex &&
+        sGpu.bloom_down[0]) {
         return true;
     }
 
@@ -493,7 +642,9 @@ bool EnsureTargets(int logW, int logH, int preset) {
     sGpu.world_color = CreateTargetTex(sGpu.dev, logW, logH, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, rtUsage);
     sGpu.world_meta = CreateTargetTex(sGpu.dev, logW, logH, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, rtUsage);
     sGpu.hud_color = CreateTargetTex(sGpu.dev, logW, logH, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, rtUsage);
-    sGpu.normal_tex = CreateTargetTex(sGpu.dev, logW, logH, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, rtUsage);
+    sGpu.normal_rough = CreateTargetTex(sGpu.dev, logW, logH, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, rtUsage);
+    sGpu.surface_aux = CreateTargetTex(sGpu.dev, logW, logH, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, rtUsage);
+    sGpu.world_styled = CreateTargetTex(sGpu.dev, logW, logH, sGpu.hdr_fmt, rtUsage);
     sGpu.light_tex = CreateTargetTex(sGpu.dev, wantLightW, wantLightH, sGpu.hdr_fmt, rtUsage);
 
     int bw = std::max(4, logW / 2);
@@ -509,8 +660,9 @@ bool EnsureTargets(int logW, int logH, int preset) {
         bh = std::max(4, bh / 2);
     }
 
-    if (!sGpu.world_color || !sGpu.world_meta || !sGpu.hud_color || !sGpu.normal_tex || !sGpu.light_tex ||
-        !sGpu.bloom_down[0] || !sGpu.bloom_down[kMaxBloomLevels - 1] || !sGpu.bloom_up[0]) {
+    if (!sGpu.world_color || !sGpu.world_meta || !sGpu.hud_color || !sGpu.normal_rough || !sGpu.surface_aux ||
+        !sGpu.world_styled || !sGpu.light_tex || !sGpu.bloom_down[0] || !sGpu.bloom_down[kMaxBloomLevels - 1] ||
+        !sGpu.bloom_up[0]) {
         ReleaseTargets();
         return false;
     }
@@ -527,22 +679,14 @@ void ComputeViewportRect(int swapW, int swapH, int fbW, int fbH, int& outX, int&
     int aspH = fbH;
     switch (Port_Config_AspectMode()) {
         case PORT_ASPECT_WIDESCREEN_16_9:
-            aspW = 16;
-            aspH = 9;
-            break;
+            aspW = 16; aspH = 9; break;
         case PORT_ASPECT_ULTRAWIDE_21_9:
-            aspW = 21;
-            aspH = 9;
-            break;
+            aspW = 21; aspH = 9; break;
         case PORT_ASPECT_SUPER_ULTRAWIDE_32_9:
-            aspW = 32;
-            aspH = 9;
-            break;
+            aspW = 32; aspH = 9; break;
         case PORT_ASPECT_NATIVE_3_2:
         default:
-            aspW = swapW;
-            aspH = swapH;
-            break;
+            aspW = swapW; aspH = swapH; break;
     }
     int stageW = swapW;
     int stageH = swapH;
@@ -574,9 +718,8 @@ struct PendingUpload {
     Uint32 off;
 };
 
-bool UploadPpuAndOccluder(SDL_GPUCommandBuffer* cmd, int logW, int logH, RasterParamsUbo& outRasterParams) {
-    /* Rewind HDMA, run CPU sequential prepare (identical to port_ppu.cpp),
-     * then rewind HDMA again so the next tick sees a clean channel state. */
+bool UploadFrameGpuData(SDL_GPUCommandBuffer* cmd, int logW, int logH, int particleVertCount,
+                        RasterParamsUbo& outRasterParams) {
     port_hdma_vblank_reset();
     uint16_t frame_dispcnt = 0;
     virtuappu_mode1_prepare_frame(&virtuappu_registers, sGpu.io_per_line, sGpu.dispcnt_per_line, sGpu.aff_ref_x,
@@ -665,6 +808,23 @@ bool UploadPpuAndOccluder(SDL_GPUCommandBuffer* cmd, int logW, int logH, RasterP
         SDL_UnmapGPUTransferBuffer(sGpu.dev, sGpu.occ_xfer);
     }
 
+    void* matMapped = SDL_MapGPUTransferBuffer(sGpu.dev, sGpu.mat_xfer, /*cycle=*/true);
+    if (matMapped) {
+        std::memcpy(matMapped, sWorld.material_map, sizeof(sWorld.material_map));
+        SDL_UnmapGPUTransferBuffer(sGpu.dev, sGpu.mat_xfer);
+    }
+
+    Uint32 partBytes = 0;
+    void* partMapped = nullptr;
+    if (particleVertCount > 0) {
+        partBytes = (Uint32)(particleVertCount * (int)sizeof(Hd2dParticleVertex));
+        partMapped = SDL_MapGPUTransferBuffer(sGpu.dev, sGpu.particle_xfer, /*cycle=*/true);
+        if (partMapped) {
+            std::memcpy(partMapped, sGpu.particle_cpu, partBytes);
+            SDL_UnmapGPUTransferBuffer(sGpu.dev, sGpu.particle_xfer);
+        }
+    }
+
     SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
     for (int i = 0; i < SSBO_SLOT_COUNT; ++i) {
         SDL_GPUTransferBufferLocation loc;
@@ -691,6 +851,32 @@ bool UploadPpuAndOccluder(SDL_GPUCommandBuffer* cmd, int logW, int logH, RasterP
         tdst.h = HD2D_OCC_H;
         tdst.d = 1;
         SDL_UploadToGPUTexture(cp, &tsrc, &tdst, false);
+    }
+    if (matMapped) {
+        SDL_GPUTextureTransferInfo tsrc;
+        SDL_zero(tsrc);
+        tsrc.transfer_buffer = sGpu.mat_xfer;
+        tsrc.pixels_per_row = HD2D_OCC_W;
+        tsrc.rows_per_layer = HD2D_OCC_H;
+        SDL_GPUTextureRegion tdst;
+        SDL_zero(tdst);
+        tdst.texture = sGpu.mat_tex;
+        tdst.w = HD2D_OCC_W;
+        tdst.h = HD2D_OCC_H;
+        tdst.d = 1;
+        SDL_UploadToGPUTexture(cp, &tsrc, &tdst, false);
+    }
+    if (partMapped && partBytes > 0) {
+        SDL_GPUTransferBufferLocation ploc;
+        SDL_zero(ploc);
+        ploc.transfer_buffer = sGpu.particle_xfer;
+        ploc.offset = 0;
+        SDL_GPUBufferRegion preg;
+        SDL_zero(preg);
+        preg.buffer = sGpu.particle_vb;
+        preg.offset = 0;
+        preg.size = partBytes;
+        SDL_UploadToGPUBuffer(cp, &ploc, &preg, false);
     }
     SDL_EndGPUCopyPass(cp);
 
@@ -725,6 +911,7 @@ extern "C" void Port_HD2D_Toggle(void) {
     Hd2d_Config_Save();
     if (cfg->enabled) {
         Hd2d_World_ResetSmoothing();
+        Hd2d_Particles_Reset();
     }
     Port_DebugMenu_ToastFromExternal(cfg->enabled ? "HD-2D Remaster: ON" : "HD-2D Remaster: OFF (Original)");
 }
@@ -737,8 +924,16 @@ extern "C" bool Port_HD2D_IsActive(void) {
     return sTelemetry.active;
 }
 
+extern "C" void Port_HD2D_ReloadPacks(void) {
+    if (sGpu.dev) {
+        Hd2d_Pack_Reload(sGpu.dev);
+    }
+}
+
 extern "C" void Port_HD2D_Shutdown(void) {
     SDL_GPUDevice* d = sGpu.dev;
+    Hd2d_Pack_Shutdown(d);
+    Hd2d_Particles_Reset();
     ReleaseTargets();
     if (d) {
         for (int i = 0; i < SSBO_SLOT_COUNT; ++i) {
@@ -753,46 +948,42 @@ extern "C" void Port_HD2D_Shutdown(void) {
             sGpu.arena = nullptr;
             sGpu.arena_cap = 0;
         }
-        if (sGpu.occ_xfer) {
-            SDL_ReleaseGPUTransferBuffer(d, sGpu.occ_xfer);
-            sGpu.occ_xfer = nullptr;
-        }
+        if (sGpu.occ_xfer) { SDL_ReleaseGPUTransferBuffer(d, sGpu.occ_xfer); sGpu.occ_xfer = nullptr; }
+        if (sGpu.mat_xfer) { SDL_ReleaseGPUTransferBuffer(d, sGpu.mat_xfer); sGpu.mat_xfer = nullptr; }
+        if (sGpu.particle_xfer) { SDL_ReleaseGPUTransferBuffer(d, sGpu.particle_xfer); sGpu.particle_xfer = nullptr; }
+        if (sGpu.particle_vb) { SDL_ReleaseGPUBuffer(d, sGpu.particle_vb); sGpu.particle_vb = nullptr; }
         ReleaseTexture(d, sGpu.occ_tex);
-        if (sGpu.sampler_nearest) {
-            SDL_ReleaseGPUSampler(d, sGpu.sampler_nearest);
-            sGpu.sampler_nearest = nullptr;
-        }
-        if (sGpu.sampler_linear) {
-            SDL_ReleaseGPUSampler(d, sGpu.sampler_linear);
-            sGpu.sampler_linear = nullptr;
-        }
+        ReleaseTexture(d, sGpu.mat_tex);
+        if (sGpu.sampler_nearest) { SDL_ReleaseGPUSampler(d, sGpu.sampler_nearest); sGpu.sampler_nearest = nullptr; }
+        if (sGpu.sampler_linear) { SDL_ReleaseGPUSampler(d, sGpu.sampler_linear); sGpu.sampler_linear = nullptr; }
+        if (sGpu.sampler_repeat) { SDL_ReleaseGPUSampler(d, sGpu.sampler_repeat); sGpu.sampler_repeat = nullptr; }
+
         auto relPipe = [d](SDL_GPUGraphicsPipeline*& p) {
-            if (p) {
-                SDL_ReleaseGPUGraphicsPipeline(d, p);
-                p = nullptr;
-            }
+            if (p) { SDL_ReleaseGPUGraphicsPipeline(d, p); p = nullptr; }
         };
         auto relShader = [d](SDL_GPUShader*& s) {
-            if (s) {
-                SDL_ReleaseGPUShader(d, s);
-                s = nullptr;
-            }
+            if (s) { SDL_ReleaseGPUShader(d, s); s = nullptr; }
         };
         relPipe(sGpu.pipe_mrt);
-        relPipe(sGpu.pipe_normal);
+        relPipe(sGpu.pipe_surface);
         relPipe(sGpu.pipe_light);
+        relPipe(sGpu.pipe_water);
         relPipe(sGpu.pipe_bloom_pre);
         relPipe(sGpu.pipe_bloom_down);
         relPipe(sGpu.pipe_bloom_up);
         relPipe(sGpu.pipe_composite);
+        relPipe(sGpu.pipe_particle);
         relShader(sGpu.vert_quad);
         relShader(sGpu.frag_mrt);
-        relShader(sGpu.frag_normal);
+        relShader(sGpu.frag_surface);
         relShader(sGpu.frag_light);
+        relShader(sGpu.frag_water);
         relShader(sGpu.frag_bloom_pre);
         relShader(sGpu.frag_bloom_down);
         relShader(sGpu.frag_bloom_up);
         relShader(sGpu.frag_composite);
+        relShader(sGpu.vert_particle);
+        relShader(sGpu.frag_particle);
     }
     sGpu.dev = nullptr;
     sGpu.ready = false;
@@ -824,7 +1015,6 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
         return false;
     }
 
-    /* Frame delta time for smooth biome ambient transitions and flicker. */
     const uint64_t nowNs = SDL_GetTicksNS();
     float dtSec = 1.0f / 60.0f;
     if (sGpu.last_tick_ns != 0 && nowNs > sGpu.last_tick_ns) {
@@ -832,8 +1022,14 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
     }
     sGpu.last_tick_ns = nowNs;
 
-    /* Collect read-only C-side world snapshot (biome, lights, occluder, OAM masks). */
+    /* Collect read-only C-side world snapshot + simulate native HD particles. */
     Hd2d_World_Collect(&sWorld, logW, logH, dtSec);
+    int activeParticles = 0;
+    const int particleVerts =
+        Hd2d_Particles_UpdateAndBuild(&sWorld, cfg, logW, logH, dtSec, sGpu.particle_cpu, &activeParticles);
+
+    /* Resolve optional external HD Texture/Material pack overrides. */
+    const Hd2dPackGpuBindings pack = Hd2d_Pack_Resolve(sGpu.dev, cmd, sWorld.area_id, sWorld.tileset_id);
 
     /* Update live UI telemetry. */
     sTelemetry.active = true;
@@ -843,6 +1039,7 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
     sTelemetry.area_id = sWorld.area_id;
     sTelemetry.room_id = sWorld.room_id;
     sTelemetry.light_count = sWorld.light_count;
+    sTelemetry.particle_count = activeParticles;
     sTelemetry.darkness = sWorld.darkness;
     sTelemetry.effect_weight = sWorld.effect_weight;
     sTelemetry.logical_w = logW;
@@ -850,15 +1047,15 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
     sTelemetry.light_w = sGpu.light_w;
     sTelemetry.light_h = sGpu.light_h;
 
-    /* Upload PPU SSBOs + 8x8 OccluderTex in one coalesced GPU copy pass. */
+    /* Upload PPU SSBOs + OccluderTex + MaterialMapTex + Particle VB in one copy pass. */
     RasterParamsUbo rasterParams;
-    if (!UploadPpuAndOccluder(cmd, logW, logH, rasterParams)) {
+    if (!UploadFrameGpuData(cmd, logW, logH, particleVerts, rasterParams)) {
         sTelemetry.active = false;
         return false;
     }
 
     /* =========================================================================
-     * PASS 1: Zero-Readback MRT PPU (logW x 160 -> WorldColor, WorldMeta, HudColor)
+     * PASS 1: Zero-Readback MRT PPU (W x 160 -> WorldColor, WorldMeta, HudColor)
      * ========================================================================= */
     {
         MrtParamsUbo mrtParams;
@@ -892,35 +1089,59 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
     }
 
     /* =========================================================================
-     * PASS 2: Procedural 2.5D Normal Map (logW x 160)
+     * PASS 2: Surface Renewal, Hybrid World-Space Normals & Contact AO (W x 160)
      * ========================================================================= */
     {
-        NormalParamsUbo np;
-        np.texelAndStrength[0] = 1.0f / (float)logW;
-        np.texelAndStrength[1] = 1.0f / (float)logH;
-        np.texelAndStrength[2] = cfg->normal_strength_bg;
-        np.texelAndStrength[3] = cfg->normal_strength_obj;
+        SurfaceParamsUbo sp;
+        sp.texelAndStrength[0] = 1.0f / (float)logW;
+        sp.texelAndStrength[1] = 1.0f / (float)logH;
+        sp.texelAndStrength[2] = cfg->normal_strength_bg;
+        sp.texelAndStrength[3] = cfg->normal_strength_obj;
+        sp.screenAndOccSize[0] = (float)logW;
+        sp.screenAndOccSize[1] = (float)logH;
+        sp.screenAndOccSize[2] = (float)HD2D_OCC_W;
+        sp.screenAndOccSize[3] = (float)HD2D_OCC_H;
+        sp.worldScrollAndOccOff[0] = sWorld.world_scroll_x;
+        sp.worldScrollAndOccOff[1] = sWorld.world_scroll_y;
+        sp.worldScrollAndOccOff[2] = sWorld.occ_offset_x;
+        sp.worldScrollAndOccOff[3] = sWorld.occ_offset_y;
+        sp.surfaceFlags[0] = sWorld.micro_tex_amp * cfg->micro_texture_strength;
+        sp.surfaceFlags[1] = sWorld.contact_ao_amp * cfg->contact_ao_strength;
+        sp.surfaceFlags[2] = cfg->surface_renewal_enabled ? 1.0f : 0.0f;
+        sp.surfaceFlags[3] = (float)cfg->preset;
+        sp.packWeights[0] = pack.albedo_weight;
+        sp.packWeights[1] = pack.normal_weight;
+        sp.packWeights[2] = pack.rough_em_weight;
+        sp.packWeights[3] = pack.tile_scale;
 
-        SDL_GPUColorTargetInfo ct;
-        SDL_zero(ct);
-        ct.texture = sGpu.normal_tex;
-        ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
-        ct.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPUColorTargetInfo targets[2];
+        SDL_zero(targets);
+        targets[0].texture = sGpu.normal_rough;
+        targets[0].load_op = SDL_GPU_LOADOP_DONT_CARE;
+        targets[0].store_op = SDL_GPU_STOREOP_STORE;
+        targets[1].texture = sGpu.surface_aux;
+        targets[1].load_op = SDL_GPU_LOADOP_DONT_CARE;
+        targets[1].store_op = SDL_GPU_STOREOP_STORE;
 
-        SDL_GPUTextureSamplerBinding binds[2] = {
+        SDL_GPUTextureSamplerBinding binds[7] = {
             { sGpu.world_color, sGpu.sampler_nearest },
             { sGpu.world_meta, sGpu.sampler_nearest },
+            { sGpu.occ_tex, sGpu.sampler_linear },
+            { sGpu.mat_tex, sGpu.sampler_nearest },
+            { pack.albedo_tex, sGpu.sampler_repeat },
+            { pack.normal_tex, sGpu.sampler_repeat },
+            { pack.rough_em_tex, sGpu.sampler_repeat },
         };
-        SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
-        SDL_BindGPUGraphicsPipeline(rp, sGpu.pipe_normal);
-        SDL_BindGPUFragmentSamplers(rp, 0, binds, 2);
-        SDL_PushGPUFragmentUniformData(cmd, 0, &np, sizeof(np));
+        SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, targets, 2, nullptr);
+        SDL_BindGPUGraphicsPipeline(rp, sGpu.pipe_surface);
+        SDL_BindGPUFragmentSamplers(rp, 0, binds, 7);
+        SDL_PushGPUFragmentUniformData(cmd, 0, &sp, sizeof(sp));
         SDL_DrawGPUPrimitives(rp, 4, 1, 0, 0);
         SDL_EndGPURenderPass(rp);
     }
 
     /* =========================================================================
-     * PASS 3: Dynamic 2D Lighting + 2D Raymarched Shadows (RGBA16F)
+     * PASS 3: Dynamic 2D Lighting + Raymarched Shadows + Cast Sprite Shadows
      * ========================================================================= */
     {
         const int shadowSteps = (cfg->preset == HD2D_PRESET_LOW) ? 16 : (cfg->preset == HD2D_PRESET_MEDIUM ? 28 : 44);
@@ -953,6 +1174,11 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
         ls.presetAndFlags[1] = sWorld.darkness;
         ls.presetAndFlags[2] = (float)sWorld.biome;
         ls.presetAndFlags[3] = sWorld.effect_weight;
+        ls.featureParams[0] = cfg->lighting_enabled ? 1.0f : 0.0f;
+        ls.featureParams[1] =
+            cfg->cast_sprite_shadows_enabled ? (sWorld.cast_shadow_opacity * cfg->cast_sprite_shadow_strength) : 0.0f;
+        ls.featureParams[2] = cfg->surface_renewal_enabled ? cfg->specular_strength : 0.0f;
+        ls.featureParams[3] = cfg->surface_renewal_enabled ? 1.0f : 0.0f;
 
         LightArrayUbo la;
         std::memset(&la, 0, sizeof(la));
@@ -966,15 +1192,16 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
         ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
         ct.store_op = SDL_GPU_STOREOP_STORE;
 
-        SDL_GPUTextureSamplerBinding binds[4] = {
+        SDL_GPUTextureSamplerBinding binds[5] = {
             { sGpu.world_color, sGpu.sampler_nearest },
             { sGpu.world_meta, sGpu.sampler_nearest },
-            { sGpu.normal_tex, sGpu.sampler_nearest },
+            { sGpu.normal_rough, sGpu.sampler_nearest },
             { sGpu.occ_tex, sGpu.sampler_nearest },
+            { sGpu.surface_aux, sGpu.sampler_nearest },
         };
         SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
         SDL_BindGPUGraphicsPipeline(rp, sGpu.pipe_light);
-        SDL_BindGPUFragmentSamplers(rp, 0, binds, 4);
+        SDL_BindGPUFragmentSamplers(rp, 0, binds, 5);
         SDL_PushGPUFragmentUniformData(cmd, 0, &ls, sizeof(ls));
         SDL_PushGPUFragmentUniformData(cmd, 1, &la, sizeof(la));
         SDL_DrawGPUPrimitives(rp, 4, 1, 0, 0);
@@ -982,14 +1209,58 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
     }
 
     /* =========================================================================
-     * PASS 4: Selective Dual-Kawase Bloom (3 mips Low/Med, 4 mips High)
+     * PASS 4: Living Water, Ice, Swamp & Lava + Micro-Albedo Renewal (W x 160)
+     * ========================================================================= */
+    {
+        WaterParamsUbo wp;
+        wp.screenAndOccSize[0] = (float)logW;
+        wp.screenAndOccSize[1] = (float)logH;
+        wp.screenAndOccSize[2] = (float)HD2D_OCC_W;
+        wp.screenAndOccSize[3] = (float)HD2D_OCC_H;
+        wp.worldScrollAndOccOff[0] = sWorld.world_scroll_x;
+        wp.worldScrollAndOccOff[1] = sWorld.world_scroll_y;
+        wp.worldScrollAndOccOff[2] = sWorld.occ_offset_x;
+        wp.worldScrollAndOccOff[3] = sWorld.occ_offset_y;
+        wp.waterAndTime[0] = cfg->water_shader_enabled ? 1.0f : 0.0f;
+        wp.waterAndTime[1] = cfg->water_intensity;
+        wp.waterAndTime[2] = (cfg->preset == HD2D_PRESET_LOW) ? (cfg->water_reflection_strength * 0.45f)
+                                                              : cfg->water_reflection_strength;
+        wp.waterAndTime[3] = sWorld.time_sec;
+        wp.packAndBiome[0] = pack.albedo_weight;
+        wp.packAndBiome[1] = pack.tile_scale;
+        wp.packAndBiome[2] = (float)sWorld.biome;
+        wp.packAndBiome[3] = cfg->surface_renewal_enabled ? 1.0f : 0.0f;
+
+        SDL_GPUColorTargetInfo ct;
+        SDL_zero(ct);
+        ct.texture = sGpu.world_styled;
+        ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        ct.store_op = SDL_GPU_STOREOP_STORE;
+
+        SDL_GPUTextureSamplerBinding binds[6] = {
+            { sGpu.world_color, sGpu.sampler_nearest },
+            { sGpu.world_meta, sGpu.sampler_nearest },
+            { sGpu.surface_aux, sGpu.sampler_nearest },
+            { sGpu.mat_tex, sGpu.sampler_nearest },
+            { sGpu.light_tex, sGpu.sampler_linear },
+            { pack.albedo_tex, sGpu.sampler_repeat },
+        };
+        SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(rp, sGpu.pipe_water);
+        SDL_BindGPUFragmentSamplers(rp, 0, binds, 6);
+        SDL_PushGPUFragmentUniformData(cmd, 0, &wp, sizeof(wp));
+        SDL_DrawGPUPrimitives(rp, 4, 1, 0, 0);
+        SDL_EndGPURenderPass(rp);
+    }
+
+    /* =========================================================================
+     * PASS 5: Selective Dual-Kawase Bloom (3 mips Low/Med, 4 mips High)
      * ========================================================================= */
     const int bloomLevels = (cfg->preset >= HD2D_PRESET_HIGH) ? 4 : 3;
     {
-        /* 4a: Prefilter -> bloom_down[0] */
         BloomPreUbo bp;
-        bp.threshKneeTexel[0] = 1.05f;
-        bp.threshKneeTexel[1] = 0.35f;
+        bp.threshKneeTexel[0] = sWorld.bloom_threshold;
+        bp.threshKneeTexel[1] = sWorld.bloom_knee;
         bp.threshKneeTexel[2] = 1.0f / (float)logW;
         bp.threshKneeTexel[3] = 1.0f / (float)logH;
 
@@ -1000,7 +1271,7 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
         ct.store_op = SDL_GPU_STOREOP_STORE;
 
         SDL_GPUTextureSamplerBinding binds[3] = {
-            { sGpu.world_color, sGpu.sampler_linear },
+            { sGpu.world_styled, sGpu.sampler_linear },
             { sGpu.world_meta, sGpu.sampler_nearest },
             { sGpu.light_tex, sGpu.sampler_linear },
         };
@@ -1011,7 +1282,6 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
         SDL_DrawGPUPrimitives(rp, 4, 1, 0, 0);
         SDL_EndGPURenderPass(rp);
 
-        /* 4b: Dual-Kawase Downsample chain */
         for (int i = 1; i < bloomLevels; ++i) {
             KawaseUbo ku;
             ku.halfPixelAndParam[0] = 0.5f / (float)sGpu.bloom_w[i - 1];
@@ -1029,7 +1299,6 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
             SDL_EndGPURenderPass(rp);
         }
 
-        /* 4c: Dual-Kawase Upsample + Combine chain -> bloom_up[0] */
         for (int i = bloomLevels - 2; i >= 0; --i) {
             SDL_GPUTexture* lowerTex = (i == bloomLevels - 2) ? sGpu.bloom_down[i + 1] : sGpu.bloom_up[i + 1];
             KawaseUbo ku;
@@ -1053,7 +1322,7 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
     }
 
     /* =========================================================================
-     * PASS 5: Final Composite -> swap_tex (with pure HUD overlay & split-screen)
+     * PASS 6: Final Composite + Native-Res HD Particles -> swap_tex
      * ========================================================================= */
     {
         SDL_FColor clearColor{ 0.0f, 0.0f, 0.0f, 1.0f };
@@ -1076,14 +1345,29 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
         cu.occInfo[1] = sWorld.occ_offset_y;
         cu.occInfo[2] = (float)HD2D_OCC_W;
         cu.occInfo[3] = (float)HD2D_OCC_H;
-        cu.gradingAndBloom[0] = cfg->bloom_intensity;
+        cu.worldScrollAndTime[0] = sWorld.world_scroll_x;
+        cu.worldScrollAndTime[1] = sWorld.world_scroll_y;
+        cu.worldScrollAndTime[2] = sWorld.time_sec;
+        cu.worldScrollAndTime[3] = cfg->tilt_shift_enabled ? cfg->tilt_shift_strength : 0.0f;
+        cu.gradingAndBloom[0] = cfg->bloom_enabled ? cfg->bloom_intensity : 0.0f;
         cu.gradingAndBloom[1] = cfg->color_grading;
-        cu.gradingAndBloom[2] = sWorld.vignette_strength;
+        cu.gradingAndBloom[2] = sWorld.vignette_strength * cfg->vignette_intensity;
         cu.gradingAndBloom[3] = sWorld.effect_weight;
+        cu.atmoParams[0] = (cfg->atmosphere_enabled && cfg->preset >= HD2D_PRESET_MEDIUM)
+                               ? (sWorld.god_rays_opacity * cfg->god_rays_intensity)
+                               : (cfg->atmosphere_enabled ? sWorld.god_rays_opacity * cfg->god_rays_intensity * 0.55f
+                                                          : 0.0f);
+        cu.atmoParams[1] = cfg->atmosphere_enabled ? (sWorld.fog_opacity * cfg->fog_intensity) : 0.0f;
+        cu.atmoParams[2] = cfg->atmosphere_enabled ? 1.0f : 0.0f;
+        cu.atmoParams[3] = (float)sWorld.biome;
+        cu.fogColorAndDark[0] = sWorld.fog_rgb[0];
+        cu.fogColorAndDark[1] = sWorld.fog_rgb[1];
+        cu.fogColorAndDark[2] = sWorld.fog_rgb[2];
+        cu.fogColorAndDark[3] = sWorld.darkness;
         cu.splitAndDebug[0] = cfg->split_screen ? 1.0f : 0.0f;
         cu.splitAndDebug[1] = cfg->split_pos;
         cu.splitAndDebug[2] = (float)cfg->debug_view;
-        cu.splitAndDebug[3] = (float)sWorld.biome;
+        cu.splitAndDebug[3] = (float)cfg->preset;
 
         SDL_GPUColorTargetInfo ct;
         SDL_zero(ct);
@@ -1092,14 +1376,16 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
         ct.load_op = SDL_GPU_LOADOP_CLEAR;
         ct.store_op = SDL_GPU_STOREOP_STORE;
 
-        SDL_GPUTextureSamplerBinding binds[7] = {
-            { sGpu.world_color, sGpu.sampler_linear },
+        SDL_GPUTextureSamplerBinding binds[9] = {
+            { sGpu.world_styled, sGpu.sampler_linear },
             { sGpu.hud_color, sGpu.sampler_linear },
             { sGpu.light_tex, sGpu.sampler_linear },
             { sGpu.bloom_up[0], sGpu.sampler_linear },
-            { sGpu.normal_tex, sGpu.sampler_nearest },
+            { sGpu.normal_rough, sGpu.sampler_nearest },
             { sGpu.occ_tex, sGpu.sampler_nearest },
             { original_tex, sGpu.sampler_linear },
+            { sGpu.surface_aux, sGpu.sampler_nearest },
+            { sGpu.mat_tex, sGpu.sampler_nearest },
         };
 
         SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
@@ -1113,9 +1399,36 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
         SDL_SetGPUViewport(rp, &vp);
 
         SDL_BindGPUGraphicsPipeline(rp, sGpu.pipe_composite);
-        SDL_BindGPUFragmentSamplers(rp, 0, binds, 7);
+        SDL_BindGPUFragmentSamplers(rp, 0, binds, 9);
         SDL_PushGPUFragmentUniformData(cmd, 0, &cu, sizeof(cu));
         SDL_DrawGPUPrimitives(rp, 4, 1, 0, 0);
+
+        /* Pass 6b: Native-resolution HD 2D Particles (strictly HUD-masked & split-clipped,
+         * drawn only in Final view while gameplay is active). */
+        if (particleVerts > 0 && cfg->debug_view == HD2D_DEBUG_FINAL && sWorld.effect_weight > 0.01f) {
+            ParticleParamsUbo pu;
+            pu.logicalAndViewport[0] = (float)logW;
+            pu.logicalAndViewport[1] = (float)logH;
+            pu.logicalAndViewport[2] = (float)frameW;
+            pu.logicalAndViewport[3] = (float)frameH;
+            pu.splitAndEffect[0] = cfg->split_screen ? 1.0f : 0.0f;
+            pu.splitAndEffect[1] = cfg->split_pos;
+            pu.splitAndEffect[2] = sWorld.effect_weight;
+            pu.splitAndEffect[3] = 0.0f;
+
+            SDL_GPUBufferBinding vbb;
+            SDL_zero(vbb);
+            vbb.buffer = sGpu.particle_vb;
+            vbb.offset = 0;
+
+            SDL_GPUTextureSamplerBinding pbind = { sGpu.hud_color, sGpu.sampler_linear };
+            SDL_BindGPUGraphicsPipeline(rp, sGpu.pipe_particle);
+            SDL_BindGPUVertexBuffers(rp, 0, &vbb, 1);
+            SDL_BindGPUFragmentSamplers(rp, 0, &pbind, 1);
+            SDL_PushGPUFragmentUniformData(cmd, 0, &pu, sizeof(pu));
+            SDL_DrawGPUPrimitives(rp, (Uint32)particleVerts, 1, 0, 0);
+        }
+
         SDL_EndGPURenderPass(rp);
     }
 

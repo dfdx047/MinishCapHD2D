@@ -317,3 +317,43 @@ Pipeline gráfico **5-pass** em **SDL3 `SDL_GPU` (Vulkan 1.1 / SPIR-V)** conclu�
 - **Salas com `gMapTop` sobrepondo paredes (`collisionData`):** colisões de `gMapBottom` e `gMapTop` são mescladas por `max` no `OccluderTex`; pontes/plataformas suspensas com colisão apenas na camada superior podem exigir separação de oclusor por `collisionLayer` caso lancem sombra indesejada em andares inferiores.
 - **Validação em execução real (Wayland + Vulkan RTX 4080 SUPER):** confirmado em execução ao vivo (`dist/USA/tmc_pc`) rodando a ~150 FPS / 60 TPS com `Enable HD-2D` ativo, HUD 100% nítido/isolado e zero erros de shader/validação.
 
+
+---
+
+## Fases 2–4 — Suíte Visual HD-2D Completa + Renovação de Superfícies (Implementado)
+
+Pipeline evoluído para **6 passes GPU (`SDL_GPU` Vulkan 1.1 / SPIR-V)** + **Pass 6b de partículas nativas**, calibrado numericamente em [`DOCS/HD2D_STYLE_BIBLE.md`](HD2D_STYLE_BIBLE.md) contra os 8 frames curados em [`DOCS/refs/frames/`](refs/frames/) (*Sea of Stars*, *Eastward*, *Dragon Quest III HD-2D Remake* e *2D Pixel Art Water Shader*).
+
+### Inventário Final de Arquivos (`port/hd2d/`)
+
+| Arquivo | Papel |
+|---|---|
+| `port/hd2d/port_hd2d.{h,cpp}` | Orquestrador **6-pass** `SDL_GPU` Vulkan 1.1 com upload coalescido (8 SSBOs + `OccluderTex` + `MaterialMapTex` + Vertex Buffer de partículas em 1 único `SDL_GPUCopyPass`), fallback `RGBA16F → RGBA8`, suporte a `Port_PPU_PresentationCapturePath()` e telemetria ao vivo. |
+| `port/hd2d/hd2d_world.{h,cpp}` | Coletor *read-only* dos 5 biomas (`Overworld/Hyrule`, `Minish Woods/Forest`, `Interiors/Castle`, `Dungeon`, `Cave of Flames/Lava` + exceções `Royal Valley`, `Castor Wilds`, `Temple of Droplets`), `OccluderTex` (`52×24 R8`), `MaterialMapTex` (`52×24 RGBA8`: material semântico + proximidade de margem líquida + oclusor + aux), âncora `world_scroll_x/y` (zero slide), até 64 luzes dinâmicas e gatilhos VFX de ações do Link (espada carregando, caminhar na água, tochas/lava, portais Minish). |
+| `port/hd2d/hd2d_pack.{h,cpp}` | Hook data-driven opcional para *HD Texture / Material Packs* via `SDL_IOFromFile` + `libpng` + `nlohmann::json` (`hd2d_packs/manifest.json`, pronto para `assets/hd2d_packs/` no APK Android). Fallback automático e zero overhead para o modo procedural em world-space quando nenhum pack está instalado. |
+| `port/hd2d/hd2d_particles.{h,cpp}` | Sistema de partículas 2D em resolução nativa (`swap_w × swap_h`) com pool fixo (`HD2D_MAX_PARTICLES = 160`, zero alocação por frame), orçamento por preset (`48 / 96 / 160`) e coordenadas ancoradas em world-space (folhas, vagalumes, poeira dourada, brasas, cinzas, anéis de respingo na água, faíscas de espada e aura de portais). |
+| `port/hd2d/hd2d_config.{h,cpp}` | Configuração completa por seção (toggles + sliders independentes), 3 presets (`Low (Mobile)`, `Medium`, `High (PC)`), **10 Debug Views**, overrides de QA (`TMC_HD2D`, `TMC_HD2D_SPLIT`, `TMC_HD2D_DEBUG`) e persistência JSON portátil (`SDL_GetPrefPath`). |
+| `port/hd2d/hd2d_ui.cpp` | Painel ImGui `F8 → HD-2D Remaster` com seções colapsáveis, Split-Screen 50/50, 10 Debug Views, status + botão `Reload Packs`, `Reset Defaults` e telemetria completa (bioma, luzes, partículas ativas, resoluções). |
+
+### Inventário Final dos 11 Shaders Vulkan 1.1 SPIR-V (`port/hd2d/shaders/`)
+
+1. `hd2d_quad.vert` — Quad fullscreen (`SDL_GPU` Y-up NDC).
+2. `hd2d_ppu_mrt.frag` (**Pass 1**, `W×160`, 3× `RGBA8`) — MRT PPU (`WorldColor`, `WorldMeta`, `HudColor`) reaproveitando `ppu_core.glsl`, zero CPU readback.
+3. `hd2d_surface.frag` (**Pass 2**, `W×160`, 2× `RGBA8`: `NormalRough` + `SurfaceAux`) — Reconstrução de normais híbridas (Scharr + micro-relevo procedural ancorado em `worldPx`), classificação PBR-Lite por material (`Stone`, `Grass`, `Dirt`, `Wood`, `Water`, `Ice`, `Swamp`, `Lava`, `Metal/Emissive`, `OBJ`), Contact AO bilinear (2–5 px nas junções parede/chão) e override opcional de HD Packs.
+4. `hd2d_light.frag` (**Pass 3**, `W×160` Low/Med ou `2W×320` High, `RGBA16F`) — Luzes dinâmicas 2D + raymarching de sombras (`16/28/44` steps + Wall-Face Bias) + **Sombras Projetadas Dinâmicas de Sprites OBJ** (*Sea of Stars*: ângulo solar em Overworld/Forest, luz dominante em Interiores/Dungeons) + especular PBR-Lite + *SSS* solar em folhagem.
+5. `hd2d_water.frag` (**Pass 4**, `W×160`, `RGBA16F`: `WorldStyledTex`) — Micro-albedo ancorado em world-space + **Água Viva** (ondulação pixel-snapped, *caustics* celulares, espuma orgânica de margem, glints especulares horizontais e reflexo invertido distorcido de sprites OBJ), **Gelo** (reflexo frio + brilho cristalino), **Pântano** (onda viscosa + névoa verde) e **Lava** (veios incandescentes HDR alimentando o Bloom).
+6. `hd2d_bloom_prefilter.frag` (**Pass 5a**) — Prefilter seletivo calibrado por bioma (`bloom_threshold` / `bloom_knee`).
+7. `hd2d_bloom_down.frag` (**Pass 5b**) — Downsample Dual-Kawase (3–4 níveis mip).
+8. `hd2d_bloom_up.frag` (**Pass 5c**) — Upsample + combine Dual-Kawase.
+9. `hd2d_composite.frag` (**Pass 6a**, `swap_w × swap_h`) — Sharp-bilinear anti-shimmering, Tilt-Shift DoF opcional (pré-HUD, desligado por padrão), **God Rays diagonais** em world-space, **Névoa baixa em camadas** preservando pretos, rolloff de highlights preservando matiz, Color Grading dos 5 biomas, vinheta, composição 100% pura de `HudColor`, Split-Screen 50/50 e **10 Debug Views** (`Final`, `Original`, `HUD Mask`, `World Meta / Materials`, `Normal Map`, `Occluder Map`, `Contact AO`, `Light Map`, `Water/Lava Mask`, `Bloom Only`).
+10. `hd2d_particle.vert` + 11. `hd2d_particle.frag` (**Pass 6b**, `swap_w × swap_h`, no mesmo RenderPass do Composite) — Partículas HD em resolução nativa com recorte matemático por `uHudColor.a` e `splitPos` (zero vazamento no HUD ou na metade Original).
+
+### Notas de Orçamento de GPU para a Fase Android (`arm64-v8a` / Vulkan 1.1 Mobile)
+- **Conformidade estrita Vulkan 1.1 Core:** todos os 11 shaders compilam em GLSL 450 com `glslangValidator -V --target-env vulkan1.1` e passam 100% em `spirv-val --target-env vulkan1.1`, usando no máximo **9 samplers** em um único estágio (`<= 16`, mínimo garantido pelo Vulkan 1.1) e **zero** extensões desktop/RayTracing/Bindless.
+- **Alocação de VRAM total dos targets (384×160 logical):**
+  - `Low (Mobile)` / `Medium`: ~**2,6 MB** totais de render targets (`RGBA8` + `RGBA16F`, com fallback automático para `RGBA8` em GPUs Mali/Adreno mais antigas sem `RGBA16F` renderable).
+  - `High (PC)`: ~**4,5 MB** totais (lightmap 2× `768×320` + 4º nível de bloom).
+- **Largura de banda por frame (Tile-Based Deferred Rendering — Adreno / Mali / Immortalis):**
+  - Todos os passes intermediários usam `SDL_GPU_LOADOP_DONT_CARE` (zero tile load da RAM) e upload coalescido em 1 `SDL_GPUCopyPass` (~140 KB/frame de SSBO + 6,2 KB de `OccluderTex`/`MaterialMapTex` + ≤38 KB de partículas).
+  - No preset default Android (`HD2D_PRESET_LOW`): raymarch de 16 steps (1 raio), AO 4-tap, cast sprite shadow 2-tap, 3 níveis de bloom e teto de 48 partículas nativas — projetado para manter **60 FPS constantes** em SoCs intermediários `arm64-v8a` (Snapdragon 7xx/8xx, Dimensity 8xxx).
+- **Portabilidade de I/O:** `hd2d_config.cpp` usa `SDL_GetPrefPath("picori", "tmc")` em `#if defined(__ANDROID__)` e `hd2d_pack.cpp` carrega manifestos e PNGs exclusivamente via `SDL_IOFromFile` + `libpng` em memória (compatível direto com `APK assets/hd2d_packs/`).

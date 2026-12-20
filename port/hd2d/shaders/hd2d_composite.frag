@@ -1,32 +1,53 @@
 #version 450
 /*
- * hd2d_composite.frag — Pass 5: Final Presentation Composite (swap_w x swap_h).
+ * hd2d_composite.frag — Pass 6: Final Presentation Composite (swap_w x swap_h).
  *
  * Combines:
- *   - Sharp-bilinear anti-shimmering pixel-art sampling for WorldColor & HudColor
- *   - WorldColor * LightMap + Selective Bloom
- *   - Highlight-preserving soft rolloff + subtle biome color grading + dungeon vignette
- *   - 100% pure, unlit, unbloomed HudColor composited on top
- *   - Split-Screen 50/50 comparison mode + 8 Debug Views
+ *   - Sharp-bilinear anti-shimmering pixel-art sampling for WorldStyled & HudColor
+ *   - WorldStyled * LightMap + Selective Bloom
+ *   - Optional pre-HUD Tilt-Shift DoF (ultra-subtle / off by default)
+ *   - World-space Diagonal God Rays (DQ III HD-2D) & Layered Low Fog (Eastward)
+ *   - Highlight-preserving soft rolloff + 5-biome Style Bible Color Grading + Vignette
+ *   - 100% pure, unlit, unbloomed, unblurred HudColor composited on top
+ *   - Split-Screen 50/50 comparison mode + all 10 Debug Views
  */
 
-layout(set = 2, binding = 0) uniform sampler2D uWorldColor;
+layout(set = 2, binding = 0) uniform sampler2D uWorldStyled;
 layout(set = 2, binding = 1) uniform sampler2D uHudColor;
 layout(set = 2, binding = 2) uniform sampler2D uLightMap;
 layout(set = 2, binding = 3) uniform sampler2D uBloomTex;
-layout(set = 2, binding = 4) uniform sampler2D uNormalMap;
+layout(set = 2, binding = 4) uniform sampler2D uNormalRough;
 layout(set = 2, binding = 5) uniform sampler2D uOccluderTex;
 layout(set = 2, binding = 6) uniform sampler2D uOriginalTex;
+layout(set = 2, binding = 7) uniform sampler2D uSurfaceAux;
+layout(set = 2, binding = 8) uniform sampler2D uMaterialTex;
 
 layout(set = 3, binding = 0, std140) uniform CompositeParams {
     vec4 logicalAndViewport; /* xy = logicalSize (384,160), zw = frameViewportSize */
     vec4 occInfo;            /* xy = occOffsetPx, zw = occSize (52,24) */
+    vec4 worldScrollAndTime; /* xy = worldScrollPx, z = timeSec, w = tiltShiftStrength (0=off) */
     vec4 gradingAndBloom;    /* x = bloomIntensity, y = colorGrading, z = vignetteStrength, w = effectWeight */
-    vec4 splitAndDebug;      /* x = splitEnabled (0/1), y = splitPos, z = debugView (0..7), w = biome (0/1/2) */
+    vec4 atmoParams;         /* x = godRaysOpacity, y = fogOpacity, z = atmoEnabled (0/1), w = biome (0..4) */
+    vec4 fogColorAndDark;    /* rgb = fogColor, w = darkness */
+    vec4 splitAndDebug;      /* x = splitEnabled (0/1), y = splitPos, z = debugView (0..9), w = preset (0..2) */
 } params;
 
 layout(location = 0) in vec2 vTexCoord;
 layout(location = 0) out vec4 oColor;
+
+float hash21(vec2 p) {
+    vec2 q = fract(p * vec2(0.1031, 0.1030));
+    q += dot(q, q.yx + 33.33);
+    return fract((q.x + q.y) * q.x);
+}
+
+float vNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+               mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x), u.y);
+}
 
 /* Sharp bilinear UV (anti-shimmering crisp pixel-art scaling for non-integer
  * window ratios while staying razor sharp at integer scales). */
@@ -39,68 +60,118 @@ vec2 sharpPixelUv(vec2 uv, vec2 texSize) {
     return (fl + sharpness) / texSize;
 }
 
-/* Soft highlight rolloff: preserves SDR colors (<0.85) untouched and gently
- * compresses HDR bloom/multi-light peaks without washing out Capcom saturation. */
 vec3 softHighlightRolloff(vec3 c) {
-    vec3 lo = min(c, vec3(0.85));
-    vec3 hi = max(c - vec3(0.85), vec3(0.0));
-    vec3 rolled = 0.85 + (hi / (1.0 + hi * 1.15)) * 0.24;
-    return clamp(mix(lo, rolled, step(vec3(0.85), c)), 0.0, 1.0);
+    /* Luminance-preserving soft shoulder so overlapping warm torches keep rich
+     * amber hue instead of clipping to flat yellow, while SDR colors (<0.80) stay untouched. */
+    float peak = max(c.r, max(c.g, c.b));
+    if (peak <= 0.80) {
+        return clamp(c, 0.0, 1.0);
+    }
+    float hi = peak - 0.80;
+    float newPeak = 0.80 + (hi / (1.0 + hi * 1.45)) * 0.22;
+    return clamp(c * (newPeak / peak), 0.0, 1.0);
 }
 
+/* 5-Biome Style Bible Color Grading (preserving original Capcom vibrancy). */
 vec3 applyBiomeGrade(vec3 c, float strength, int biome) {
     if (strength <= 0.001) {
         return c;
     }
     vec3 graded = c;
-    /* Subtle S-curve contrast without crushing shadows. */
+    /* Subtle S-curve contrast without crushing dark dungeon details. */
     vec3 sCurve = graded * graded * (3.0 - 2.0 * graded);
-    graded = mix(graded, sCurve, 0.14 * strength);
+    graded = mix(graded, sCurve, 0.13 * strength);
 
-    /* Slight saturation preservation / vibrancy lift. */
+    /* Slight vibrancy lift so foliage/water/tunics stay jewel-like. */
     float l = dot(graded, vec3(0.299, 0.587, 0.114));
     graded = mix(vec3(l), graded, 1.0 + 0.08 * strength);
 
-    /* Gentle biome temperature bias (Overworld golden-warm, Dungeon crisp-cool, Cave warm). */
-    vec3 tint = vec3(1.02, 1.005, 0.97);
+    vec3 tint = vec3(1.02, 1.01, 0.97); /* 0: Overworld / Hyrule */
     if (biome == 1) {
-        tint = vec3(0.97, 1.00, 1.04);
+        tint = vec3(0.98, 1.03, 0.96);  /* 1: Minish Woods / Forest */
     } else if (biome == 2) {
-        tint = vec3(1.03, 0.99, 0.96);
+        tint = vec3(1.03, 1.00, 0.95);  /* 2: Interiors / Castle */
+    } else if (biome == 3) {
+        tint = vec3(0.96, 1.00, 1.05);  /* 3: Dungeons */
+    } else if (biome == 4) {
+        tint = vec3(1.06, 0.97, 0.92);  /* 4: Cave of Flames / Lava */
     }
-    graded *= mix(vec3(1.0), tint, 0.55 * strength);
+    graded *= mix(vec3(1.0), tint, 0.58 * strength);
     return clamp(graded, 0.0, 1.0);
+}
+
+/* Semantic color palette for Debug View 3 (World Meta / Materials). */
+vec3 materialDebugColor(int matId) {
+    if (matId == 0) return vec3(0.72, 0.58, 0.40); /* Dirt / Path */
+    if (matId == 1) return vec3(0.55, 0.58, 0.64); /* Stone / DungeonBrick */
+    if (matId == 2) return vec3(0.26, 0.78, 0.34); /* Grass / Foliage */
+    if (matId == 3) return vec3(0.68, 0.42, 0.22); /* Wood / Roof */
+    if (matId == 4) return vec3(0.14, 0.68, 0.96); /* Water */
+    if (matId == 5) return vec3(0.66, 0.92, 1.00); /* Ice */
+    if (matId == 6) return vec3(0.42, 0.58, 0.24); /* Swamp */
+    if (matId == 7) return vec3(1.00, 0.34, 0.08); /* Lava */
+    if (matId == 8) return vec3(1.00, 0.86, 0.24); /* Metal / Emissive */
+    return vec3(0.92, 0.28, 0.86);                 /* Character OBJ / Portal */
+}
+
+/* Sample world + light with optional ultra-subtle pre-HUD Tilt-Shift DoF at
+ * extreme top/bottom bands (0 = crisp sharp-bilinear only). */
+vec3 sampleLitWorld(vec2 uv, vec2 logicalSize, float tiltStr) {
+    vec2 sharpUv = sharpPixelUv(uv, logicalSize);
+    vec3 c0 = texture(uWorldStyled, sharpUv).rgb * texture(uLightMap, uv).rgb;
+    if (tiltStr <= 0.005) {
+        return c0;
+    }
+    /* Extreme top & bottom 17% edges only — center 66% stays 100% razor sharp! */
+    float edgeBand = smoothstep(0.32, 0.50, abs(uv.y - 0.5));
+    float blurAmt = edgeBand * tiltStr;
+    if (blurAmt <= 0.002) {
+        return c0;
+    }
+    vec2 r = (vec2(1.0, 1.0) / logicalSize) * (blurAmt * 1.65);
+    vec3 acc = c0 * 0.40;
+    acc += (texture(uWorldStyled, clamp(uv + vec2( r.x,  0.0), 0.0, 1.0)).rgb *
+            texture(uLightMap,    clamp(uv + vec2( r.x,  0.0), 0.0, 1.0)).rgb) * 0.15;
+    acc += (texture(uWorldStyled, clamp(uv + vec2(-r.x,  0.0), 0.0, 1.0)).rgb *
+            texture(uLightMap,    clamp(uv + vec2(-r.x,  0.0), 0.0, 1.0)).rgb) * 0.15;
+    acc += (texture(uWorldStyled, clamp(uv + vec2( 0.0,  r.y), 0.0, 1.0)).rgb *
+            texture(uLightMap,    clamp(uv + vec2( 0.0,  r.y), 0.0, 1.0)).rgb) * 0.15;
+    acc += (texture(uWorldStyled, clamp(uv + vec2( 0.0, -r.y), 0.0, 1.0)).rgb *
+            texture(uLightMap,    clamp(uv + vec2( 0.0, -r.y), 0.0, 1.0)).rgb) * 0.15;
+    return acc;
 }
 
 void main() {
     vec2 logicalSize = params.logicalAndViewport.xy;
     vec2 sharpUv = sharpPixelUv(vTexCoord, logicalSize);
 
-    vec3 origRgb  = texture(uOriginalTex, sharpUv).rgb;
-    vec3 worldRgb = texture(uWorldColor, sharpUv).rgb;
-    vec4 hudRgba  = texture(uHudColor, sharpUv);
-    vec3 lightRgb = texture(uLightMap, vTexCoord).rgb;
-    vec3 bloomRgb = texture(uBloomTex, vTexCoord).rgb;
+    vec3 origRgb    = texture(uOriginalTex, sharpUv).rgb;
+    vec4 styledRgba = texture(uWorldStyled, sharpUv);
+    vec4 hudRgba    = texture(uHudColor, sharpUv);
+    vec3 lightRgb   = texture(uLightMap, vTexCoord).rgb;
+    vec3 bloomRgb   = texture(uBloomTex, vTexCoord).rgb;
+    vec4 surfAux    = texture(uSurfaceAux, sharpUv);
 
     int debugView = int(params.splitAndDebug.z + 0.5);
-    int biome     = int(params.splitAndDebug.w + 0.5);
+    int biome     = int(params.atmoParams.w + 0.5);
     float effW    = clamp(params.gradingAndBloom.w, 0.0, 1.0);
 
-    /* Debug views (always inspectable live via F8 -> HD-2D Remaster). */
+    /* === 10 Live Debug Views (F8 -> HD-2D Remaster) === */
     if (debugView == 1) {
         oColor = vec4(origRgb, 1.0);
         return;
     } else if (debugView == 2) {
-        /* HUD Mask: dimmed world behind, crisp neon-tinted HUD coverage check. */
-        vec3 bg = worldRgb * 0.18;
+        vec3 bg = styledRgba.rgb * 0.18;
         vec3 hudVis = mix(bg, mix(hudRgba.rgb, vec3(0.15, 1.0, 0.85), 0.25), hudRgba.a);
         oColor = vec4(hudVis, 1.0);
         return;
     } else if (debugView == 3) {
-        oColor = vec4(worldRgb, 1.0);
+        int matId = int(floor(surfAux.a * 10.0 + 0.5));
+        vec3 mc = materialDebugColor(matId);
+        oColor = vec4(mix(styledRgba.rgb * 0.35, mc, 0.72), 1.0);
         return;
     } else if (debugView == 4) {
-        oColor = vec4(texture(uNormalMap, sharpUv).rgb, 1.0);
+        oColor = vec4(texture(uNormalRough, sharpUv).rgb, 1.0);
         return;
     } else if (debugView == 5) {
         vec2 screenPx = vTexCoord * logicalSize;
@@ -108,34 +179,96 @@ void main() {
         float occ = (occUv.x >= 0.0 && occUv.x <= 1.0 && occUv.y >= 0.0 && occUv.y <= 1.0)
                         ? texture(uOccluderTex, occUv).r
                         : 0.0;
-        vec3 vis = mix(worldRgb * 0.45, vec3(1.0, 0.22, 0.18), occ * 0.80);
+        vec3 vis = mix(styledRgba.rgb * 0.42, vec3(1.0, 0.22, 0.18), occ * 0.80);
         oColor = vec4(vis, 1.0);
         return;
     } else if (debugView == 6) {
+        /* Contact AO visualization */
+        oColor = vec4(vec3(surfAux.r), 1.0);
+        return;
+    } else if (debugView == 7) {
         vec3 lm = lightRgb / (1.0 + lightRgb);
         oColor = vec4(lm, 1.0);
         return;
-    } else if (debugView == 7) {
+    } else if (debugView == 8) {
+        /* Water / Ice / Swamp / Lava & Shoreline Foam Mask */
+        vec2 screenPx = vTexCoord * logicalSize;
+        vec2 matUv = ((screenPx + params.occInfo.xy) * (1.0 / 8.0)) / params.occInfo.zw;
+        vec4 mc = (matUv.x >= 0.0 && matUv.x <= 1.0 && matUv.y >= 0.0 && matUv.y <= 1.0)
+                      ? texture(uMaterialTex, matUv)
+                      : vec4(0.0);
+        int matId = int(floor(surfAux.a * 10.0 + 0.5));
+        vec3 vis = styledRgba.rgb * 0.22;
+        if (matId == 4) vis = mix(vec3(0.05, 0.65, 1.0), vec3(1.0), step(0.85, mc.g) * 0.65);
+        else if (matId == 5) vis = vec3(0.70, 0.95, 1.0);
+        else if (matId == 6) vis = vec3(0.35, 0.78, 0.25);
+        else if (matId == 7) vis = vec3(1.0, 0.30, 0.05);
+        oColor = vec4(vis, 1.0);
+        return;
+    } else if (debugView == 9) {
         vec3 bm = bloomRgb * params.gradingAndBloom.x;
         oColor = vec4(bm / (1.0 + bm), 1.0);
         return;
     }
 
-    /* Final HD-2D Composition. */
-    vec3 litWorld = worldRgb * lightRgb + bloomRgb * params.gradingAndBloom.x;
+    /* === Final HD-2D Composition === */
+    vec3 litWorld = sampleLitWorld(vTexCoord, logicalSize, params.worldScrollAndTime.w);
+    litWorld += bloomRgb * params.gradingAndBloom.x;
+
+    /* 2D Volumetric Atmosphere anchored in World-Space (God Rays + Low Fog) */
+    if (params.atmoParams.z > 0.5) {
+        vec2 worldPx = vTexCoord * logicalSize + params.worldScrollAndTime.xy;
+        float t = params.worldScrollAndTime.z;
+
+        /* A. Diagonal God Rays (DQ III HD-2D): anchored in world-space, soft shafts
+         * descending diagonally from upper-left canopy/window openings. */
+        float rayOp = params.atmoParams.x;
+        if (rayOp > 0.005) {
+            float diagCoord = worldPx.x * 0.78 - worldPx.y * 0.56;
+            float shaft1 = sin(diagCoord * 0.065 + 0.4) * 0.5 + 0.5;
+            float shaft2 = sin(diagCoord * 0.125 - 1.3 + t * 0.14) * 0.5 + 0.5;
+            float beam = pow(shaft1, 3.0) * 0.65 + pow(shaft2, 4.0) * 0.35;
+            /* Fade smoothly toward bottom of screen so shafts feel like upper canopy/windows. */
+            float vertFade = smoothstep(0.95, 0.10, vTexCoord.y) * smoothstep(0.0, 0.08, vTexCoord.y);
+            float shimmer = 0.88 + 0.12 * sin(t * 0.65 + diagCoord * 0.02);
+            vec3 rayColor = (biome == 1) ? vec3(0.98, 1.00, 0.78)
+                          : (biome == 2) ? vec3(1.00, 0.90, 0.66)
+                          : (biome == 4) ? vec3(1.00, 0.55, 0.25)
+                          : vec3(0.95, 0.97, 1.00);
+            litWorld += rayColor * (beam * vertFade * shimmer * rayOp * 0.55);
+        }
+
+        /* B. Layered Low Animated Fog (Eastward): two slow world-space mist layers
+         * blended with contrast-preserving weighting so deep blacks NEVER turn grey! */
+        float fogOp = params.atmoParams.y;
+        if (fogOp > 0.005) {
+            vec2 fUv1 = worldPx * 0.014 + vec2(t * 0.09, -t * 0.03);
+            vec2 fUv2 = worldPx * 0.026 + vec2(-t * 0.06, t * 0.04);
+            float mist = vNoise(fUv1) * 0.62 + vNoise(fUv2) * 0.38;
+            mist = smoothstep(0.32, 0.88, mist);
+            /* Subtle depth stratification (heavier near lower/outer edges, clear center). */
+            float edgeStrat = mix(0.55, 1.15, smoothstep(0.15, 0.95, vTexCoord.y));
+            /* Contrast guard: fade fog down in near-black voids so blacks stay ink-rich. */
+            float sceneLuma = dot(litWorld, vec3(0.299, 0.587, 0.114));
+            float blackGuard = smoothstep(0.03, 0.18, sceneLuma);
+            float fAlpha = clamp(mist * edgeStrat * fogOp * 0.45 * blackGuard, 0.0, 0.28);
+            litWorld = mix(litWorld, max(litWorld, params.fogColorAndDark.rgb * (0.55 + 0.45 * sceneLuma)), fAlpha);
+        }
+    }
+
     litWorld = softHighlightRolloff(litWorld);
     litWorld = applyBiomeGrade(litWorld, params.gradingAndBloom.y, biome);
 
     /* Subtle radial vignette (stronger in dungeons/dark rooms, almost invisible in overworld). */
     float vigStr = params.gradingAndBloom.z;
     if (vigStr > 0.001) {
-        vec2 centered = (vTexCoord - 0.5) * vec2(1.0, 1.0);
+        vec2 centered = vTexCoord - 0.5;
         float d2 = dot(centered, centered);
         float vig = 1.0 - smoothstep(0.18, 0.68, d2) * vigStr;
         litWorld *= vig;
     }
 
-    /* Composite 100% pure, unlit, unbloomed HUD over the lit world. */
+    /* Composite 100% pure, unlit, unbloomed, unblurred HUD over the lit world. */
     vec3 hd2dFinal = mix(litWorld, hudRgba.rgb, hudRgba.a);
 
     /* Smoothly attenuate to clean original during menus/fades (effectWeight -> 0). */

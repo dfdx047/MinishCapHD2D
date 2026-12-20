@@ -3,6 +3,8 @@
  */
 
 #include "hd2d_config.h"
+#include "hd2d_pack.h"
+#include "hd2d_particles.h"
 #include "hd2d_world.h"
 #include "port_hd2d.h"
 
@@ -21,6 +23,7 @@ struct Hd2dLiveTelemetry {
     int area_id;
     int room_id;
     int light_count;
+    int particle_count;
     float darkness;
     float effect_weight;
     int logical_w;
@@ -33,24 +36,11 @@ struct Hd2dLiveTelemetry {
 extern const Hd2dLiveTelemetry& Hd2d_GetLiveTelemetry(void);
 #endif
 
-static const char* BiomeName(int biome) {
-    switch (biome) {
-        case HD2D_BIOME_OVERWORLD:
-            return "Overworld";
-        case HD2D_BIOME_DUNGEON:
-            return "Dungeon";
-        case HD2D_BIOME_CAVE_INTERIOR:
-            return "Cave / Interior";
-        default:
-            return "Unknown";
-    }
-}
-
 void Port_HD2D_DrawImGui(void) {
     Hd2dConfig* cfg = Hd2d_Config_GetMutable();
     const bool gpuAvail = Port_GPU_IsActive() && ((Port_GPU_GetShaderFormat() & SDL_GPU_SHADERFORMAT_SPIRV) != 0);
 
-    ImGui::SeparatorText("HD-2D Remaster (Phase 1 Core)");
+    ImGui::SeparatorText("HD-2D Remaster (Vulkan 1.1 / Mobile-Ready)");
     ImGui::TextDisabled("Live toggle: Home | Ctrl+F2 | Gamepad L3+R3  (F1..F12 save-states untouched)");
 
     if (!gpuAvail) {
@@ -61,14 +51,15 @@ void Port_HD2D_DrawImGui(void) {
     bool changed = false;
 
     ImGui::BeginDisabled(!gpuAvail);
-    if (ImGui::Checkbox("Enable HD-2D", &cfg->enabled)) {
+    if (ImGui::Checkbox("Enable HD-2D Remaster", &cfg->enabled)) {
         if (cfg->enabled) {
             Hd2d_World_ResetSmoothing();
+            Hd2d_Particles_Reset();
         }
         changed = true;
     }
     ImGui::SameLine();
-    if (ImGui::Checkbox("Split-Screen Compare (50/50)", &cfg->split_screen)) {
+    if (ImGui::Checkbox("Split-Screen 50/50", &cfg->split_screen)) {
         changed = true;
     }
 
@@ -79,7 +70,7 @@ void Port_HD2D_DrawImGui(void) {
         }
     }
 
-    ImGui::SetNextItemWidth(220.0f);
+    ImGui::SetNextItemWidth(210.0f);
     if (ImGui::BeginCombo("Preset", Hd2d_Preset_Name(cfg->preset))) {
         for (int p = 0; p < HD2D_PRESET_COUNT; ++p) {
             const bool sel = (cfg->preset == p);
@@ -95,7 +86,7 @@ void Port_HD2D_DrawImGui(void) {
     }
 
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(220.0f);
+    ImGui::SetNextItemWidth(230.0f);
     if (ImGui::BeginCombo("Debug View", Hd2d_DebugView_Name(cfg->debug_view))) {
         for (int v = 0; v < HD2D_DEBUG_COUNT; ++v) {
             const bool sel = (cfg->debug_view == v);
@@ -110,34 +101,84 @@ void Port_HD2D_DrawImGui(void) {
         ImGui::EndCombo();
     }
 
-    ImGui::SeparatorText("Lighting, Shadows, Normals & Bloom");
-    ImGui::PushItemWidth(280.0f);
-    if (ImGui::SliderFloat("Ambient Intensity", &cfg->ambient_intensity, 0.10f, 2.00f, "%.2f")) {
-        changed = true;
+    ImGui::PushItemWidth(260.0f);
+
+    if (ImGui::CollapsingHeader("Surface Renewal & PBR-Lite Materials", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::Checkbox("Enable Surface Renewal (World-Space)", &cfg->surface_renewal_enabled)) changed = true;
+        ImGui::BeginDisabled(!cfg->surface_renewal_enabled);
+        if (ImGui::SliderFloat("Micro-Texture Strength", &cfg->micro_texture_strength, 0.00f, 2.00f, "%.2f")) changed = true;
+        if (ImGui::SliderFloat("Contact AO (Wall Crevices)", &cfg->contact_ao_strength, 0.00f, 2.00f, "%.2f")) changed = true;
+        if (ImGui::SliderFloat("Normal Strength (BG)", &cfg->normal_strength_bg, 0.00f, 2.00f, "%.2f")) changed = true;
+        if (ImGui::SliderFloat("Normal Strength (OBJ Sprites)", &cfg->normal_strength_obj, 0.00f, 2.00f, "%.2f")) changed = true;
+        if (ImGui::SliderFloat("Specular / Metallic Glint", &cfg->specular_strength, 0.00f, 2.00f, "%.2f")) changed = true;
+        ImGui::EndDisabled();
+
+        Hd2dPackStatus ps;
+        Hd2d_Pack_GetStatus(&ps);
+        ImGui::TextDisabled("HD Pack Hook: %s (%d overrides)%s%s", ps.pack_name, ps.override_count,
+                            ps.active_override_bound ? " | Active: " : "",
+                            ps.active_override_bound ? ps.active_label : "");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Reload Packs")) {
+            Port_HD2D_ReloadPacks();
+        }
     }
-    if (ImGui::SliderFloat("Dynamic Light Intensity", &cfg->dynamic_light_intensity, 0.00f, 2.50f, "%.2f")) {
-        changed = true;
+
+    if (ImGui::CollapsingHeader("Dynamic Lighting & Real Shadows", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::Checkbox("Enable Dynamic Lighting & Shadows", &cfg->lighting_enabled)) changed = true;
+        ImGui::BeginDisabled(!cfg->lighting_enabled);
+        if (ImGui::SliderFloat("Ambient Intensity", &cfg->ambient_intensity, 0.10f, 2.00f, "%.2f")) changed = true;
+        if (ImGui::SliderFloat("Dynamic Light Intensity", &cfg->dynamic_light_intensity, 0.00f, 2.50f, "%.2f")) changed = true;
+        if (ImGui::SliderFloat("Wall Raymarch Shadow Strength", &cfg->shadow_strength, 0.00f, 1.00f, "%.2f")) changed = true;
+        if (ImGui::Checkbox("Cast Sprite Shadows (Characters/Props)", &cfg->cast_sprite_shadows_enabled)) changed = true;
+        if (cfg->cast_sprite_shadows_enabled) {
+            if (ImGui::SliderFloat("Cast Sprite Shadow Opacity", &cfg->cast_sprite_shadow_strength, 0.00f, 1.50f, "%.2f"))
+                changed = true;
+        }
+        ImGui::EndDisabled();
     }
-    if (ImGui::SliderFloat("Shadow Strength", &cfg->shadow_strength, 0.00f, 1.00f, "%.2f")) {
-        changed = true;
+
+    if (ImGui::CollapsingHeader("Living Water, Ice, Swamp & Lava", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::Checkbox("Enable Water / Lava Shader", &cfg->water_shader_enabled)) changed = true;
+        ImGui::BeginDisabled(!cfg->water_shader_enabled);
+        if (ImGui::SliderFloat("Liquid & Foam Intensity", &cfg->water_intensity, 0.00f, 1.80f, "%.2f")) changed = true;
+        if (ImGui::SliderFloat("Sprite Reflection Strength", &cfg->water_reflection_strength, 0.00f, 1.50f, "%.2f"))
+            changed = true;
+        ImGui::EndDisabled();
     }
-    if (ImGui::SliderFloat("Normal Strength (BG)", &cfg->normal_strength_bg, 0.00f, 2.00f, "%.2f")) {
-        changed = true;
+
+    if (ImGui::CollapsingHeader("Atmosphere & Native-Res HD Particles", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::Checkbox("Enable God Rays & Low Fog", &cfg->atmosphere_enabled)) changed = true;
+        ImGui::BeginDisabled(!cfg->atmosphere_enabled);
+        if (ImGui::SliderFloat("God Rays Intensity", &cfg->god_rays_intensity, 0.00f, 2.00f, "%.2f")) changed = true;
+        if (ImGui::SliderFloat("Low Animated Fog Intensity", &cfg->fog_intensity, 0.00f, 2.00f, "%.2f")) changed = true;
+        ImGui::EndDisabled();
+
+        if (ImGui::Checkbox("Enable Native-Res HD Particles", &cfg->particles_enabled)) changed = true;
+        ImGui::BeginDisabled(!cfg->particles_enabled);
+        if (ImGui::SliderFloat("Particle Density", &cfg->particle_density, 0.00f, 1.50f, "%.2f")) changed = true;
+        ImGui::EndDisabled();
     }
-    if (ImGui::SliderFloat("Normal Strength (Sprites)", &cfg->normal_strength_obj, 0.00f, 2.00f, "%.2f")) {
-        changed = true;
+
+    if (ImGui::CollapsingHeader("Bloom & Cinematic Finishing", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::Checkbox("Enable Selective Bloom", &cfg->bloom_enabled)) changed = true;
+        if (cfg->bloom_enabled) {
+            if (ImGui::SliderFloat("Bloom Intensity", &cfg->bloom_intensity, 0.00f, 2.00f, "%.2f")) changed = true;
+        }
+        if (ImGui::SliderFloat("Biome Color Grading", &cfg->color_grading, 0.00f, 1.50f, "%.2f")) changed = true;
+        if (ImGui::SliderFloat("Dungeon Vignette", &cfg->vignette_intensity, 0.00f, 2.00f, "%.2f")) changed = true;
+        if (ImGui::Checkbox("Tilt-Shift DoF (Optional, Pre-HUD)", &cfg->tilt_shift_enabled)) changed = true;
+        if (cfg->tilt_shift_enabled) {
+            if (ImGui::SliderFloat("Tilt-Shift Strength", &cfg->tilt_shift_strength, 0.00f, 1.00f, "%.2f")) changed = true;
+        }
     }
-    if (ImGui::SliderFloat("Bloom Intensity", &cfg->bloom_intensity, 0.00f, 2.00f, "%.2f")) {
-        changed = true;
-    }
-    if (ImGui::SliderFloat("Biome Color Grading", &cfg->color_grading, 0.00f, 1.50f, "%.2f")) {
-        changed = true;
-    }
+
     ImGui::PopItemWidth();
 
+    ImGui::Spacing();
     if (ImGui::Button("Reset Defaults")) {
         Hd2d_Config_ResetDefaults();
-        changed = false; /* ResetDefaults already saves */
+        changed = false;
     }
     ImGui::EndDisabled();
 
@@ -152,9 +193,11 @@ void Port_HD2D_DrawImGui(void) {
         ImGui::Text("State: %s | HUD Isolated: %s | Effect Weight: %.2f",
                     tel.is_gameplay ? "Gameplay" : "Non-Gameplay (Passthrough)",
                     tel.hud_isolated ? "YES" : "NO", tel.effect_weight);
-        ImGui::Text("Biome: %s (Area 0x%02X, Room 0x%02X) | Darkness: %.2f | Dynamic Lights: %d / %d",
-                    BiomeName(tel.biome), tel.area_id, tel.room_id, tel.darkness, tel.light_count, HD2D_MAX_LIGHTS);
-        ImGui::Text("Targets: MRT %dx%d | LightMap %dx%d | Occluder %dx%d (8x8 sub-quadrants)",
+        ImGui::Text("Biome: %s (Area 0x%02X, Room 0x%02X) | Darkness: %.2f",
+                    Hd2d_Biome_Name(tel.biome), tel.area_id, tel.room_id, tel.darkness);
+        ImGui::Text("Dynamic Lights: %d / %d | Native HD Particles: %d / %d",
+                    tel.light_count, HD2D_MAX_LIGHTS, tel.particle_count, HD2D_MAX_PARTICLES);
+        ImGui::Text("Targets: MRT %dx%d | LightMap %dx%d | Occ+Mat %dx%d (8x8 cells)",
                     tel.logical_w, tel.logical_h, tel.light_w, tel.light_h, HD2D_OCC_W, HD2D_OCC_H);
     } else {
         ImGui::TextDisabled("HD-2D inactive — running original zero-cost path.");
