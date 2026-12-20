@@ -37,6 +37,8 @@ layout(set = 3, binding = 0, std140) uniform MirageSceneUbo {
     vec4 occInfoAndWater;   /* xy = occOffsetPx, z = occW (52), w = occH (24) */
     vec4 screenAndScene;    /* xy = logicalSize (logW, 160), zw = 1/sceneSize */
     vec4 extraFlags;        /* x = waterIntensity, y = dynLightInt, z = gradingStr, w = unused */
+    vec4 cloudAndRays;      /* x = cloudStr, y = cloudScale, z = driftPhase, w = sunRaysStr */
+    vec4 worldOrigin;       /* xy = gRoomControls.origin_x/y, zw = unused */
 } u;
 
 struct GpuLight {
@@ -270,6 +272,57 @@ void main() {
         totalLight += vec3(1.05, 1.02, 0.96) * (pathSunLift + topSunLift);
     }
 
+    /* === Open-Sky Animated Cloud Shadows & Calibrated Diagonal Sun Shafts ===
+     * World-space anchored (never slides with camera scroll), 2-octave mobile-light
+     * fBm, strictly 0.0 indoors / dungeons / caves. */
+    float cloudStr = u.cloudAndRays.x;
+    float rayStr   = u.cloudAndRays.w;
+    vec3 sunShaftAdd = vec3(0.0);
+    if (cloudStr > 0.001 || rayStr > 0.001) {
+        vec2 worldAbs = roomPx + u.worldOrigin.xy;
+        float cScale  = max(u.cloudAndRays.y, 0.35);
+        float drift   = u.cloudAndRays.z;
+
+        /* Diagonal Hyrule wind drift (upper-right -> lower-left) with soft billowing scale. */
+        vec2 windDir  = normalize(vec2(-0.84, 0.54));
+        vec2 windPerp = vec2(-windDir.y, windDir.x);
+        vec2 cp = vec2(dot(worldAbs, windDir) * 0.68, dot(worldAbs, windPerp) * 1.16)
+                  * (0.0115 / cScale) - vec2(drift * 0.085, drift * 0.020);
+
+        /* Lightweight 2-octave smooth fBm (Vulkan 1.1 mobile-ready, zero extra textures). */
+        float n1 = vNoise(cp);
+        float n2 = vNoise(cp * 2.12 + vec2(4.3, -2.7) - vec2(drift * 0.035, 0.0));
+        float cloudField = n1 * 0.68 + n2 * 0.32;
+
+        float cloudMask  = smoothstep(0.44, 0.75, cloudField);
+        float sunOpening = 1.0 - cloudMask;
+
+        /* Soft cool-tinted cloud attenuation (~18-24% direct light dip under clouds). */
+        float effCloud = cloudMask * cloudStr * ((biome == 1) ? 0.85 : 1.0);
+        vec3 cloudMod  = mix(vec3(1.0), vec3(0.46, 0.54, 0.72), clamp(effCloud * 1.40, 0.0, 0.65));
+        totalLight *= cloudMod;
+
+        /* Calibrated diagonal Sun Shafts aligned with Mirage sun direction, breathing
+         * softly in sunlit cloud clearings (weak under clouds, highlight-clamped below!). */
+        if (rayStr > 0.001) {
+            vec2 sDir  = normalize(vec2(u.sunDirAndShadow.x, u.sunDirAndShadow.z));
+            vec2 sPerp = vec2(-sDir.y, sDir.x);
+            float across = dot(worldAbs, sPerp) * 0.023 + drift * 0.05;
+            float along  = dot(worldAbs, sDir) * 0.008 - drift * 0.03;
+            float s1 = 0.5 + 0.5 * sin(across * 2.0 + n1 * 1.6);
+            float s2 = 0.5 + 0.5 * sin(across * 3.5 - 1.1 + along * 0.7);
+            float shaft = smoothstep(0.32, 0.92, s1 * 0.64 + s2 * 0.36);
+
+            /* Gentle top-right to bottom-left atmospheric depth without washing out center. */
+            float screenGrad = smoothstep(1.05, 0.05, gl_FragCoord.y * u.screenAndScene.w);
+            float openVis    = mix(0.18, 1.0, sunOpening) * mix(0.30, 1.0, shadowVis);
+            float shaftAmt   = shaft * openVis * (0.52 + 0.48 * screenGrad) * rayStr
+                             * ((biome == 1) ? 1.15 : 0.92);
+            vec3 rayColor = (biome == 1) ? vec3(0.94, 1.02, 0.84) : vec3(1.04, 0.99, 0.86);
+            sunShaftAdd = rayColor * shaftAmt;
+        }
+    }
+
     /* Subtle tactile relief contrast on carved stone tiles in Dungeons (Deepwood Shrine). */
     if (biome == 3 && !isEntity && !isWater && !isLava) {
         float lumaC = dot(albedo, vec3(0.299, 0.587, 0.114));
@@ -318,6 +371,14 @@ void main() {
     }
 
     vec3 lit = albedo * totalLight;
+
+    /* Highlight-safe diagonal sun shaft blend (zero clipped roofs/paths/ice/faces!). */
+    if (rayStr > 0.001) {
+        float peak = max(lit.r, max(lit.g, lit.b));
+        float hiGuard = 1.0 - smoothstep(0.50, 0.92, peak);
+        float entGuard = isEntity ? 0.35 : 1.0;
+        lit += sunShaftAdd * (0.26 + 0.74 * hiGuard) * entGuard;
+    }
 
     /* Preserve crisp HDR glow on lava, torches, fire & Minish portals. */
     if (isLava) {

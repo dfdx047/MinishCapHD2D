@@ -200,11 +200,19 @@ void Port_HD2D_DrawImGui(void) {
         ImGui::EndDisabled();
     }
 
-    if (ImGui::CollapsingHeader("Atmosphere & Native-Res HD Particles")) {
-        if (ImGui::Checkbox("Enable God Rays & Low Fog (2D Flat)", &cfg->atmosphere_enabled)) changed = true;
+    if (ImGui::CollapsingHeader("Atmosphere, Overworld Clouds & Native-Res HD Particles")) {
+        if (ImGui::Checkbox("Enable Overworld Clouds, Sun Rays & Atmosphere", &cfg->atmosphere_enabled)) changed = true;
         ImGui::BeginDisabled(!cfg->atmosphere_enabled);
-        if (ImGui::SliderFloat("God Rays Intensity", &cfg->god_rays_intensity, 0.00f, 2.00f, "%.2f")) changed = true;
-        if (ImGui::SliderFloat("Low Animated Fog Intensity", &cfg->fog_intensity, 0.00f, 2.00f, "%.2f")) changed = true;
+        if (ImGui::SliderFloat("Cloud Shadows Strength", &cfg->cloud_shadow_strength, 0.00f, 0.60f, "%.2f"))
+            changed = true;
+        if (ImGui::SliderFloat("Cloud Drift Speed", &cfg->cloud_drift_speed, 0.00f, 3.00f, "%.2fx")) changed = true;
+        if (ImGui::SliderFloat("Cloud Scale", &cfg->cloud_scale, 0.40f, 2.50f, "%.2fx")) changed = true;
+        if (ImGui::SliderFloat("Sun Rays (Overworld) Intensity", &cfg->sun_rays_overworld, 0.00f, 0.60f, "%.2f"))
+            changed = true;
+        if (ImGui::SliderFloat("God Rays Intensity (2D Flat)", &cfg->god_rays_intensity, 0.00f, 2.00f, "%.2f"))
+            changed = true;
+        if (ImGui::SliderFloat("Low Animated Fog (2D Flat)", &cfg->fog_intensity, 0.00f, 2.00f, "%.2f"))
+            changed = true;
         ImGui::EndDisabled();
 
         if (ImGui::Checkbox("Enable Native-Res HD Particles", &cfg->particles_enabled)) changed = true;

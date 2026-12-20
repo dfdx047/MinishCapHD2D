@@ -221,6 +221,8 @@ struct MirageSceneUbo {
     float occInfoAndWater[4];
     float screenAndScene[4];
     float extraFlags[4];
+    float cloudAndRays[4]; /* x = cloudStr, y = cloudScale, z = cloudDriftPhase, w = sunRaysStr */
+    float worldOrigin[4];  /* xy = room origin_x/y for seamless world-space clouds, zw = unused */
 };
 
 struct DioramaSceneUbo {
@@ -2240,6 +2242,20 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         mu.extraFlags[1] = cfg->lighting_enabled ? cfg->dynamic_light_intensity : 0.0f;
         mu.extraFlags[2] = cfg->color_grading;
         mu.extraFlags[3] = 0.0f;
+
+        /* Strictly open-sky Overworld / Forest / Lake Hylia cloud shadows & sun shafts.
+         * Indoors, Deepwood Shrine, Cave of Flames & twilight areas = 0.0 EXACTLY! */
+        const bool isOpenSky = ((gArea.areaMetadata & AR_IS_OVERWORLD) != 0) && isOutdoor && !world->is_twilight_area;
+        const float presetAtmMul = (cfg->preset == HD2D_PRESET_LOW) ? 0.88f : 1.0f;
+        const bool atmOn = cfg->atmosphere_enabled && isOpenSky;
+        mu.cloudAndRays[0] = atmOn ? (cfg->cloud_shadow_strength * presetAtmMul) : 0.0f;
+        mu.cloudAndRays[1] = cfg->cloud_scale;
+        mu.cloudAndRays[2] = world->time_sec * cfg->cloud_drift_speed;
+        mu.cloudAndRays[3] = atmOn ? (cfg->sun_rays_overworld * presetAtmMul) : 0.0f;
+        mu.worldOrigin[0] = (float)gRoomControls.origin_x;
+        mu.worldOrigin[1] = (float)gRoomControls.origin_y;
+        mu.worldOrigin[2] = 0.0f;
+        mu.worldOrigin[3] = 0.0f;
 
         LightArrayUbo la{};
         for (int i = 0; i < world->light_count && i < HD2D_MAX_LIGHTS; ++i) {

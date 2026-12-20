@@ -86,8 +86,12 @@ typedef struct Hd2dConfig {
     float water_intensity;
     float water_reflection_strength;
 
-    /* Volumetric Atmosphere & Native-Res HD Particles */
+    /* Volumetric Atmosphere, Open-Sky Cloud Shadows, Sun Rays & Native-Res HD Particles */
     bool atmosphere_enabled;
+    float cloud_shadow_strength; /* 0..0.60 (default 0.26: subtle Pokemon overworld clouds) */
+    float cloud_drift_speed;     /* 0..3.00 (default 1.00: smooth world-space wind drift) */
+    float cloud_scale;           /* 0.40..2.50 (default 1.00: large billowing clouds) */
+    float sun_rays_overworld;    /* 0..0.60 (default 0.18: soft calibrated diagonal shafts) */
     float god_rays_intensity;
     float fog_intensity;
     bool particles_enabled;

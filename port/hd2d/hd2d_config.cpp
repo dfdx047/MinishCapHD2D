@@ -106,6 +106,10 @@ void SanitizeConfig(Hd2dConfig* cfg) {
     cfg->water_intensity = ClampF(cfg->water_intensity, 0.00f, 1.80f);
     cfg->water_reflection_strength = ClampF(cfg->water_reflection_strength, 0.00f, 1.50f);
 
+    cfg->cloud_shadow_strength = ClampF(cfg->cloud_shadow_strength, 0.00f, 0.60f);
+    cfg->cloud_drift_speed = ClampF(cfg->cloud_drift_speed, 0.00f, 3.00f);
+    cfg->cloud_scale = ClampF(cfg->cloud_scale, 0.40f, 2.50f);
+    cfg->sun_rays_overworld = ClampF(cfg->sun_rays_overworld, 0.00f, 0.60f);
     cfg->god_rays_intensity = ClampF(cfg->god_rays_intensity, 0.00f, 2.00f);
     cfg->fog_intensity = ClampF(cfg->fog_intensity, 0.00f, 2.00f);
     cfg->particle_density = ClampF(cfg->particle_density, 0.00f, 1.50f);
@@ -170,6 +174,10 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
     cfg->water_reflection_strength = 0.75f;
 
     cfg->atmosphere_enabled = true;
+    cfg->cloud_shadow_strength = 0.26f;
+    cfg->cloud_drift_speed = 1.00f;
+    cfg->cloud_scale = 1.00f;
+    cfg->sun_rays_overworld = 0.18f;
     cfg->god_rays_intensity = 0.85f;
     cfg->fog_intensity = 0.75f;
     cfg->particles_enabled = true;
@@ -238,6 +246,10 @@ extern "C" void Hd2d_Config_Load(void) {
                         ReadOr(j, "water_reflection_strength", sCfg.water_reflection_strength);
 
                     sCfg.atmosphere_enabled = ReadOr(j, "atmosphere_enabled", sCfg.atmosphere_enabled);
+                    sCfg.cloud_shadow_strength = ReadOr(j, "cloud_shadow_strength", sCfg.cloud_shadow_strength);
+                    sCfg.cloud_drift_speed = ReadOr(j, "cloud_drift_speed", sCfg.cloud_drift_speed);
+                    sCfg.cloud_scale = ReadOr(j, "cloud_scale", sCfg.cloud_scale);
+                    sCfg.sun_rays_overworld = ReadOr(j, "sun_rays_overworld", sCfg.sun_rays_overworld);
                     sCfg.god_rays_intensity = ReadOr(j, "god_rays_intensity", sCfg.god_rays_intensity);
                     sCfg.fog_intensity = ReadOr(j, "fog_intensity", sCfg.fog_intensity);
                     sCfg.particles_enabled = ReadOr(j, "particles_enabled", sCfg.particles_enabled);
@@ -326,6 +338,10 @@ extern "C" void Hd2d_Config_Save(void) {
         { "water_intensity", sCfg.water_intensity },
         { "water_reflection_strength", sCfg.water_reflection_strength },
         { "atmosphere_enabled", sCfg.atmosphere_enabled },
+        { "cloud_shadow_strength", sCfg.cloud_shadow_strength },
+        { "cloud_drift_speed", sCfg.cloud_drift_speed },
+        { "cloud_scale", sCfg.cloud_scale },
+        { "sun_rays_overworld", sCfg.sun_rays_overworld },
         { "god_rays_intensity", sCfg.god_rays_intensity },
         { "fog_intensity", sCfg.fog_intensity },
         { "particles_enabled", sCfg.particles_enabled },
