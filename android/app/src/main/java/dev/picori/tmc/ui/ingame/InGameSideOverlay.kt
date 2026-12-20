@@ -85,10 +85,12 @@ fun InGameHudAndSideOverlay(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 1. Touch controls layer (auto-hides when physical gamepad active or overlay open)
+        // 1. Touch controls layer (auto-hides when physical gamepad active or overlay open;
+        //    auto-morphs between Gameplay icons and compact Menu icons via telemetry.inMenu)
         if (showTouch) {
             ZeldaTouchControls(
                 settings = settings,
+                inMenu = telemetry.inMenu,
                 onMaskChanged = onTouchMaskChanged
             )
         }

@@ -13,7 +13,8 @@ data class TelemetrySnapshot(
     val renderMode: Int = 0,
     val gpu: String = "Vulkan 1.1",
     val hdr: String = "RGBA16F",
-    val gamepad: Boolean = false
+    val gamepad: Boolean = false,
+    val inMenu: Boolean = true
 )
 
 /**

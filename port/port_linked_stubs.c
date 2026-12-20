@@ -1095,6 +1095,12 @@ int Port_Widescreen_TargetViewWidth(void) {
      * window (no rounding — every consumer is pixel-based, and exact fit
      * beats up-to-7px side bars). */
     w = (int)(((long long)sWsWindowW * 160) / sWsWindowH);
+#ifdef __ANDROID__
+    if (Port_Config_AspectMode() == PORT_ASPECT_WIDESCREEN_16_9 && w > 284) {
+        /* Exact 16:9 target (284/160 = 1.775) when user chooses 16:9 on a 20:9/21:9 phone. */
+        w = 284;
+    }
+#endif
     if (w < 240)
         w = 240;
     if (w > MODE1_GBA_WIDTH)

@@ -193,7 +193,7 @@ class GameActivity : SDLActivity() {
                     lastChordSeq = seq
                     toggleOverlay()
                 }
-                delay(220L)
+                delay(110L)
             }
         }
     }

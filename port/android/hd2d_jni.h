@@ -41,6 +41,9 @@ bool Port_Android_ConsumeExitRequested(void);
 void Port_Android_UpdateTelemetry(float fps, float frametime_ms, int biome, int render_mode,
                                   const char* gpu_name, const char* hdr_fmt_name);
 
+/* Publish live game context (true = Title/FileSelect/Pause Menu, false = Active Gameplay). */
+void Port_Android_SetInMenu(bool in_menu);
+
 /* Returns the configured Android working directory set by Kotlin before SDL_main,
  * or NULL if unset. */
 const char* Port_Android_GetDataDir(void);

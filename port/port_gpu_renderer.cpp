@@ -745,6 +745,8 @@ extern "C" bool Port_GPU_PresentFrame(const uint32_t* fb, int fb_w, int fb_h, in
 #ifdef __ANDROID__
     {
         extern void Port_Android_ApplyPendingCommands(void);
+        extern void Port_Widescreen_SetWindowPixels(int w, int h);
+        Port_Widescreen_SetWindowPixels((int)swap_w, (int)swap_h);
         Port_Android_ApplyPendingCommands();
     }
 #endif
@@ -962,6 +964,29 @@ extern "C" bool Port_GPU_PresentFrame(const uint32_t* fb, int fb_w, int fb_h, in
     int stageX = 0, stageY = 0, stageW = (int)swap_w, stageH = (int)swap_h;
     int frameX = 0, frameY = 0, frameW = (int)swap_w, frameH = (int)swap_h;
     {
+#ifdef __ANDROID__
+        const PortAspectMode mode = Port_Config_AspectMode();
+        if (mode == PORT_ASPECT_ULTRAWIDE_21_9) {
+            /* Tela Cheia: fill entire screen cleanly. */
+            stageX = 0; stageY = 0; stageW = (int)swap_w; stageH = (int)swap_h;
+            frameX = 0; frameY = 0; frameW = (int)swap_w; frameH = (int)swap_h;
+        } else {
+            const int aspW = (mode == PORT_ASPECT_WIDESCREEN_16_9) ? 16 : 3;
+            const int aspH = (mode == PORT_ASPECT_WIDESCREEN_16_9) ? 9 : 2;
+            const int w = (int)swap_w;
+            const int h = (int)swap_h;
+            if (w * aspH >= h * aspW) {
+                frameH = h;
+                frameW = (h * aspW) / aspH;
+            } else {
+                frameW = w;
+                frameH = (w * aspH) / aspW;
+            }
+            frameX = (w - frameW) / 2;
+            frameY = (h - frameH) / 2;
+            stageX = frameX; stageY = frameY; stageW = frameW; stageH = frameH;
+        }
+#else
         const int FW = fb_w;
         const int FH = fb_h;
         int aspW = FW, aspH = FH;
@@ -1010,6 +1035,7 @@ extern "C" bool Port_GPU_PresentFrame(const uint32_t* fb, int fb_w, int fb_h, in
         }
         frameX = stageX + (stageW - frameW) / 2;
         frameY = stageY + (stageH - frameH) / 2;
+#endif
     }
 
     SDL_GPUTextureSamplerBinding tsb = {};

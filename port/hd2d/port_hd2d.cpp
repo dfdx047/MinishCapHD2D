@@ -691,6 +691,28 @@ bool EnsureTargets(int logW, int logH, int preset) {
 }
 
 void ComputeViewportRect(int swapW, int swapH, int fbW, int fbH, int& outX, int& outY, int& outW, int& outH) {
+#ifdef __ANDROID__
+    (void)fbW;
+    (void)fbH;
+    const PortAspectMode aMode = Port_Config_AspectMode();
+    if (aMode == PORT_ASPECT_ULTRAWIDE_21_9) {
+        /* Tela Cheia: fill 100% of the device screen edge-to-edge. */
+        outX = 0; outY = 0; outW = swapW; outH = swapH;
+        return;
+    }
+    const int aAspW = (aMode == PORT_ASPECT_WIDESCREEN_16_9) ? 16 : 3;
+    const int aAspH = (aMode == PORT_ASPECT_WIDESCREEN_16_9) ? 9 : 2;
+    if (swapW * aAspH >= swapH * aAspW) {
+        outH = swapH;
+        outW = (swapH * aAspW) / aAspH;
+    } else {
+        outW = swapW;
+        outH = (swapW * aAspH) / aAspW;
+    }
+    outX = (swapW - outW) / 2;
+    outY = (swapH - outH) / 2;
+    return;
+#else
     int aspW = fbW;
     int aspH = fbH;
     switch (Port_Config_AspectMode()) {
@@ -725,6 +747,7 @@ void ComputeViewportRect(int swapW, int swapH, int fbW, int fbH, int& outX, int&
     }
     outX = stageX + (stageW - outW) / 2;
     outY = stageY + (stageH - outH) / 2;
+#endif
 }
 
 struct PendingUpload {

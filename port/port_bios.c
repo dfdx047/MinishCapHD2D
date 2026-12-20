@@ -30,6 +30,7 @@
 #include <setjmp.h>
 #include "port_repro.h"
 #ifdef __ANDROID__
+#include "game.h"
 #include "android/hd2d_jni.h"
 #include "hd2d/hd2d_config.h"
 #include "port_gpu_renderer.h"
@@ -599,6 +600,12 @@ static void Port_PumpEvents(void) {
     }
 
 #ifdef __ANDROID__
+    {
+        const bool inGameplay = (gMain.task == TASK_GAME && gMain.state == GAMETASK_MAIN &&
+                                 gMain.substate != GAMEMAIN_SUBTASK && gMain.substate != GAMEMAIN_BARRELUPDATE &&
+                                 gMapBottom.bgSettings != NULL);
+        Port_Android_SetInMenu(!inGameplay);
+    }
     if (Port_Android_ConsumeExitRequested()) {
         extern int Port_Save_Flush(void);
         Port_Save_Flush();

@@ -141,6 +141,8 @@
     <string name="slider_touch_glass_glow">Liquid Glass Specular</string>
     <string name="slider_touch_bottom_offset">Bottom Ergonomic Margin</string>
     <string name="controls_preview_badge">Liquid Glass Live Preview • Try touching</string>
+    <string name="preview_mode_gameplay">Gameplay</string>
+    <string name="preview_mode_menu">Menu</string>
     <string name="toggle_haptics">Haptic Feedback</string>
     <string name="button_layout_label">Face Button Layout</string>
     <string name="layout_nintendo">Nintendo (B / A)</string>

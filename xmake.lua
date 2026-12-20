@@ -663,6 +663,11 @@ target("tmc_pc")
     -- off one value and can never disagree. 240 = GBA-native; the cull
     -- bounds collapse to their original literals at 240.
     local ws_width = get_config("widescreen_width") or 240
+    if is_plat("android") and ws_width == 240 then
+        -- Android ships with true unstretched widescreen capacity up to 21.6:9 (384x160),
+        -- matching build.py on PC so 16:9 and Fullscreen/Ultrawide work natively.
+        ws_width = 384
+    end
     add_defines("MODE1_GBA_WIDTH=" .. ws_width)
 
     -- Discord Rich Presence application ID — optional, gitignored.

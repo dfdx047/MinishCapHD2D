@@ -18,6 +18,7 @@
 #include "hd2d_config.h"
 #include "hd2d_particles.h"
 #include "hd2d_world.h"
+#include "../port_runtime_config.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
@@ -2603,24 +2604,44 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
      * PASS E: Final Composite -> swap_tex + Pure 2D HudColor + Native HD Particles
      * ========================================================================= */
     {
-        /* Compute centered GBA rect inside swapchain for 100% pure 2D HUD & Original split. */
-        float hw = (float)swap_w, hh = hw * (float)log_h / (float)std::max(1, log_w);
-        if (hh > (float)swap_h) {
-            hh = (float)swap_h;
+        /* Compute destination viewport inside swapchain (honors Android 16:9 / Full / 3:2 modes). */
+        float vpX = 0.0f, vpY = 0.0f, vpW = (float)swap_w, vpH = (float)swap_h;
+#ifdef __ANDROID__
+        {
+            const PortAspectMode am = Port_Config_AspectMode();
+            if (am == PORT_ASPECT_WIDESCREEN_16_9 || am == PORT_ASPECT_NATIVE_3_2) {
+                const float targetAsp = (am == PORT_ASPECT_WIDESCREEN_16_9) ? (16.0f / 9.0f) : (3.0f / 2.0f);
+                const float swapAsp = (float)swap_w / (float)std::max(1, swap_h);
+                if (swapAsp > targetAsp) {
+                    vpH = (float)swap_h;
+                    vpW = vpH * targetAsp;
+                } else {
+                    vpW = (float)swap_w;
+                    vpH = vpW / targetAsp;
+                }
+                vpX = ((float)swap_w - vpW) * 0.5f;
+                vpY = ((float)swap_h - vpH) * 0.5f;
+            }
+        }
+#endif
+        /* Compute centered GBA rect inside the active viewport for 100% pure 2D HUD & Original split. */
+        float hw = vpW, hh = hw * (float)log_h / (float)std::max(1, log_w);
+        if (hh > vpH) {
+            hh = vpH;
             hw = hh * (float)log_w / (float)std::max(1, log_h);
         }
-        const float hx = ((float)swap_w - hw) * 0.5f;
-        const float hy = ((float)swap_h - hh) * 0.5f;
+        const float hx = (vpW - hw) * 0.5f;
+        const float hy = (vpH - hh) * 0.5f;
 
         DioramaCompUbo cu{};
-        cu.hudRect[0] = hx / (float)swap_w;
-        cu.hudRect[1] = hy / (float)swap_h;
-        cu.hudRect[2] = hw / (float)swap_w;
-        cu.hudRect[3] = hh / (float)swap_h;
+        cu.hudRect[0] = hx / std::max(1.0f, vpW);
+        cu.hudRect[1] = hy / std::max(1.0f, vpH);
+        cu.hudRect[2] = hw / std::max(1.0f, vpW);
+        cu.hudRect[3] = hh / std::max(1.0f, vpH);
         cu.logicalAndSwap[0] = (float)log_w;
         cu.logicalAndSwap[1] = (float)log_h;
-        cu.logicalAndSwap[2] = (float)swap_w;
-        cu.logicalAndSwap[3] = (float)swap_h;
+        cu.logicalAndSwap[2] = vpW;
+        cu.logicalAndSwap[3] = vpH;
         const bool sunnyBiomeComp = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
         cu.postParams[0] = runDof ? cfg->diorama_dof_strength : 0.0f;
         cu.postParams[1] =
@@ -2647,7 +2668,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         };
 
         SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
-        SDL_GPUViewport vp{ 0, 0, (float)swap_w, (float)swap_h, 0, 1 };
+        SDL_GPUViewport vp{ vpX, vpY, vpW, vpH, 0, 1 };
         SDL_SetGPUViewport(rp, &vp);
 
         SDL_BindGPUGraphicsPipeline(rp, sD.pipe_comp);
@@ -2657,7 +2678,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
 
         /* Native-resolution HD Particles in the centered GBA viewport (masked by HUD & split). */
         if (particle_verts > 0 && world->effect_weight > 0.01f && sh.pipe_particle && particle_vb) {
-            SDL_GPUViewport pvp{ hx, hy, hw, hh, 0, 1 };
+            SDL_GPUViewport pvp{ vpX + hx, vpY + hy, hw, hh, 0, 1 };
             SDL_SetGPUViewport(rp, &pvp);
 
             ParticleParamsUbo pu{};

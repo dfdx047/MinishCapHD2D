@@ -65,6 +65,7 @@ std::atomic<uint32_t> sTouchMask{ 0u };
 std::atomic<bool> sPaused{ false };
 std::atomic<bool> sExitRequested{ false };
 std::atomic<bool> sGamepadActive{ false };
+std::atomic<bool> sInMenu{ true };
 std::atomic<int> sOverlayChordSeq{ 0 };
 
 /* Live telemetry snapshot (written on render thread, read from Compose UI). */
@@ -214,6 +215,10 @@ extern "C" void Port_Android_UpdateTelemetry(float fps, float frametime_ms, int 
     sTel.renderMode = render_mode;
     if (gpu_name && gpu_name[0]) sTel.gpuName = gpu_name;
     if (hdr_fmt_name && hdr_fmt_name[0]) sTel.hdrFmt = hdr_fmt_name;
+}
+
+extern "C" void Port_Android_SetInMenu(bool in_menu) {
+    sInMenu.store(in_menu, std::memory_order_relaxed);
 }
 
 extern "C" const char* Port_Android_GetDataDir(void) {
@@ -378,11 +383,12 @@ JNIEXPORT jstring JNICALL Java_dev_picori_tmc_NativeBridge_nativeGetTelemetryJso
         hdr = sTel.hdrFmt;
     }
     const bool pad = sGamepadActive.load(std::memory_order_relaxed);
+    const bool inMenu = sInMenu.load(std::memory_order_relaxed);
     char buf[512];
     std::snprintf(buf, sizeof(buf),
                   "{\"fps\":%.1f,\"frametimeMs\":%.2f,\"biome\":%d,\"renderMode\":%d,\"gpu\":\"%s\",\"hdr\":\"%s\","
-                  "\"gamepad\":%s}",
-                  fps, ft, biome, mode, gpu.c_str(), hdr.c_str(), pad ? "true" : "false");
+                  "\"gamepad\":%s,\"inMenu\":%s}",
+                  fps, ft, biome, mode, gpu.c_str(), hdr.c_str(), pad ? "true" : "false", inMenu ? "true" : "false");
     return env->NewStringUTF(buf);
 }
 

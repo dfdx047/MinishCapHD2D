@@ -141,6 +141,8 @@
     <string name="slider_touch_glass_glow">Brillo Liquid Glass</string>
     <string name="slider_touch_bottom_offset">Margen Inferior Ergonómico</string>
     <string name="controls_preview_badge">Vista Previa Liquid Glass • Prueba el toque</string>
+    <string name="preview_mode_gameplay">Juego</string>
+    <string name="preview_mode_menu">Menú</string>
     <string name="toggle_haptics">Vibración Háptica</string>
     <string name="button_layout_label">Distribución de Botones</string>
     <string name="layout_nintendo">Nintendo (B / A)</string>

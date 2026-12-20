@@ -298,6 +298,23 @@ static void Port_PPU_FitAspectRect(int w, int h, int aspW, int aspH, int* outX, 
 // whole window, so the background fill covers everything around the frame.
 static void Port_PPU_ComputeViewportRects(int outW, int outH, int fbW, int fbH, int* stageX, int* stageY, int* stageW,
                                           int* stageH, int* frameX, int* frameY, int* frameW, int* frameH) {
+#ifdef __ANDROID__
+    (void)fbW;
+    (void)fbH;
+    const PortAspectMode aMode = Port_Config_AspectMode();
+    if (aMode == PORT_ASPECT_ULTRAWIDE_21_9) {
+        *stageX = 0; *stageY = 0; *stageW = outW; *stageH = outH;
+        *frameX = 0; *frameY = 0; *frameW = outW; *frameH = outH;
+        return;
+    }
+    const int aAspW = (aMode == PORT_ASPECT_WIDESCREEN_16_9) ? 16 : 3;
+    const int aAspH = (aMode == PORT_ASPECT_WIDESCREEN_16_9) ? 9 : 2;
+    int fx, fy, fw, fh;
+    Port_PPU_FitAspectRect(outW, outH, aAspW, aAspH, &fx, &fy, &fw, &fh);
+    *stageX = fx; *stageY = fy; *stageW = fw; *stageH = fh;
+    *frameX = fx; *frameY = fy; *frameW = fw; *frameH = fh;
+    return;
+#else
     const int FW = fbW;
     const int FH = fbH;
 
@@ -336,6 +353,7 @@ static void Port_PPU_ComputeViewportRects(int outW, int outH, int fbW, int fbH, 
     *frameY = *stageY + fy;
     *frameW = fw;
     *frameH = fh;
+#endif
 }
 
 extern "C" const uint32_t* Port_PPU_GetOverlayFrame(float stage[4], float frame[4], int* width, int* pitchPixels) {
