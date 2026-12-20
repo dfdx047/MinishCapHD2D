@@ -56,6 +56,7 @@ class SettingsRepository private constructor(private val dataStore: DataStore<Pr
             splitDivider = (p[KEY_SPLIT_DIVIDER] ?: d.splitDivider).coerceIn(0.05f, 0.95f),
             cameraPitchDeg = (p[KEY_CAMERA_PITCH] ?: d.cameraPitchDeg).coerceIn(45f, 76f),
             cameraFovDeg = (p[KEY_CAMERA_FOV] ?: d.cameraFovDeg).coerceIn(14f, 36f),
+            tiltShiftEnabled = p[KEY_TILT_SHIFT_ENABLED] ?: d.tiltShiftEnabled,
             tiltShiftStrength = (p[KEY_TILT_SHIFT] ?: d.tiltShiftStrength).coerceIn(0f, 2f),
             focusBandWidth = (p[KEY_FOCUS_BAND] ?: d.focusBandWidth).coerceIn(0.14f, 0.44f),
             shadowStrength = (p[KEY_SHADOW_STRENGTH] ?: d.shadowStrength).coerceIn(0f, 1.2f),
@@ -94,6 +95,7 @@ class SettingsRepository private constructor(private val dataStore: DataStore<Pr
         p[KEY_SPLIT_DIVIDER] = s.splitDivider
         p[KEY_CAMERA_PITCH] = s.cameraPitchDeg
         p[KEY_CAMERA_FOV] = s.cameraFovDeg
+        p[KEY_TILT_SHIFT_ENABLED] = s.tiltShiftEnabled
         p[KEY_TILT_SHIFT] = s.tiltShiftStrength
         p[KEY_FOCUS_BAND] = s.focusBandWidth
         p[KEY_SHADOW_STRENGTH] = s.shadowStrength
@@ -141,6 +143,7 @@ class SettingsRepository private constructor(private val dataStore: DataStore<Pr
         private val KEY_SPLIT_DIVIDER = floatPreferencesKey("hd2d_split_divider")
         private val KEY_CAMERA_PITCH = floatPreferencesKey("hd2d_camera_pitch")
         private val KEY_CAMERA_FOV = floatPreferencesKey("hd2d_camera_fov")
+        private val KEY_TILT_SHIFT_ENABLED = booleanPreferencesKey("hd2d_tilt_shift_enabled")
         private val KEY_TILT_SHIFT = floatPreferencesKey("hd2d_tilt_shift")
         private val KEY_FOCUS_BAND = floatPreferencesKey("hd2d_focus_band")
         private val KEY_SHADOW_STRENGTH = floatPreferencesKey("hd2d_shadow_strength")

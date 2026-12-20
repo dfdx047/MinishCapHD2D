@@ -105,7 +105,8 @@
     <!-- Sliders & Toggles -->
     <string name="slider_camera_pitch">Camera Tilt</string>
     <string name="slider_camera_fov">Lens FOV</string>
-    <string name="slider_tilt_shift">Tilt-Shift Blur</string>
+    <string name="toggle_tilt_shift">Tilt-Shift Blur</string>
+    <string name="slider_tilt_shift">Blur Intensity</string>
     <string name="slider_focus_band">Crisp Focus Band</string>
     <string name="slider_shadow_strength">Shadow Strength</string>
     <string name="slider_shadow_softness">Shadow Softness (PCF)</string>

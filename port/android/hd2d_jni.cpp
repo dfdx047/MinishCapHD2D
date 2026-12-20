@@ -259,7 +259,7 @@ JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeApplyAllSettings(
     jint renderMode, jint qualityPreset,
     jboolean splitEnabled, jfloat splitDivider,
     jfloat cameraPitch, jfloat cameraFov,
-    jfloat tiltShiftStrength, jfloat focusBandWidth,
+    jboolean tiltShiftEnabled, jfloat tiltShiftStrength, jfloat focusBandWidth,
     jfloat shadowStrength, jfloat shadowSoftness, jfloat mirageHeightScale, jfloat contactAoStrength,
     jfloat sunBloomIntensity, jfloat daylightGradingStrength, jfloat ambientIntensity, jfloat dynamicLightIntensity,
     jfloat cloudShadowStrength, jfloat cloudDriftSpeed, jfloat sunRaysIntensity, jfloat lowFogIntensity,
@@ -278,6 +278,8 @@ JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeApplyAllSettings(
 
     c.diorama_pitch_deg = cameraPitch;
     c.diorama_fov_deg = cameraFov;
+    c.diorama_dof_enabled = (tiltShiftEnabled == JNI_TRUE);
+    c.tilt_shift_enabled = (tiltShiftEnabled == JNI_TRUE);
     c.diorama_dof_strength = tiltShiftStrength;
     c.diorama_focus_band = focusBandWidth;
 

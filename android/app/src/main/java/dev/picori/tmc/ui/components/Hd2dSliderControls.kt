@@ -279,18 +279,27 @@ fun Hd2dAllControlsList(
             valueFormat = "%.0f°",
             onValueChange = { onUpdate(settings.copy(cameraFovDeg = it)) }
         )
-        ZeldaLabeledSlider(
-            label = stringResource(R.string.slider_tilt_shift),
-            value = settings.tiltShiftStrength,
-            valueRange = 0f..2.0f,
-            onValueChange = { onUpdate(settings.copy(tiltShiftStrength = it)) }
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.toggle_tilt_shift),
+            checked = settings.tiltShiftEnabled,
+            onCheckedChange = { onUpdate(settings.copy(tiltShiftEnabled = it)) }
         )
-        ZeldaLabeledSlider(
-            label = stringResource(R.string.slider_focus_band),
-            value = settings.focusBandWidth,
-            valueRange = 0.14f..0.44f,
-            onValueChange = { onUpdate(settings.copy(focusBandWidth = it)) }
-        )
+        AnimatedVisibility(visible = settings.tiltShiftEnabled) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ZeldaLabeledSlider(
+                    label = stringResource(R.string.slider_tilt_shift),
+                    value = settings.tiltShiftStrength,
+                    valueRange = 0f..2.0f,
+                    onValueChange = { onUpdate(settings.copy(tiltShiftStrength = it)) }
+                )
+                ZeldaLabeledSlider(
+                    label = stringResource(R.string.slider_focus_band),
+                    value = settings.focusBandWidth,
+                    valueRange = 0.14f..0.44f,
+                    onValueChange = { onUpdate(settings.copy(focusBandWidth = it)) }
+                )
+            }
+        }
     }
 
     // 3. Shadows & 3D Mirage Relief

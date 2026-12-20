@@ -60,6 +60,7 @@ typedef struct Hd2dConfig {
     float diorama_sun_elevation;   /* 18..75 deg (default 40 deg: long iconic diorama shadows) */
     float diorama_shadow_strength; /* 0..1.0 (default 0.76) */
     float diorama_shadow_softness; /* 0.4..2.5 (default 1.15) */
+    bool diorama_dof_enabled;      /* true = run 2-pass Tilt-Shift DoF; false = full GPU bypass (100% sharp) */
     float diorama_dof_strength;    /* 0..1.5 (default 0.92: strong miniature tilt-shift bokeh) */
     float diorama_focus_band;      /* 0.08..0.45 (default 0.20: crisp center band around Link) */
     float diorama_sun_bloom;       /* 0..1.8 (default 0.72: bright sunny miniature glow) */

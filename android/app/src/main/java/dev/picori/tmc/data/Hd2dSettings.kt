@@ -19,6 +19,7 @@ data class Hd2dSettings(
     // ---- Camera & Tilt-Shift ----
     val cameraPitchDeg: Float = 64.0f,             // 45..76
     val cameraFovDeg: Float = 20.0f,               // 14..36
+    val tiltShiftEnabled: Boolean = true,          // false = full GPU DoF pass bypass (100% sharp)
     val tiltShiftStrength: Float = 1.05f,          // 0..2
     val focusBandWidth: Float = 0.28f,             // 0.14..0.44
 
@@ -70,6 +71,7 @@ data class Hd2dSettings(
             splitDivider = d.splitDivider,
             cameraPitchDeg = d.cameraPitchDeg,
             cameraFovDeg = d.cameraFovDeg,
+            tiltShiftEnabled = d.tiltShiftEnabled,
             tiltShiftStrength = d.tiltShiftStrength,
             focusBandWidth = d.focusBandWidth,
             shadowStrength = d.shadowStrength,

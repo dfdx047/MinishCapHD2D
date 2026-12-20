@@ -16,6 +16,7 @@ class Hd2dDefaultsAndStringsParityTest {
         assertEquals(Hd2dSettings.PRESET_BALANCED, d.qualityPreset)
         assertEquals(64.0f, d.cameraPitchDeg, 0.001f)
         assertEquals(20.0f, d.cameraFovDeg, 0.001f)
+        assertTrue(d.tiltShiftEnabled)
         assertEquals(1.05f, d.tiltShiftStrength, 0.001f)
         assertEquals(0.28f, d.focusBandWidth, 0.001f)
         assertEquals(0.78f, d.shadowStrength, 0.001f)
@@ -40,6 +41,9 @@ class Hd2dDefaultsAndStringsParityTest {
     fun resetVisualToLaunchCalibrationPreservesLanguageAndControls() {
         val customized = Hd2dSettings(
             renderMode = Hd2dSettings.RENDER_MODE_ORIGINAL,
+            tiltShiftEnabled = false,
+            tiltShiftStrength = 1.75f,
+            focusBandWidth = 0.36f,
             cloudShadowStrength = 0.0f,
             sunRaysIntensity = 0.0f,
             cameraPitchDeg = 48.0f,
@@ -47,9 +51,16 @@ class Hd2dDefaultsAndStringsParityTest {
             buttonLayout = Hd2dSettings.LAYOUT_XBOX,
             useTranslatedRom = false
         )
+        // Disabling Tilt-Shift preserves saved slider values for re-enabling
+        assertEquals(1.75f, customized.tiltShiftStrength, 0.001f)
+        assertEquals(0.36f, customized.focusBandWidth, 0.001f)
+
         val restored = customized.resetVisualToLaunchCalibration()
 
         assertEquals(Hd2dSettings.RENDER_MODE_MIRAGE, restored.renderMode)
+        assertTrue(restored.tiltShiftEnabled)
+        assertEquals(1.05f, restored.tiltShiftStrength, 0.001f)
+        assertEquals(0.28f, restored.focusBandWidth, 0.001f)
         assertEquals(0.26f, restored.cloudShadowStrength, 0.001f)
         assertEquals(0.18f, restored.sunRaysIntensity, 0.001f)
         assertEquals(64.0f, restored.cameraPitchDeg, 0.001f)

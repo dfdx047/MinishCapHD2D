@@ -2551,8 +2551,11 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
 
     /* =========================================================================
      * PASS D: 2-Pass Separable Tilt-Shift Bokeh DoF (Horizontal -> Vertical)
+     * True GPU bypass: when diorama_dof_enabled == false, skip BOTH blur passes
+     * completely (zero GPU cost, 100% razor-sharp edge-to-edge image).
      * ========================================================================= */
-    {
+    const bool runDof = cfg->diorama_dof_enabled && (cfg->diorama_dof_strength > 0.001f);
+    if (runDof) {
         const float maxRad = (cfg->preset >= HD2D_PRESET_HIGH) ? 18.0f : 12.5f;
         /* Pass D1: Horizontal blur scene_tex -> dof_tmp */
         {
@@ -2619,7 +2622,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         cu.logicalAndSwap[2] = (float)swap_w;
         cu.logicalAndSwap[3] = (float)swap_h;
         const bool sunnyBiomeComp = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
-        cu.postParams[0] = cfg->diorama_dof_strength;
+        cu.postParams[0] = runDof ? cfg->diorama_dof_strength : 0.0f;
         cu.postParams[1] =
             cfg->bloom_enabled ? (cfg->diorama_sun_bloom * (sunnyBiomeComp ? 1.0f : 0.56f)) : 0.0f;
         cu.postParams[2] = cfg->color_grading;
@@ -2637,7 +2640,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
 
         SDL_GPUTextureSamplerBinding binds[5] = {
             { sD.scene_tex, sh.sampler_linear },
-            { sD.dof_out, sh.sampler_linear },
+            { runDof ? sD.dof_out : sD.scene_tex, sh.sampler_linear },
             { sD.bloom_up[0], sh.sampler_linear },
             { hud_color, sh.sampler_linear },
             { original_tex, sh.sampler_linear },

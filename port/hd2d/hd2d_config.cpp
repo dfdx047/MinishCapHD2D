@@ -153,6 +153,7 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
     cfg->diorama_sun_elevation = 34.0f;
     cfg->diorama_shadow_strength = 0.78f;
     cfg->diorama_shadow_softness = 2.05f;
+    cfg->diorama_dof_enabled = true;
     cfg->diorama_dof_strength = 1.05f;
     cfg->diorama_focus_band = 0.28f;
     cfg->diorama_sun_bloom = 0.44f;
@@ -223,6 +224,7 @@ extern "C" void Hd2d_Config_Load(void) {
                     sCfg.diorama_sun_elevation = ReadOr(j, "diorama_sun_elevation", sCfg.diorama_sun_elevation);
                     sCfg.diorama_shadow_strength = ReadOr(j, "diorama_shadow_strength", sCfg.diorama_shadow_strength);
                     sCfg.diorama_shadow_softness = ReadOr(j, "diorama_shadow_softness", sCfg.diorama_shadow_softness);
+                    sCfg.diorama_dof_enabled = ReadOr(j, "diorama_dof_enabled", sCfg.diorama_dof_enabled);
                     sCfg.diorama_dof_strength = ReadOr(j, "diorama_dof_strength", sCfg.diorama_dof_strength);
                     sCfg.diorama_focus_band = ReadOr(j, "diorama_focus_band", sCfg.diorama_focus_band);
                     sCfg.diorama_sun_bloom = ReadOr(j, "diorama_sun_bloom", sCfg.diorama_sun_bloom);
@@ -322,6 +324,7 @@ extern "C" void Hd2d_Config_Save(void) {
         { "diorama_sun_elevation", sCfg.diorama_sun_elevation },
         { "diorama_shadow_strength", sCfg.diorama_shadow_strength },
         { "diorama_shadow_softness", sCfg.diorama_shadow_softness },
+        { "diorama_dof_enabled", sCfg.diorama_dof_enabled },
         { "diorama_dof_strength", sCfg.diorama_dof_strength },
         { "diorama_focus_band", sCfg.diorama_focus_band },
         { "diorama_sun_bloom", sCfg.diorama_sun_bloom },

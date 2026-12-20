@@ -105,7 +105,8 @@
     <!-- Sliders & Toggles -->
     <string name="slider_camera_pitch">Inclinação da Câmera</string>
     <string name="slider_camera_fov">Campo de Visão (FOV)</string>
-    <string name="slider_tilt_shift">Desfoque Tilt-Shift</string>
+    <string name="toggle_tilt_shift">Desfoque Tilt-Shift</string>
+    <string name="slider_tilt_shift">Intensidade do Desfoque</string>
     <string name="slider_focus_band">Faixa de Foco Nítido</string>
     <string name="slider_shadow_strength">Força das Sombras</string>
     <string name="slider_shadow_softness">Suavidade das Sombras (PCF)</string>
