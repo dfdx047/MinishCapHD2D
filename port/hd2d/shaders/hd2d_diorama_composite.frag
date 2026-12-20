@@ -38,19 +38,18 @@ vec2 sharpPixelUv(vec2 uv, vec2 texSize, vec2 viewPx) {
 }
 
 vec3 softHighlightRolloff(vec3 c) {
-    /* Filmic shoulder: softly compresses bright sunlit peaks toward warm white
-     * (prevents neon channel clipping while preserving sunny luminance). */
+    /* Clean filmic shoulder starting at 0.86: keeps normal sunlit colors (0..0.86)
+     * 100% punchy, crisp & unflattened while rolling off extreme HDR peaks gracefully. */
     float peak = max(c.r, max(c.g, c.b));
-    if (peak <= 0.78) {
+    if (peak <= 0.86) {
         return clamp(c, 0.0, 1.0);
     }
-    float hi = peak - 0.78;
-    float newPeak = 0.78 + (hi / (1.0 + hi * 1.65)) * 0.24;
+    float hi = peak - 0.86;
+    float newPeak = 0.86 + (hi / (1.0 + hi * 2.40)) * 0.14;
     vec3 rolled = c * (newPeak / peak);
-    /* Subtle filmic highlight desaturation so intense sunlight feels airy & natural. */
-    float desat = smoothstep(0.78, 1.35, peak) * 0.24;
+    float desat = smoothstep(0.88, 1.45, peak) * 0.18;
     float l = dot(rolled, vec3(0.299, 0.587, 0.114));
-    return clamp(mix(rolled, vec3(l * 1.02, l * 1.01, l * 0.98), desat), 0.0, 1.0);
+    return clamp(mix(rolled, vec3(l * 1.01, l * 1.01, l * 0.99), desat), 0.0, 1.0);
 }
 
 vec3 applyDioramaGrade(vec3 c, float strength, int biome) {
@@ -61,39 +60,35 @@ vec3 applyDioramaGrade(vec3 c, float strength, int biome) {
     float s = clamp(strength, 0.0, 1.5);
 
     if (biome == 0 || biome == 1) {
-        /* Daylight Filmic Grading (matched to DOCS/refs/diorama/ Pokemon style):
-         * 1. Tame raw fluorescent GBA neon-green/yellow saturation into natural
-         *    filmic sunlit tones (especially in bright greens and sunlit highs).
-         * 2. Cool slate-blue tone in darker shadow regions, warm cream sunlight
-         *    in sunlit paths/roofs/highlights. */
+        /* Crisp Pokemon-style Daylight Grading:
+         * - Preserves vibrant emerald grass & crisp black outlines while taming neon yellow
+         *   dirt blowout into natural sunlit Hyrule sand (matches Pokemon reference roads!) */
         float l = dot(g, vec3(0.299, 0.587, 0.114));
-        float neonGreen = smoothstep(0.15, 0.55, g.g - max(g.r, g.b) * 0.78);
-        float satScale = mix(0.84, 0.76, neonGreen);
-        g = mix(g, mix(vec3(l), g, satScale), 0.78 * min(s, 1.2));
+        float neonYellow = smoothstep(0.20, 0.62, min(g.r, g.g) - g.b);
+        float neonGreen  = smoothstep(0.26, 0.68, g.g - max(g.r, g.b) * 0.84);
+        float satScale = mix(1.00, 0.82, max(neonYellow * 0.90, neonGreen * 0.55));
+        g = mix(g, mix(vec3(l), g, satScale), 0.78 * min(s, 1.15));
 
-        /* Gentle filmic S-curve for miniature contrast without crushing shadows. */
+        /* Crisp miniature S-curve for clear sun-vs-shadow separation without lifting blacks. */
         vec3 sCurve = g * g * (3.0 - 2.0 * g);
-        g = mix(g, sCurve, 0.14 * min(s, 1.2));
+        g = mix(g, sCurve, 0.12 * min(s, 1.15));
 
-        /* Split-tone daylight: subtle cool slate-blue shadows x airy warm sun highs. */
+        /* Clean split-tone daylight: cool slate-blue shadows x neutral airy sunlit highs. */
         float l2 = dot(g, vec3(0.299, 0.587, 0.114));
-        vec3 coolSh = vec3(0.93, 0.97, 1.06);
-        vec3 warmHi = (biome == 0) ? vec3(1.06, 1.03, 0.96) : vec3(1.02, 1.04, 0.97);
-        vec3 splitTone = mix(coolSh, warmHi, smoothstep(0.22, 0.72, l2));
-        g *= mix(vec3(1.0), splitTone, 0.70 * min(s, 1.2));
-
-        /* Soft airy atmospheric lift in deep darks so shadows stay readable & clean. */
-        g = mix(g, g + vec3(0.015, 0.020, 0.028) * (1.0 - smoothstep(0.0, 0.35, l2)), 0.55 * min(s, 1.2));
+        vec3 coolSh = vec3(0.92, 0.96, 1.07);
+        vec3 warmHi = vec3(1.01, 1.01, 1.00);
+        vec3 splitTone = mix(coolSh, warmHi, smoothstep(0.28, 0.74, l2));
+        g *= mix(vec3(1.0), splitTone, 0.52 * min(s, 1.15));
     } else {
-        /* Interiors / Dungeons / Cave of Flames: punchy HDR torch/lava contrast. */
+        /* Interiors / Dungeons / Cave of Flames: readable, clean contrast with vivid torches. */
         vec3 sCurve = g * g * (3.0 - 2.0 * g);
-        g = mix(g, sCurve, 0.16 * min(s, 1.2));
+        g = mix(g, sCurve, 0.12 * min(s, 1.15));
         float l = dot(g, vec3(0.299, 0.587, 0.114));
-        g = mix(vec3(l), g, 1.0 + 0.08 * min(s, 1.2));
-        vec3 tint = (biome == 2) ? vec3(1.03, 1.00, 0.95)
-                  : (biome == 3) ? vec3(0.96, 1.00, 1.05)
-                                 : vec3(1.06, 0.97, 0.92);
-        g *= mix(vec3(1.0), tint, 0.55 * min(s, 1.2));
+        g = mix(vec3(l), g, 1.0 + 0.06 * min(s, 1.15));
+        vec3 tint = (biome == 2) ? vec3(1.02, 1.00, 0.96)
+                  : (biome == 3) ? vec3(0.97, 1.00, 1.04)
+                                 : vec3(1.05, 0.98, 0.93);
+        g *= mix(vec3(1.0), tint, 0.45 * min(s, 1.15));
     }
     return clamp(g, 0.0, 1.0);
 }

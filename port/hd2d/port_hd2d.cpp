@@ -1138,7 +1138,11 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
         std::memcpy(mrtParams.emissiveOamMask, sWorld.emissive_oam_mask, sizeof(mrtParams.emissiveOamMask));
         std::memcpy(mrtParams.decalOamMask, sWorld.decal_oam_mask, sizeof(mrtParams.decalOamMask));
         mrtParams.mrtFlags[0] = sWorld.hud_isolated ? 1u : 0u;
-        mrtParams.mrtFlags[1] = sWorld.suppress_dark_veil ? 1u : 0u;
+        const bool suppressGbaClouds =
+            sWorld.is_gameplay && cfg->atmosphere_enabled && (cfg->cloud_shadow_strength > 0.01f) &&
+            (sWorld.biome == HD2D_BIOME_OVERWORLD || sWorld.biome == HD2D_BIOME_FOREST) &&
+            !sWorld.is_twilight_area && (sWorld.area_id != 8 /* AREA_CLOUD_TOPS */);
+        mrtParams.mrtFlags[1] = (sWorld.suppress_dark_veil ? 1u : 0u) | (suppressGbaClouds ? 2u : 0u);
         mrtParams.mrtFlags[2] = Port_PPU_ColorCorrectionEnabled() ? 1u : 0u;
         mrtParams.mrtFlags[3] = sWorld.is_gameplay ? 1u : 0u;
 

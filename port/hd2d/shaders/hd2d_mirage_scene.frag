@@ -82,7 +82,8 @@ float hash21(vec2 p) {
 float vNoise(vec2 p) {
     vec2 i = floor(p);
     vec2 f = fract(p);
-    vec2 s = f * f * (3.0 - 2.0 * f);
+    /* Quintic Hermite interpolation (C2 continuous) -> silky organic clouds, zero grid kinks! */
+    vec2 s = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), s.x),
                mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), s.x), s.y);
 }
@@ -140,7 +141,7 @@ float sampleShadowMirage(vec3 samplePos, int preset) {
     }
 
     vec2 edge = min(suv, 1.0 - suv);
-    float borderFade = smoothstep(0.003, 0.045, min(edge.x, edge.y));
+    float borderFade = smoothstep(0.002, 0.024, min(edge.x, edge.y));
     return mix(1.0, vis, borderFade);
 }
 
@@ -217,11 +218,10 @@ void main() {
     int preset = int(u.focusAndDof.w + 0.5);
     int biome  = int(u.ambientAndBiome.w + 0.5);
 
-    /* Smooth continuous height lift (zero sharp hNorm isoline cuts!):
-     * Ground (hNorm <= 0.06) receives full long shadows at Y=0.4; roofs/canopies/
-     * bushes rise smoothly to their virtual height + margin so they stay sunny &
-     * never self-shadow while short bushes next to tall houses still receive shadows! */
-    float recvY = 0.4 + smoothstep(0.06, 0.28, hNorm) * (hNorm * maxH + 2.5);
+    /* Smooth seamless receiver height (ZERO straight 16px tile seams!):
+     * Ground & short bushes/stumps stay strictly at Y=0.4 (continuous unbroken shadows!);
+     * tall canopies & building roofs lift smoothly above their shadow proxy. */
+    float recvY = 0.4 + smoothstep(0.08, 0.35, hNorm) * (hNorm * maxH + 3.0);
     if (isEntity) {
         /* Link / Zelda / NPCs lift cleanly above their own shadow proxy so their
          * faces stay crisp & sunny while walking under tall house/tree shadows still shades them. */
@@ -235,47 +235,46 @@ void main() {
     if (isWater) {
         effShadowStr *= 0.42;
     } else if (isEntity) {
-        effShadowStr *= 0.50;
+        effShadowStr *= 0.48;
     }
     float shadowVis = mix(1.0, rawShadow, effShadowStr);
 
-    /* === Organic Ground Contact AO (Smooth VirtualHeightTex Halo — ZERO 16px Grid!) === */
+    /* === Seamless Soft Ground Contact AO (Wide 8-Tap Halo — ZERO Vertical/Horizontal Seams!) === */
     float contactAo = 1.0;
     float aoStr = u.shadowTintAndAO.w;
-    if (aoStr > 0.005 && !isEntity && !isWater && !isLava && hNorm < 0.14) {
-        vec2 duv = vec2(5.0) / max(u.roomAndMaxH.xy, vec2(16.0));
-        float nb = texture(uHeightTex, clamp(hUv + vec2( duv.x,  duv.y), vec2(0.0), vec2(1.0))).r
-                 + texture(uHeightTex, clamp(hUv + vec2(-duv.x,  duv.y), vec2(0.0), vec2(1.0))).r
-                 + texture(uHeightTex, clamp(hUv + vec2( duv.x, -duv.y), vec2(0.0), vec2(1.0))).r * 1.25
-                 + texture(uHeightTex, clamp(hUv + vec2(-duv.x, -duv.y), vec2(0.0), vec2(1.0))).r * 1.25;
-        float halo = clamp(nb * 0.22, 0.0, 1.0);
-        float groundMask = 1.0 - smoothstep(0.03, 0.14, hNorm);
-        contactAo = clamp(1.0 - smoothstep(0.08, 0.55, halo) * groundMask * aoStr * 0.24, 0.72, 1.0);
+    if (aoStr > 0.005 && !isEntity && !isWater && !isLava && hNorm < 0.42) {
+        vec2 duv = vec2(7.0) / max(u.roomAndMaxH.xy, vec2(16.0));
+        float nb = texture(uHeightTex, clamp(hUv + vec2( duv.x,  0.0), vec2(0.0), vec2(1.0))).r
+                 + texture(uHeightTex, clamp(hUv + vec2(-duv.x,  0.0), vec2(0.0), vec2(1.0))).r
+                 + texture(uHeightTex, clamp(hUv + vec2( 0.0,  duv.y), vec2(0.0), vec2(1.0))).r
+                 + texture(uHeightTex, clamp(hUv + vec2( 0.0, -duv.y), vec2(0.0), vec2(1.0))).r
+                 + texture(uHeightTex, clamp(hUv + vec2( duv.x,  duv.y) * 0.7, vec2(0.0), vec2(1.0))).r
+                 + texture(uHeightTex, clamp(hUv + vec2(-duv.x,  duv.y) * 0.7, vec2(0.0), vec2(1.0))).r
+                 + texture(uHeightTex, clamp(hUv + vec2( duv.x, -duv.y) * 0.7, vec2(0.0), vec2(1.0))).r
+                 + texture(uHeightTex, clamp(hUv + vec2(-duv.x, -duv.y) * 0.7, vec2(0.0), vec2(1.0))).r;
+        float halo = clamp(nb * 0.125, 0.0, 1.0);
+        float groundMask = 1.0 - smoothstep(0.0, 0.42, hNorm);
+        contactAo = clamp(1.0 - smoothstep(0.10, 0.65, halo) * groundMask * aoStr * 0.14, 0.85, 1.0);
     }
 
-    /* === Daylight Sun-vs-Shadow Lighting (Calibrated to DOCS/refs/diorama/) === */
+    /* === Pokemon-Calibrated Crisp Sun-vs-Shadow Lighting (Zero Yellow Blowout, Zero Crush!) === */
     vec3 ambRgb = u.ambientAndBiome.rgb * contactAo;
-    vec3 keyRgb = isWater ? (u.sunColorAndSoft.rgb * vec3(0.78, 0.98, 1.18)) : u.sunColorAndSoft.rgb;
+    vec3 keyRgb = isWater ? (u.sunColorAndSoft.rgb * vec3(0.84, 0.98, 1.14)) : u.sunColorAndSoft.rgb;
     vec3 sunlit = ambRgb + keyRgb;
 
-    /* Cool slate-blue cast shadows anchored cleanly to sunlit ground (DramaticVoxel style). */
-    vec3 shadowFill = ambRgb * mix(vec3(1.0), u.shadowTintAndAO.rgb, 0.72) * ((biome <= 1) ? 0.64 : 0.76);
+    /* Clean, unmistakable cool slate-blue cast shadows (~56-62% of sunlit outdoors
+     * matching the bold Pokemon shadows, readable ~68-74% indoors/dungeons). */
+    float shadeFloor = (biome <= 1) ? 0.74 : 0.88;
+    vec3 shadowFill = ambRgb * mix(vec3(1.0), u.shadowTintAndAO.rgb, 0.88) * shadeFloor;
     if (isWater) {
-        shadowFill = mix(shadowFill, ambRgb * vec3(0.72, 0.82, 0.96), 0.45);
+        shadowFill = mix(shadowFill, ambRgb * vec3(0.76, 0.85, 0.98), 0.45);
     }
     vec3 totalLight = mix(shadowFill, sunlit, shadowVis);
 
-    /* Subtle sunny elevation lift on sunlit paths, roofs & tree tops for airy daylight glow. */
-    if ((biome == 0 || biome == 1) && shadowVis > 0.50 && !isWater) {
-        float luma = dot(albedo, vec3(0.299, 0.587, 0.114));
-        float pathSunLift = smoothstep(0.50, 0.90, luma) * 0.18 * shadowVis;
-        float topSunLift  = smoothstep(0.20, 0.65, hNorm) * 0.07 * shadowVis;
-        totalLight += vec3(1.05, 1.02, 0.96) * (pathSunLift + topSunLift);
-    }
-
-    /* === Open-Sky Animated Cloud Shadows & Calibrated Diagonal Sun Shafts ===
-     * World-space anchored (never slides with camera scroll), 2-octave mobile-light
-     * fBm, strictly 0.0 indoors / dungeons / caves. */
+    /* === Pokemon-Style Sweeping Giant Diagonal Cloud Shadows ===
+     * Capcom's pixelated GBA BG3 cloud puddles are stripped in Pass 1 so ONLY these
+     * silky-soft, world-anchored 3-octave quintic sky clouds sweep seamlessly across
+     * the entire overworld with ZERO cutoffs and ZERO pixelated blobs! */
     float cloudStr = u.cloudAndRays.x;
     float rayStr   = u.cloudAndRays.w;
     vec3 sunShaftAdd = vec3(0.0);
@@ -284,42 +283,40 @@ void main() {
         float cScale  = max(u.cloudAndRays.y, 0.35);
         float drift   = u.cloudAndRays.z;
 
-        /* Diagonal Hyrule wind drift (upper-right -> lower-left) with soft billowing scale. */
-        vec2 windDir  = normalize(vec2(-0.84, 0.54));
+        /* Large sweeping diagonal cloud bands (matches Pokemon references!) */
+        vec2 windDir  = normalize(vec2(-0.82, 0.57));
         vec2 windPerp = vec2(-windDir.y, windDir.x);
-        vec2 cp = vec2(dot(worldAbs, windDir) * 0.68, dot(worldAbs, windPerp) * 1.16)
-                  * (0.0115 / cScale) - vec2(drift * 0.085, drift * 0.020);
+        vec2 cp = vec2(dot(worldAbs, windDir) * 0.46, dot(worldAbs, windPerp) * 1.08)
+                  * (0.0052 / cScale) - vec2(drift * 0.052, drift * 0.014);
 
-        /* Lightweight 2-octave smooth fBm (Vulkan 1.1 mobile-ready, zero extra textures). */
+        /* Smooth 3-octave quintic fBm: broad sweeping clouds + feathered wispy edges. */
         float n1 = vNoise(cp);
-        float n2 = vNoise(cp * 2.12 + vec2(4.3, -2.7) - vec2(drift * 0.035, 0.0));
-        float cloudField = n1 * 0.68 + n2 * 0.32;
+        float n2 = vNoise(cp * 2.05 + vec2(3.7, -2.1) - vec2(drift * 0.018, 0.0));
+        float n3 = vNoise(cp * 4.10 + vec2(-5.2, 6.4));
+        float cloudField = n1 * 0.62 + n2 * 0.28 + n3 * 0.10;
 
-        float cloudMask  = smoothstep(0.44, 0.75, cloudField);
+        /* Silky feathered cloud coverage matching Pokemon reference contrast. */
+        float cloudMask  = smoothstep(0.38, 0.72, cloudField);
+        cloudMask = cloudMask * cloudMask * (3.0 - 2.0 * cloudMask);
         float sunOpening = 1.0 - cloudMask;
 
-        /* Soft cool-tinted cloud attenuation (~18-24% direct light dip under clouds). */
+        /* Clean, unmistakable cool-sky cloud shadow (~22-28% dip under clouds) +
+         * crisp airy sunlit clearings between cloud bands! */
         float effCloud = cloudMask * cloudStr * ((biome == 1) ? 0.85 : 1.0);
-        vec3 cloudMod  = mix(vec3(1.0), vec3(0.46, 0.54, 0.72), clamp(effCloud * 1.40, 0.0, 0.65));
+        vec3 cloudMod  = mix(vec3(1.04, 1.03, 0.99), vec3(0.46, 0.56, 0.78), clamp(effCloud * 1.48, 0.0, 0.46));
         totalLight *= cloudMod;
 
-        /* Calibrated diagonal Sun Shafts aligned with Mirage sun direction, breathing
-         * softly in sunlit cloud clearings (weak under clouds, highlight-clamped below!). */
+        /* Whisper-soft airy daylight lift inside cloud clearings (no harsh white stripes!). */
         if (rayStr > 0.001) {
             vec2 sDir  = normalize(vec2(u.sunDirAndShadow.x, u.sunDirAndShadow.z));
             vec2 sPerp = vec2(-sDir.y, sDir.x);
-            float across = dot(worldAbs, sPerp) * 0.023 + drift * 0.05;
-            float along  = dot(worldAbs, sDir) * 0.008 - drift * 0.03;
-            float s1 = 0.5 + 0.5 * sin(across * 2.0 + n1 * 1.6);
-            float s2 = 0.5 + 0.5 * sin(across * 3.5 - 1.1 + along * 0.7);
-            float shaft = smoothstep(0.32, 0.92, s1 * 0.64 + s2 * 0.36);
+            float across = dot(worldAbs, sPerp) * 0.012 + drift * 0.025;
+            float s1 = 0.5 + 0.5 * sin(across * 1.8 + n1 * 2.2);
+            float shaft = smoothstep(0.28, 0.90, s1);
 
-            /* Gentle top-right to bottom-left atmospheric depth without washing out center. */
-            float screenGrad = smoothstep(1.05, 0.05, gl_FragCoord.y * u.screenAndScene.w);
-            float openVis    = mix(0.18, 1.0, sunOpening) * mix(0.30, 1.0, shadowVis);
-            float shaftAmt   = shaft * openVis * (0.52 + 0.48 * screenGrad) * rayStr
-                             * ((biome == 1) ? 1.15 : 0.92);
-            vec3 rayColor = (biome == 1) ? vec3(0.94, 1.02, 0.84) : vec3(1.04, 0.99, 0.86);
+            float openVis  = mix(0.05, 1.0, sunOpening) * mix(0.20, 1.0, shadowVis);
+            float shaftAmt = shaft * openVis * rayStr * 0.42 * ((biome == 1) ? 1.15 : 0.90);
+            vec3 rayColor  = (biome == 1) ? vec3(0.96, 1.02, 0.88) : vec3(1.03, 1.00, 0.92);
             sunShaftAdd = rayColor * shaftAmt;
         }
     }
@@ -371,14 +368,16 @@ void main() {
         }
     }
 
-    vec3 lit = albedo * totalLight;
+    /* Soft knee on totalLight prevents any combination of sun + dynamic lights from blowing out. */
+    vec3 clampedLight = totalLight / (vec3(1.0) + max(totalLight - vec3(1.16), vec3(0.0)) * 0.55);
+    vec3 lit = albedo * clampedLight;
 
-    /* Highlight-safe diagonal sun shaft blend (zero clipped roofs/paths/ice/faces!). */
+    /* Highlight-safe airy clearing blend (zero clipped roofs/paths/ice/faces!). */
     if (rayStr > 0.001) {
         float peak = max(lit.r, max(lit.g, lit.b));
-        float hiGuard = 1.0 - smoothstep(0.50, 0.92, peak);
-        float entGuard = isEntity ? 0.35 : 1.0;
-        lit += sunShaftAdd * (0.26 + 0.74 * hiGuard) * entGuard;
+        float hiGuard = 1.0 - smoothstep(0.55, 0.94, peak);
+        float entGuard = isEntity ? 0.25 : 1.0;
+        lit += sunShaftAdd * (0.20 + 0.80 * hiGuard) * entGuard;
     }
 
     /* Preserve crisp HDR glow on lava, torches, fire & Minish portals. */

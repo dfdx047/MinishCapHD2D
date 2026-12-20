@@ -340,10 +340,11 @@ struct DioramaState {
     float last_height_scale = -1.0f;
     float last_z_scale = -1.0f;
     float last_pitch_rad = -1.0f;
+    bool last_mirage_mode = false;
     int settle_frames = 0;
     Uint8 mask_pixels[256 * 256];
-    Uint8 height_pixels[128 * 128];
-    float max_virtual_height = 36.0f;
+    Uint8 height_pixels[256 * 256];
+    float max_virtual_height = 48.0f;
     int prop_count = 0;
     DioramaVert dyn_verts[kMaxDynVerts];
     uint32_t bgaux_pixels[MODE1_GBA_WIDTH * 480];
@@ -653,7 +654,7 @@ Uint64 ComputeMapKey(void) {
  * - Clean solid-fill architectural side walls (matFlags & 256u -> zero stretched stripes!)
  * - Flush Lake Hylia island shoreline banks above sunken sapphire water (-6px)
  * - Watertight north back walls for clean directional shadows from upper-right sun */
-void BuildDioramaMap(float heightScale, float zScale, float pitchRad) {
+void BuildDioramaMap(float heightScale, float zScale, float pitchRad, bool mirageMode) {
     int n = 0;
     const AreaShapes* shapes = CurrentShapes();
     const int wallTiles = shapes ? shapes->wall : kDefaultWallTiles;
@@ -691,8 +692,13 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad) {
         const int t = y * 64 + x;
         const int ov = tileOverride(t);
         if (ov != PORT_VOXEL_SHAPE_AUTO) return ov != PORT_VOXEL_SHAPE_FLOOR;
+        const uint8_t act = gMapBottom.actTiles[t];
+        /* Cuttable outdoor bushes & destructible props (ACT_TILE_20/21) often carry
+         * special collision bytes (0x26/0x27) instead of 0x0F — include them so EVERY
+         * bush, signpost & yard shrub casts crisp Pokemon-style shadows onto the grass! */
+        if (outdoors && (act == ACT_TILE_20 || act == ACT_TILE_21)) return true;
         if (gMapBottom.collisionData[t] != 0x0F) return false;
-        switch (gMapBottom.actTiles[t]) {
+        switch (act) {
             case 0x0E: case 0x0F: case 0x10: case 0x11: case 0x12: case 0x13:
             case 0x19: case 0x5A: case 0xF0:
                 return false;
@@ -921,6 +927,9 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad) {
         if (Cover(x, y) == 1) flatL(true, x, x, y, h + 0.04f, z0, z1, mask, mflags);
     };
 
+    static float casterTopY[64 * 64];
+    std::memset(casterTopY, 0, sizeof(casterTopY));
+
     /* Erect Pop-Up Card helper: stands crisp 1:1 Capcom pixel art upright at ~56 deg
      * from zAnchor (h0..h1 in GBA pixels along popDy/popDz) PLUS an invisible
      * perpendicular north-south shadow cross-fin (matFlags |= 512u) so trees & bushes
@@ -930,6 +939,9 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad) {
         const float x0 = x * 16.0f, x1 = x0 + 16.0f;
         const float yBot = hBot * popDy + 0.25f, zBot = zAnchor + hBot * popDz;
         const float yTop = hTop * popDy + 0.25f, zTop = zAnchor + hTop * popDz;
+        if (inRoom(x, y)) {
+            casterTopY[y * 64 + x] = std::max(casterTopY[y * 64 + x], yTop);
+        }
         const float c[4][3] = { { x0, yTop, zTop }, { x1, yTop, zTop }, { x0, yBot, zBot }, { x1, yBot, zBot } };
         EmitQuad(sD.map_verts, kMaxMapVerts, n, c, kNormPopUp, x0, y * 16.0f, x1, y * 16.0f + 16.0f,
                  ((mflags | 128u) << 4), topLayer ? 128u : 0u, topLayer ? tChar : bChar,
@@ -944,6 +956,39 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad) {
         EmitQuad(sD.map_verts, kMaxMapVerts, n, cf, kNormEast, x0, y * 16.0f, x1, y * 16.0f + 16.0f,
                  ((mflags | 128u | 512u) << 4), topLayer ? 128u : 0u, topLayer ? tChar : bChar,
                  (topLayer ? t8 : b8) | (mask << 8));
+    };
+
+    /* Grounded shadow-only volume for compact bushes/fences/props so every single
+     * bush & signpost casts a clean, continuous Pokemon-style shadow onto the grass
+     * WITHOUT self-shadowing or punching square height-map holes! */
+    auto bushShadowCore = [&](int x, int y, float coreH, float yBase = 2.0f, float shiftNW = 1.6f) {
+        const float xc = x * 16.0f + 8.0f - shiftNW;
+        const float zc = (y * 16.0f + 8.5f - shiftNW) * zScale;
+        const float hw = 5.4f;
+        const float hz = 5.4f * zScale;
+        const Uint32 shFlags = ((256u | 512u) << 4);
+        const float cEW[4][3] = { { xc - hw, coreH, zc }, { xc + hw, coreH, zc },
+                                  { xc - hw, yBase, zc }, { xc + hw, yBase, zc } };
+        EmitQuad(sD.map_verts, kMaxMapVerts, n, cEW, kNormSouth, 0, 0, 16, 16, shFlags, 0u, bChar, b8);
+        const float cNS[4][3] = { { xc, coreH, zc - hz }, { xc, coreH, zc + hz },
+                                  { xc, yBase, zc - hz }, { xc, yBase, zc + hz } };
+        EmitQuad(sD.map_verts, kMaxMapVerts, n, cNS, kNormEast, 0, 0, 16, 16, shFlags, 0u, bChar, b8);
+    };
+
+    /* Mirage-only vertical volumetric canopy proxy for big trees (strictly centered
+     * on the tree's tile footprint -> ZERO tilted overhang stripes on neighbor trees!). */
+    auto mirageTreeShadow = [&](int x, int y, float topY) {
+        if (inRoom(x, y)) {
+            casterTopY[y * 64 + x] = std::max(casterTopY[y * 64 + x], topY + 2.0f);
+        }
+        const float x0 = x * 16.0f + 1.5f, x1 = x * 16.0f + 14.5f;
+        const float z0 = (y * 16.0f + 1.5f) * zScale, z1 = (y * 16.0f + 14.5f) * zScale;
+        const float xc = x * 16.0f + 8.0f, zc = (y * 16.0f + 8.0f) * zScale;
+        const Uint32 shFlags = ((256u | 512u) << 4);
+        const float cEW[4][3] = { { x0, topY, zc }, { x1, topY, zc }, { x0, 2.5f, zc }, { x1, 2.5f, zc } };
+        EmitQuad(sD.map_verts, kMaxMapVerts, n, cEW, kNormSouth, 0, 0, 16, 16, shFlags, 0u, bChar, b8);
+        const float cNS[4][3] = { { xc, topY, z0 }, { xc, topY, z1 }, { xc, 2.5f, z0 }, { xc, 2.5f, z1 } };
+        EmitQuad(sD.map_verts, kMaxMapVerts, n, cNS, kNormEast, 0, 0, 16, 16, shFlags, 0u, bChar, b8);
     };
 
     auto wallV = [&](int x, int y, float zFace, float h0, float hh, Uint32 mask, Uint32 fill,
@@ -1136,8 +1181,11 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad) {
                 rn.topH = rn.face * rn.faceH;
                 rn.foot = (len > rn.face) ? (yt == 0 ? 0 : yt + rn.face) : yb;
             }
-            for (int r = yt; r <= yb; ++r) kind[r * 64 + x] = 2;
-            for (int b = rn.foot; b <= yb; ++b) hmap[b * 64 + x] = rn.topH;
+            for (int r = yt; r <= yb; ++r) {
+                kind[r * 64 + x] = 2;
+                hmap[r * 64 + x] = rn.topH;
+                casterTopY[r * 64 + x] = std::max(casterTopY[r * 64 + x], rn.topH);
+            }
             runs.push_back(rn);
         }
     }
@@ -1154,29 +1202,42 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad) {
             const float z0 = y * 16.0f * zScale;
             const float z1 = (y + 1) * 16.0f * zScale;
             if (kind[t] == 6) {
-                /* Outdoor Pop-Up Bush / Sign / Prop: ALWAYS clean walkable grass + erect 1:1
-                 * Pop-Up Card (NEVER extruded into a stacked Minecraft cube!). */
-                underlay(x, y);
-                const float zAnc = z1 - 1.5f * zScale;
-                if (Cover(x, y) == 2) {
-                    popUpCard(x, y, true, zAnc, 0.0f, 15.5f * heightScale, 0u, mf);
+                /* Outdoor Pop-Up Bush / Sign / Prop: in Mirage mode, cast a clean grounded
+                 * shadow core WITHOUT lifting VirtualHeightTex (zero bright square cutouts
+                 * when bushes/stumps sit inside a big tree shadow!). */
+                if (mirageMode) {
+                    const bool isFlatStump = DarkTile(x, y) && !Foliage(x, y);
+                    bushShadowCore(x, y, (isFlatStump ? 4.5f : 11.5f) * heightScale, 2.2f, 1.8f);
                 } else {
-                    Uint32 bm = bushSilhouette(x, y);
-                    if (bm == 0u) bm = silhouette(x, y, 28);
-                    if (bm == 0u) {
-                        if (roundedBushFallbackSlot == 0u && sD.prop_count < kMaxProps) {
-                            roundedBushFallbackSlot = BuildRoundedBushMask(sD.prop_count++);
+                    underlay(x, y);
+                    const float zAnc = z1 - 1.5f * zScale;
+                    if (Cover(x, y) == 2) {
+                        popUpCard(x, y, true, zAnc, 0.0f, 15.5f * heightScale, 0u, mf);
+                    } else {
+                        Uint32 bm = bushSilhouette(x, y);
+                        if (bm == 0u) bm = silhouette(x, y, 28);
+                        if (bm == 0u) {
+                            if (roundedBushFallbackSlot == 0u && sD.prop_count < kMaxProps) {
+                                roundedBushFallbackSlot = BuildRoundedBushMask(sD.prop_count++);
+                            }
+                            bm = roundedBushFallbackSlot;
                         }
-                        bm = roundedBushFallbackSlot;
+                        popUpCard(x, y, false, zAnc, 0.0f, 15.5f * heightScale, bm, mf);
+                        if (Cover(x, y) == 1) {
+                            popUpCard(x, y, true, zAnc + 0.04f, 0.0f, 15.5f * heightScale, 0u, mf);
+                        }
                     }
-                    popUpCard(x, y, false, zAnc, 0.0f, 15.5f * heightScale, bm, mf);
-                    if (Cover(x, y) == 1) {
-                        popUpCard(x, y, true, zAnc + 0.04f, 0.0f, 15.5f * heightScale, 0u, mf);
-                    }
+                    bushShadowCore(x, y, 13.5f * heightScale);
                 }
             } else if (kind[t] == 1) {
-                underlay(x, y);
-                popUpCard(x, y, false, z1 - 2.0f * zScale, 0.0f, 15.0f * heightScale, propSlot[t], mf);
+                if (mirageMode) {
+                    const bool isFlatStump = DarkTile(x, y) && !Foliage(x, y);
+                    bushShadowCore(x, y, (isFlatStump ? 4.5f : 11.5f) * heightScale, 2.2f, 1.8f);
+                } else {
+                    underlay(x, y);
+                    popUpCard(x, y, false, z1 - 2.0f * zScale, 0.0f, 15.0f * heightScale, propSlot[t], mf);
+                    bushShadowCore(x, y, 13.5f * heightScale);
+                }
             } else if (kind[t] == 3) {
                 /* Dark GBA trunk-shadow tile under pine trees: draw ONLY seamless grass!
                  * Real 3D Shadow Map casts the true soft diagonal tree shadow here! */
@@ -1248,6 +1309,14 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad) {
          * Seamless grass underlay + 2D-unified upright 1:1 Capcom tree silhouettes ->
          * ZERO flat pancakes, ZERO horizontal cracks, ZERO black holes, REAL 3D shadows! */
         if (rn.foliageCanopy) {
+            if (mirageMode) {
+                for (int r = yt; r <= yb; ++r) {
+                    if (Cover(x, r) > 0 || !DarkTile(x, r)) {
+                        mirageTreeShadow(x, r, 25.0f * heightScale);
+                    }
+                }
+                continue;
+            }
             for (int r = yt; r <= yb; ++r) {
                 underlay(x, r);
                 const int sb = std::max(r, treeSegBot[r * 64 + x]);
@@ -1261,6 +1330,18 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad) {
                     if (m == 0u) m = silhouette(x, r, 40);
                     popUpCard(x, r, false, zAnchor, hBot, hTop, m, 64u);
                 }
+            }
+            continue;
+        }
+
+        /* In Mirage mode, prevent south-facing outdoor cliff drops (walkable plateau grass
+         * directly north of the brown cliff wall) from sticking up like freestanding walls
+         * and casting a rectangular shadow box backward onto the flower plateau above them! */
+        if (mirageMode && outdoors && !rn.lowBlock && Cover(x, yb) == 0 &&
+            (isWalkableLand(x, yt - 1) || isWalkableLand(x, yt - 2))) {
+            for (int r = yt; r <= yb; ++r) {
+                casterTopY[r * 64 + x] = 0.0f;
+                hmap[r * 64 + x] = 0.0f;
             }
             continue;
         }
@@ -1350,88 +1431,67 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad) {
                     flatL(true, x, x, y, -kBelow, y * 16.0f * zScale - kBelow, (y + 1) * 16.0f * zScale - kBelow, 0, 0u);
     }
 
-    /* Outdoor horizon extension margin (prevents black void around room edges). */
+    /* Outdoor horizon extension margin (prevents black void around room edges;
+     * matFlags |= 32u suppresses phantom shadow casting from extrapolated border tiles). */
     const int margin = outdoors ? 20 : 0;
     for (int y = -margin; y < H + margin; ++y) {
         for (int x = -margin; x < W + margin; ++x) {
             if (inRoom(x, y)) continue;
             const int ex = std::clamp(x, 0, W - 1), ey = std::clamp(y, 0, H - 1);
             const float h = hAt(ex, ey);
-            const Uint32 mf = TileMatFlags(ey * 64 + ex);
+            const Uint32 mf = TileMatFlags(ey * 64 + ex) | 32u;
             flatL(false, x, ex, ey, h, y * 16.0f * zScale, (y + 1) * 16.0f * zScale, 0, mf);
-            if (Cover(ex, ey)) flatL(true, x, ex, ey, h + 0.04f, y * 16.0f * zScale, (y + 1) * 16.0f * zScale, 0, 0u);
+            if (Cover(ex, ey)) flatL(true, x, ex, ey, h + 0.04f, y * 16.0f * zScale, (y + 1) * 16.0f * zScale, 0, 32u);
         }
     }
 
-    /* Build smooth 128x128 VirtualHeightTex for Diorama Mirage mode:
-     * Ground = 0 (receives full long 3D shadows), bushes/props = ~14.5px,
-     * houses/walls = hmap, pine/broadleaf trees = ~28px. Two passes of 3x3
-     * blur + LINEAR GPU sampling guarantee zero 16px grid steps! */
-    const float maxH = std::max(32.0f, 36.0f * heightScale);
-    sD.max_virtual_height = maxH;
-    static float rawHf[128 * 128], tmpHf[128 * 128];
-    for (int hy = 0; hy < 128; ++hy) {
-        const int ty = std::clamp((hy * H) / 128, 0, std::max(0, H - 1));
-        for (int hx = 0; hx < 128; ++hx) {
-            const int tx = std::clamp((hx * W) / 128, 0, std::max(0, W - 1));
+    /* Build smooth 256x256 VirtualHeightTex for Diorama Mirage mode ONLY for tall
+     * canopies, houses & walls (>= 18px) — short props/bushes/stumps stay strictly 0.0
+     * so big tree shadows flow continuously without bright 16x16 square cutouts!
+     * Two passes of soft blur eliminate any straight 16x16 tile seams! */
+    float actualMaxH = std::max(40.0f, 44.0f * heightScale);
+    for (int y = 0; y < H; ++y) {
+        for (int x = 0; x < W; ++x) {
+            const int t = y * 64 + x;
+            float vh = casterTopY[t];
+            if (kind[t] == 2) vh = std::max(vh, hmap[t]);
+            if (vh > actualMaxH) actualMaxH = vh;
+        }
+    }
+    sD.max_virtual_height = actualMaxH;
+
+    static float rawHf[256 * 256], tmpHf[256 * 256];
+    for (int hy = 0; hy < 256; ++hy) {
+        const int ty = std::clamp((hy * H) / 256, 0, std::max(0, H - 1));
+        for (int hx = 0; hx < 256; ++hx) {
+            const int tx = std::clamp((hx * W) / 256, 0, std::max(0, W - 1));
             const int t = ty * 64 + tx;
-            float vh = 0.0f;
-            if (kind[t] == 2 || kind[t] == 4) {
-                vh = hmap[t];
-            } else if (kind[t] == 5) {
-                vh = 28.0f * heightScale;
-            } else if (kind[t] == 6 || kind[t] == 1) {
-                vh = 14.5f * heightScale;
+            float vh = casterTopY[t];
+            if (kind[t] == 2) {
+                vh = std::max(vh, hmap[t]);
             } else if (kind[t] == 0 && Cover(tx, ty) > 0 && outdoors && Foliage(tx, ty)) {
-                vh = 24.0f * heightScale;
+                vh = std::max(vh, 24.0f * heightScale);
             }
-            rawHf[hy * 128 + hx] = std::clamp(vh / maxH, 0.0f, 1.0f);
+            /* Only tall canopies & buildings lift receiver height; short props/stumps stay 0! */
+            if (vh < 16.0f * heightScale) vh = 0.0f;
+            rawHf[hy * 256 + hx] = std::clamp(vh / actualMaxH, 0.0f, 1.0f);
         }
     }
+    /* Two smooth passes strictly within elevated footprints + soft feather -> zero seams! */
     for (int pass = 0; pass < 2; ++pass) {
-        for (int y = 0; y < 128; ++y) {
-            const float* row = &rawHf[y * 128];
-            float* dstRow = &tmpHf[y * 128];
-            dstRow[0] = (row[0] * 3.0f + row[1]) * 0.25f;
-#if defined(__ARM_NEON) || defined(__aarch64__)
-            const float32x4_t vTwo = vdupq_n_f32(2.0f);
-            const float32x4_t vQtr = vdupq_n_f32(0.25f);
-            int x = 1;
-            for (; x + 4 <= 127; x += 4) {
-                const float32x4_t l = vld1q_f32(&row[x - 1]);
-                const float32x4_t c = vld1q_f32(&row[x]);
-                const float32x4_t r = vld1q_f32(&row[x + 1]);
-                const float32x4_t s = vmulq_f32(vaddq_f32(vaddq_f32(l, r), vmulq_f32(c, vTwo)), vQtr);
-                vst1q_f32(&dstRow[x], s);
+        for (int y = 0; y < 256; ++y) {
+            const int ym = std::max(0, y - 1), yp = std::min(255, y + 1);
+            for (int x = 0; x < 256; ++x) {
+                const int xm = std::max(0, x - 1), xp = std::min(255, x + 1);
+                const float c = rawHf[y * 256 + x];
+                const float avg = (c * 4.0f + rawHf[y * 256 + xm] + rawHf[y * 256 + xp] +
+                                   rawHf[ym * 256 + x] + rawHf[yp * 256 + x]) * 0.125f;
+                tmpHf[y * 256 + x] = (c > 0.01f) ? std::max(c, avg) : avg * 0.45f;
             }
-            for (; x < 127; ++x) dstRow[x] = (row[x - 1] + row[x] * 2.0f + row[x + 1]) * 0.25f;
-#else
-            for (int x = 1; x < 127; ++x) dstRow[x] = (row[x - 1] + row[x] * 2.0f + row[x + 1]) * 0.25f;
-#endif
-            dstRow[127] = (row[126] + row[127] * 3.0f) * 0.25f;
         }
-        for (int y = 0; y < 128; ++y) {
-            const int ym = std::max(0, y - 1), yp = std::min(127, y + 1);
-            const float* rU = &tmpHf[ym * 128];
-            const float* rC = &tmpHf[y * 128];
-            const float* rD = &tmpHf[yp * 128];
-            float* dstRow = &rawHf[y * 128];
-#if defined(__ARM_NEON) || defined(__aarch64__)
-            const float32x4_t vTwo = vdupq_n_f32(2.0f);
-            const float32x4_t vQtr = vdupq_n_f32(0.25f);
-            for (int x = 0; x < 128; x += 4) {
-                const float32x4_t u = vld1q_f32(&rU[x]);
-                const float32x4_t c = vld1q_f32(&rC[x]);
-                const float32x4_t d = vld1q_f32(&rD[x]);
-                const float32x4_t s = vmulq_f32(vaddq_f32(vaddq_f32(u, d), vmulq_f32(c, vTwo)), vQtr);
-                vst1q_f32(&dstRow[x], s);
-            }
-#else
-            for (int x = 0; x < 128; ++x) dstRow[x] = (rU[x] + rC[x] * 2.0f + rD[x]) * 0.25f;
-#endif
-        }
+        std::memcpy(rawHf, tmpHf, sizeof(rawHf));
     }
-    for (int i = 0; i < 128 * 128; ++i) {
+    for (int i = 0; i < 256 * 256; ++i) {
         sD.height_pixels[i] = (Uint8)std::clamp((int)(rawHf[i] * 255.0f + 0.5f), 0, 255);
     }
 
@@ -1708,7 +1768,7 @@ bool EnsureInit(const Hd2dDioramaSharedGpu& sh) {
     sD.pal_tex = MakeTex(dev, 512, 1, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, samp);
     sD.bgaux_tex = MakeTex(dev, MODE1_GBA_WIDTH, 480, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, samp);
     sD.mask_tex = MakeTex(dev, 256, 256, SDL_GPU_TEXTUREFORMAT_R8_UNORM, samp);
-    sD.height_tex = MakeTex(dev, 128, 128, SDL_GPU_TEXTUREFORMAT_R8_UNORM, samp);
+    sD.height_tex = MakeTex(dev, 256, 256, SDL_GPU_TEXTUREFORMAT_R8_UNORM, samp);
 
     {
         SDL_GPUBufferCreateInfo bci{};
@@ -1905,7 +1965,8 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
 
     /* 1. Rebuild static room mesh + smooth VirtualHeightTex when room or pitch changes. */
     const Uint64 key = ComputeMapKey();
-    bool mapDirty = (key != sD.map_key) || (std::fabs(hScale - sD.last_height_scale) > 0.005f) ||
+    bool mapDirty = (key != sD.map_key) || (mirageMode != sD.last_mirage_mode) ||
+                    (std::fabs(hScale - sD.last_height_scale) > 0.005f) ||
                     (std::fabs(zScale - sD.last_z_scale) > 0.002f) ||
                     (std::fabs(pitchRad - sD.last_pitch_rad) > 0.002f);
     if (key != sD.map_key) {
@@ -1914,8 +1975,9 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         mapDirty = true;
     }
     if (mapDirty) {
-        BuildDioramaMap(hScale, zScale, pitchRad);
+        BuildDioramaMap(hScale, zScale, pitchRad, mirageMode);
         sD.map_key = key;
+        sD.last_mirage_mode = mirageMode;
         sD.last_height_scale = hScale;
         sD.last_z_scale = zScale;
         sD.last_pitch_rad = pitchRad;
@@ -2125,9 +2187,9 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
             SDL_GPUTextureTransferInfo hsrc{};
             hsrc.transfer_buffer = sD.xfer_map;
             hsrc.offset = (Uint32)(sizeof(sD.map_verts) + sizeof(sD.mask_pixels));
-            hsrc.pixels_per_row = 128; hsrc.rows_per_layer = 128;
+            hsrc.pixels_per_row = 256; hsrc.rows_per_layer = 256;
             SDL_GPUTextureRegion hdst{};
-            hdst.texture = sD.height_tex; hdst.w = 128; hdst.h = 128; hdst.d = 1;
+            hdst.texture = sD.height_tex; hdst.w = 256; hdst.h = 256; hdst.d = 1;
             SDL_UploadToGPUTexture(cp, &hsrc, &hdst, false);
         }
     }
@@ -2154,27 +2216,28 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     const Mat4 camMvp = Mul(Perspective(fovRad, (float)sD.scene_w / (float)std::max(1, sD.scene_h), 40.0f, 4000.0f),
                             LookAt(eye, target3, upYAxis));
 
-    /* Snap light frustum center to shadow-map texel grid to eliminate shadow edge shimmer! */
-    constexpr float kShadowHalfExtent = 280.0f;
+    /* Dynamic full-widescreen shadow frustum + true world-origin texel snapping:
+     * Always covers 100% of visible 384x160 tilted viewport + 84px caster overhang
+     * at ANY sun azimuth so shadows NEVER cut off at screen/map edges or shimmer! */
+    const float visHalfX = (mirageMode ? (float)log_w : (float)viewW) * 0.5f * topWidthRatio + 84.0f;
+    const float visHalfZ = 80.0f * zScale * topWidthRatio + 84.0f;
+    const float shadowHalfExtent = std::max(320.0f, std::sqrt(visHalfX * visHalfX + visHalfZ * visHalfZ) * 0.96f);
     const float lightEyeRaw[3] = {
-        target3[0] + sunDir[0] * 420.0f,
-        target3[1] + sunDir[1] * 420.0f,
-        target3[2] + sunDir[2] * 420.0f,
+        target3[0] + sunDir[0] * 560.0f,
+        target3[1] + sunDir[1] * 560.0f,
+        target3[2] + sunDir[2] * 560.0f,
     };
     const Mat4 lightViewRaw = LookAt(lightEyeRaw, target3, upYAxis);
-    const float texelWorld = (2.0f * kShadowHalfExtent) / (float)sD.shadow_size;
-    float lx = lightViewRaw.m[0] * target3[0] + lightViewRaw.m[4] * target3[1] + lightViewRaw.m[8] * target3[2] +
-               lightViewRaw.m[12];
-    float ly = lightViewRaw.m[1] * target3[0] + lightViewRaw.m[5] * target3[1] + lightViewRaw.m[9] * target3[2] +
-               lightViewRaw.m[13];
-    const float snapDx = std::floor(lx / texelWorld) * texelWorld - lx;
-    const float snapDy = std::floor(ly / texelWorld) * texelWorld - ly;
+    const float texelWorld = (2.0f * shadowHalfExtent) / (float)sD.shadow_size;
+    /* Snap world origin (0,0,0) in light view space (m[12], m[13]) to texel grid. */
+    const float snapDx = std::floor(lightViewRaw.m[12] / texelWorld) * texelWorld - lightViewRaw.m[12];
+    const float snapDy = std::floor(lightViewRaw.m[13] / texelWorld) * texelWorld - lightViewRaw.m[13];
     Mat4 lightView = lightViewRaw;
     lightView.m[12] += snapDx;
     lightView.m[13] += snapDy;
 
-    const Mat4 lightMvp = Mul(OrthoLight(-kShadowHalfExtent, kShadowHalfExtent, -kShadowHalfExtent, kShadowHalfExtent,
-                                         20.0f, 1000.0f),
+    const Mat4 lightMvp = Mul(OrthoLight(-shadowHalfExtent, shadowHalfExtent, -shadowHalfExtent, shadowHalfExtent,
+                                         20.0f, 1300.0f),
                               lightView);
 
     /* =========================================================================
@@ -2238,26 +2301,39 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         mu.sunDirAndShadow[3] = cfg->diorama_shadow_strength * biomeShadowMul;
 
         if (isOutdoor && !world->is_twilight_area) {
-            /* Bright airy sunlit daylight x cool slate-blue cast shadows (Pokemon reference). */
-            mu.sunColorAndSoft[0] = 0.56f * ambMul;
-            mu.sunColorAndSoft[1] = 0.53f * ambMul;
-            mu.sunColorAndSoft[2] = 0.46f * ambMul;
-            mu.ambientAndBiome[0] = world->ambient_rgb[0] * 0.90f * ambMul;
-            mu.ambientAndBiome[1] = world->ambient_rgb[1] * 0.92f * ambMul;
-            mu.ambientAndBiome[2] = world->ambient_rgb[2] * 0.96f * ambMul;
-            mu.shadowTintAndAO[0] = 0.42f;
-            mu.shadowTintAndAO[1] = 0.52f;
-            mu.shadowTintAndAO[2] = 0.74f;
+            /* Pokemon-calibrated neutral crisp daylight (ZERO banana-yellow blowout!)
+             * Sunlit sum ~1.06 neutral-airy white-cream; cast shadows crisp cool slate-blue! */
+            mu.sunColorAndSoft[0] = 0.42f * ambMul;
+            mu.sunColorAndSoft[1] = 0.42f * ambMul;
+            mu.sunColorAndSoft[2] = 0.40f * ambMul;
+            mu.ambientAndBiome[0] = 0.63f * ambMul;
+            mu.ambientAndBiome[1] = 0.66f * ambMul;
+            mu.ambientAndBiome[2] = 0.72f * ambMul;
+            mu.shadowTintAndAO[0] = 0.56f;
+            mu.shadowTintAndAO[1] = 0.64f;
+            mu.shadowTintAndAO[2] = 0.84f;
+        } else if (world->biome == HD2D_BIOME_INTERIOR) {
+            /* Warm, cozy, 100% readable interiors (never murky or crushed dark). */
+            mu.sunColorAndSoft[0] = 0.28f * ambMul;
+            mu.sunColorAndSoft[1] = 0.25f * ambMul;
+            mu.sunColorAndSoft[2] = 0.20f * ambMul;
+            mu.ambientAndBiome[0] = 0.68f * ambMul;
+            mu.ambientAndBiome[1] = 0.64f * ambMul;
+            mu.ambientAndBiome[2] = 0.60f * ambMul;
+            mu.shadowTintAndAO[0] = 0.64f;
+            mu.shadowTintAndAO[1] = 0.66f;
+            mu.shadowTintAndAO[2] = 0.78f;
         } else {
-            mu.sunColorAndSoft[0] = world->sun_rgb[0] * 1.25f * ambMul;
-            mu.sunColorAndSoft[1] = world->sun_rgb[1] * 1.25f * ambMul;
-            mu.sunColorAndSoft[2] = world->sun_rgb[2] * 1.25f * ambMul;
-            mu.ambientAndBiome[0] = world->ambient_rgb[0] * ambMul;
-            mu.ambientAndBiome[1] = world->ambient_rgb[1] * ambMul;
-            mu.ambientAndBiome[2] = world->ambient_rgb[2] * ambMul;
-            mu.shadowTintAndAO[0] = world->shadow_tint[0];
-            mu.shadowTintAndAO[1] = world->shadow_tint[1];
-            mu.shadowTintAndAO[2] = world->shadow_tint[2];
+            /* Atmospheric Dungeons / Caves / Lava / Twilight: readable cool ambience + vivid torches. */
+            mu.sunColorAndSoft[0] = std::max(0.22f, world->sun_rgb[0] * 1.15f) * ambMul;
+            mu.sunColorAndSoft[1] = std::max(0.22f, world->sun_rgb[1] * 1.15f) * ambMul;
+            mu.sunColorAndSoft[2] = std::max(0.24f, world->sun_rgb[2] * 1.15f) * ambMul;
+            mu.ambientAndBiome[0] = std::max(0.46f, world->ambient_rgb[0] * 1.18f) * ambMul;
+            mu.ambientAndBiome[1] = std::max(0.46f, world->ambient_rgb[1] * 1.18f) * ambMul;
+            mu.ambientAndBiome[2] = std::max(0.50f, world->ambient_rgb[2] * 1.18f) * ambMul;
+            mu.shadowTintAndAO[0] = std::max(0.54f, world->shadow_tint[0]);
+            mu.shadowTintAndAO[1] = std::max(0.56f, world->shadow_tint[1]);
+            mu.shadowTintAndAO[2] = std::max(0.66f, world->shadow_tint[2]);
         }
         mu.sunColorAndSoft[3] = cfg->diorama_shadow_softness;
         mu.ambientAndBiome[3] = (float)world->biome;
@@ -2303,10 +2379,16 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         mu.extraFlags[2] = cfg->color_grading;
         mu.extraFlags[3] = 0.0f;
 
-        /* Strictly open-sky Overworld / Forest / Lake Hylia cloud shadows & sun shafts.
-         * Indoors, Deepwood Shrine, Cave of Flames & twilight areas = 0.0 EXACTLY! */
-        const bool isOpenSky = ((gArea.areaMetadata & AR_IS_OVERWORLD) != 0) && isOutdoor && !world->is_twilight_area;
-        const float presetAtmMul = (cfg->preset == HD2D_PRESET_LOW) ? 0.88f : 1.0f;
+        /* Continuous open-sky clouds across ALL open-air outdoor areas (including Castle
+         * Garden, Minish Village & Shrine exterior so clouds never cut off on outdoor borders!).
+         * Indoors, Caves, Dungeons & Twilight stay strictly 0.0. */
+        const bool isOpenSkyArea =
+            ((gArea.areaMetadata & AR_IS_OVERWORLD) != 0) ||
+            (world->area_id == AREA_MINISH_VILLAGE) ||
+            (world->area_id == AREA_CASTLE_GARDEN) ||
+            (world->area_id == AREA_DEEPWOOD_SHRINE_ENTRY);
+        const bool isOpenSky = isOpenSkyArea && isOutdoor && !world->is_twilight_area;
+        const float presetAtmMul = (cfg->preset == HD2D_PRESET_LOW) ? 0.90f : 1.0f;
         const bool atmOn = cfg->atmosphere_enabled && isOpenSky;
         mu.cloudAndRays[0] = atmOn ? (cfg->cloud_shadow_strength * presetAtmMul) : 0.0f;
         mu.cloudAndRays[1] = cfg->cloud_scale;
@@ -2499,8 +2581,8 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     {
         const bool sunnyBiome = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
         BloomPreUbo bp{};
-        bp.threshKneeTexel[0] = sunnyBiome ? (mirageMode ? 0.82f : 0.88f) : world->bloom_threshold;
-        bp.threshKneeTexel[1] = sunnyBiome ? (mirageMode ? 0.22f : 0.28f) : world->bloom_knee;
+        bp.threshKneeTexel[0] = sunnyBiome ? (mirageMode ? 0.98f : 0.96f) : world->bloom_threshold;
+        bp.threshKneeTexel[1] = sunnyBiome ? (mirageMode ? 0.16f : 0.20f) : world->bloom_knee;
         bp.threshKneeTexel[2] = 1.0f / (float)sD.scene_w;
         bp.threshKneeTexel[3] = 1.0f / (float)sD.scene_h;
 
@@ -2645,7 +2727,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         const bool sunnyBiomeComp = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
         cu.postParams[0] = runDof ? cfg->diorama_dof_strength : 0.0f;
         cu.postParams[1] =
-            cfg->bloom_enabled ? (cfg->diorama_sun_bloom * (sunnyBiomeComp ? 1.0f : 0.56f)) : 0.0f;
+            cfg->bloom_enabled ? (cfg->diorama_sun_bloom * (sunnyBiomeComp ? 0.45f : 0.48f)) : 0.0f;
         cu.postParams[2] = cfg->color_grading;
         cu.postParams[3] = world->vignette_strength * cfg->vignette_intensity * 0.75f;
         cu.splitAndState[0] = cfg->split_screen ? 1.0f : 0.0f;

@@ -266,7 +266,8 @@ void main() {
     }
 
     bool isolate_hud = (mrt.mrtFlags.x != 0u);
-    bool suppress_dark_veil = (mrt.mrtFlags.y != 0u);
+    bool suppress_dark_veil = (mrt.mrtFlags.y & 1u) != 0u;
+    bool suppress_gba_clouds = (mrt.mrtFlags.y & 2u) != 0u;
     bool affine = (params.geom.w != 0);
     uint line_dispcnt = affine ? params.misc.x : io_u16(line, IO_DISPCNT);
     uint backdrop = bgpal_u16(0);
@@ -380,11 +381,17 @@ void main() {
     /* ---- Targets 0 & 1: WorldColor + WorldMeta ---- */
     uint bldcnt = io_u16(line, IO_BLDCNT);
     int effect = int((bldcnt >> 6u) & 3u);
+    int eva = int(io_u16(line, IO_BLDALPHA) & 0x1Fu); if (eva > 16) eva = 16;
+    int evb = int((io_u16(line, IO_BLDALPHA) >> 8u) & 0x1Fu); if (evb > 16) evb = 16;
+    int evy = int(io_u16(line, IO_BLDY) & 0x1Fu); if (evy > 16) evy = 16;
 
-    /* Optionally suppress LightManager's dark BG3 alpha veil in dark rooms so
-     * HD-2D's dynamic shadows and lantern light drive the room darkness cleanly. */
+    /* Optionally suppress LightManager's dark BG3 alpha veil in dark rooms, AND
+     * suppress Capcom's pixelated GBA BG3 cloud-shadow blobs in open-sky Overworld
+     * so our silky-smooth high-res GPU Pokemon-style clouds render cleanly instead! */
     bool skip_bg3_dark_veil = suppress_dark_veil && bg_on[3] && (bg_pri[3] == 0) &&
                               (effect == 1) && is_first_target(bldcnt, 3);
+    bool skip_bg3_gba_cloud = suppress_gba_clouds && bg_on[3] && (bg_pri[3] <= 1) &&
+                              (effect == 1) && is_first_target(bldcnt, 3) && (eva < 14);
 
     int order[4] = int[4](0, 1, 2, 3);
     for (int i = 1; i < 4; ++i) {
@@ -418,7 +425,7 @@ void main() {
         if (isolate_hud && bg == 0) {
             continue; /* BG0 routed exclusively to HudColor during gameplay */
         }
-        if (skip_bg3_dark_veil && bg == 3) {
+        if ((skip_bg3_dark_veil || skip_bg3_gba_cloud) && bg == 3) {
             continue;
         }
         if (!bg_on[bg] || !vis_bg[bg] || !bg_op[bg]) {
@@ -432,9 +439,6 @@ void main() {
         else { bot_col = w_obj_col; bot_layer = 4; found_bottom = true; }
     }
 
-    int eva = int(io_u16(line, IO_BLDALPHA) & 0x1Fu); if (eva > 16) eva = 16;
-    int evb = int((io_u16(line, IO_BLDALPHA) >> 8u) & 0x1Fu); if (evb > 16) evb = 16;
-    int evy = int(io_u16(line, IO_BLDY) & 0x1Fu); if (evy > 16) evy = 16;
     uint out_col = top_col;
     if (allow_sfx) {
         if (top_layer == 4 && w_obj_semi) {

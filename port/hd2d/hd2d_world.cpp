@@ -1008,43 +1008,43 @@ extern "C" void Hd2d_World_Collect(Hd2dWorldSnapshot* out, int frame_width, int 
             break;
 
         case HD2D_BIOME_INTERIOR:
-            tgtAmb[0] = 0.54f; tgtAmb[1] = 0.50f; tgtAmb[2] = 0.50f;
+            tgtAmb[0] = 0.66f; tgtAmb[1] = 0.62f; tgtAmb[2] = 0.58f;
             tgtSunDir[0] = -0.36f; tgtSunDir[1] = -0.58f; tgtSunDir[2] = 0.73f;
-            tgtSun[0] = 0.22f; tgtSun[1] = 0.19f; tgtSun[2] = 0.14f;
-            tgtShadow[0] = 0.42f; tgtShadow[1] = 0.44f; tgtShadow[2] = 0.58f;
-            tgtVignette = 0.16f;
-            tgtBloomThresh = 0.88f; tgtBloomKnee = 0.26f;
-            tgtGodRays = 0.18f;
-            tgtFogOp = 0.05f;
+            tgtSun[0] = 0.26f; tgtSun[1] = 0.23f; tgtSun[2] = 0.18f;
+            tgtShadow[0] = 0.58f; tgtShadow[1] = 0.60f; tgtShadow[2] = 0.72f;
+            tgtVignette = 0.12f;
+            tgtBloomThresh = 0.92f; tgtBloomKnee = 0.24f;
+            tgtGodRays = 0.12f;
+            tgtFogOp = 0.04f;
             tgtFogRgb[0] = 0.82f; tgtFogRgb[1] = 0.76f; tgtFogRgb[2] = 0.68f;
-            tgtCastShad = 0.32f;
+            tgtCastShad = 0.30f;
             tgtMicro = 0.050f;
-            tgtAo = 0.42f;
+            tgtAo = 0.36f;
             break;
 
         case HD2D_BIOME_LAVA:
-            tgtAmb[0] = 0.46f; tgtAmb[1] = 0.32f; tgtAmb[2] = 0.28f;
+            tgtAmb[0] = 0.56f; tgtAmb[1] = 0.42f; tgtAmb[2] = 0.38f;
             tgtSunDir[0] = -0.18f; tgtSunDir[1] = -0.62f; tgtSunDir[2] = 0.76f;
-            tgtSun[0] = 0.24f; tgtSun[1] = 0.14f; tgtSun[2] = 0.10f;
-            tgtShadow[0] = 0.38f; tgtShadow[1] = 0.22f; tgtShadow[2] = 0.26f;
-            tgtVignette = 0.28f;
-            tgtBloomThresh = 0.78f; tgtBloomKnee = 0.30f;
+            tgtSun[0] = 0.26f; tgtSun[1] = 0.18f; tgtSun[2] = 0.14f;
+            tgtShadow[0] = 0.48f; tgtShadow[1] = 0.34f; tgtShadow[2] = 0.38f;
+            tgtVignette = 0.20f;
+            tgtBloomThresh = 0.84f; tgtBloomKnee = 0.28f;
             tgtGodRays = 0.05f;
-            tgtFogOp = 0.14f;
+            tgtFogOp = 0.10f;
             tgtFogRgb[0] = 0.72f; tgtFogRgb[1] = 0.30f; tgtFogRgb[2] = 0.16f;
-            tgtCastShad = 0.38f;
-            tgtMicro = 0.080f;
-            tgtAo = 0.46f;
+            tgtCastShad = 0.34f;
+            tgtMicro = 0.075f;
+            tgtAo = 0.40f;
             break;
 
         case HD2D_BIOME_DUNGEON:
         default:
-            tgtAmb[0] = 0.36f; tgtAmb[1] = 0.40f; tgtAmb[2] = 0.50f;
+            tgtAmb[0] = 0.48f; tgtAmb[1] = 0.52f; tgtAmb[2] = 0.62f;
             tgtSunDir[0] = -0.20f; tgtSunDir[1] = -0.65f; tgtSunDir[2] = 0.73f;
-            tgtSun[0] = 0.13f; tgtSun[1] = 0.15f; tgtSun[2] = 0.21f;
-            tgtShadow[0] = 0.28f; tgtShadow[1] = 0.34f; tgtShadow[2] = 0.54f;
-            tgtVignette = 0.26f;
-            tgtBloomThresh = 0.82f; tgtBloomKnee = 0.28f;
+            tgtSun[0] = 0.20f; tgtSun[1] = 0.22f; tgtSun[2] = 0.28f;
+            tgtShadow[0] = 0.44f; tgtShadow[1] = 0.50f; tgtShadow[2] = 0.66f;
+            tgtVignette = 0.18f;
+            tgtBloomThresh = 0.88f; tgtBloomKnee = 0.26f;
             tgtGodRays = 0.06f;
             tgtFogOp = 0.16f;
             tgtFogRgb[0] = 0.34f; tgtFogRgb[1] = 0.44f; tgtFogRgb[2] = 0.66f;
