@@ -1,0 +1,31 @@
+#version 450
+/*
+ * hd2d_bloom_up.frag — Pass 4c: Dual-Kawase 8-tap Tent Upsample + Combine.
+ */
+
+layout(set = 2, binding = 0) uniform sampler2D uLower;  /* smaller mip being upsampled */
+layout(set = 2, binding = 1) uniform sampler2D uHigher; /* target-res mip to accumulate with */
+
+layout(set = 3, binding = 0, std140) uniform KawaseUpParams {
+    vec4 halfPixelAndWeight; /* xy = 0.5 / lowerSize, z = offset, w = higherBlendWeight */
+} params;
+
+layout(location = 0) in vec2 vTexCoord;
+layout(location = 0) out vec4 oColor;
+
+void main() {
+    vec2 hp = params.halfPixelAndWeight.xy * params.halfPixelAndWeight.z;
+
+    vec3 sum = texture(uLower, vTexCoord + vec2(-hp.x * 2.0, 0.0)).rgb;
+    sum += texture(uLower, vTexCoord + vec2(-hp.x,  hp.y)).rgb * 2.0;
+    sum += texture(uLower, vTexCoord + vec2(  0.0,  hp.y * 2.0)).rgb;
+    sum += texture(uLower, vTexCoord + vec2( hp.x,  hp.y)).rgb * 2.0;
+    sum += texture(uLower, vTexCoord + vec2( hp.x * 2.0, 0.0)).rgb;
+    sum += texture(uLower, vTexCoord + vec2( hp.x, -hp.y)).rgb * 2.0;
+    sum += texture(uLower, vTexCoord + vec2(  0.0, -hp.y * 2.0)).rgb;
+    sum += texture(uLower, vTexCoord + vec2(-hp.x, -hp.y)).rgb * 2.0;
+
+    vec3 up = sum * (1.0 / 12.0);
+    vec3 hi = texture(uHigher, vTexCoord).rgb;
+    oColor = vec4(up + hi * params.halfPixelAndWeight.w, 1.0);
+}

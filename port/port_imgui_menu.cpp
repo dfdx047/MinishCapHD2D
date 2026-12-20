@@ -23,6 +23,7 @@
 
 #include <SDL3/SDL.h>
 #include "port_imgui_menu.h"
+#include "hd2d/port_hd2d.h"
 #include <imgui.h>
 
 /* .glslp runtime hooks (port_glslp_runtime.cpp). File-scope so the F8
@@ -649,6 +650,10 @@ static void DrawRibbon(void) {
                 DrawRibbonDisplayTab();
                 ImGui::EndTabItem();
             }
+            if (ImGui::BeginTabItem("HD-2D")) {
+                Port_HD2D_DrawImGui();
+                ImGui::EndTabItem();
+            }
             if (ImGui::BeginTabItem("Saves")) {
                 DrawRibbonSavesTab();
                 ImGui::EndTabItem();
@@ -1254,6 +1259,9 @@ static void DrawRandoFileMenuModal(void) {
         if (ImGui::CollapsingHeader("Display & Video")) {
             DrawRibbonDisplayTab();
         }
+        if (ImGui::CollapsingHeader("HD-2D Remaster")) {
+            Port_HD2D_DrawImGui();
+        }
         if (ImGui::CollapsingHeader("Audio & Sound")) {
             DrawRibbonAudioTab();
         }
@@ -1344,7 +1352,7 @@ extern "C" bool Port_ImGui_Render(void) {
     ImGui::NewFrame();
 
     if (!Port_Config_GetConsoleParity() && !Port_PPU_HasPresentationFilter() &&
-        !Port_GlslpRuntime_IsActive() && !Port_Config_GetVoxelView()) {
+        !Port_GlslpRuntime_IsActive() && !Port_Config_GetVoxelView() && !Port_HD2D_IsActive()) {
         float stage[4], frame[4];
         int width = 0, pitch = 0;
         const uint32_t* pixels = Port_PPU_GetOverlayFrame(stage, frame, &width, &pitch);

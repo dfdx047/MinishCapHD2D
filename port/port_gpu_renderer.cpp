@@ -14,6 +14,7 @@
  */
 
 #include "port_gpu_renderer.h"
+#include "hd2d/port_hd2d.h"
 #include "port_imgui_menu.h"
 #include "port_runtime_config.h"
 #include "port_voxel.h"
@@ -688,6 +689,23 @@ extern "C" bool Port_GPU_PresentFrame(const uint32_t* fb, int fb_w, int fb_h, in
      * immediately. */
     Port_ImGui_PrepareDrawDataGpu(cmd);
 
+    /* HD-2D Remaster Core (Phase 1): zero-cost pass-through when disabled;
+     * when enabled, runs the 5-pass SDL_GPU Vulkan 1.1 pipeline directly to
+     * swap_tex and composites ImGui in a LOAD pass above. */
+    if (Port_HD2D_Present(cmd, swap_tex, (int)swap_w, (int)swap_h, sSourceTexture, fb_w, fb_h)) {
+        SDL_GPUColorTargetInfo ovl = {};
+        ovl.texture = swap_tex;
+        ovl.load_op = SDL_GPU_LOADOP_LOAD;
+        ovl.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass* orp = SDL_BeginGPURenderPass(cmd, &ovl, 1, nullptr);
+        Port_ImGui_RenderDrawDataGpu(cmd, orp);
+        SDL_EndGPURenderPass(orp);
+        if (Port_PPU_PresentationCapturePath())
+            Port_PPU_CompletePresentationCapture(nullptr);
+        SDL_SubmitGPUCommandBuffer(cmd);
+        return true;
+    }
+
     /* Experimental 3D room view: owns the swapchain clear + draw when it
      * applies this frame; ImGui then overlays in a LOAD pass. */
     if (Port_Voxel_Present(cmd, swap_tex, (int)swap_w, (int)swap_h)) {
@@ -1145,6 +1163,7 @@ extern "C" const char* Port_GPU_FilterName(PortGpuFilter f) {
 }
 
 extern "C" void Port_GPU_Shutdown(void) {
+    Port_HD2D_Shutdown();
     Port_Voxel_Shutdown();
     for (int i = 0; i < PORT_GPU_FILTER_COUNT; ++i) {
         if (sPipelines[i]) {

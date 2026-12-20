@@ -282,6 +282,16 @@ static void Port_PumpEvents(void) {
                 continue;
             }
             bool altHeld = (e.key.mod & SDL_KMOD_ALT) != 0;
+            bool ctrlHeld = (e.key.mod & SDL_KMOD_CTRL) != 0;
+            bool shiftHeld = (e.key.mod & SDL_KMOD_SHIFT) != 0;
+            /* HD-2D Remaster live toggle (Home or Ctrl+F2). Intercepted before
+             * F1..F6 so Save/Load States remain 100% untouched. */
+            if ((!Port_ImGui_WantsTextInput() && e.key.key == SDLK_HOME && !ctrlHeld && !altHeld && !shiftHeld) ||
+                (e.key.key == SDLK_F2 && ctrlHeld && !altHeld && !shiftHeld)) {
+                extern void Port_HD2D_Toggle(void);
+                Port_HD2D_Toggle();
+                continue;
+            }
             if (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && altHeld)) {
                 Port_PPU_ToggleFullscreen();
                 Port_Config_SetFullscreen(Port_PPU_IsFullscreen()); /* persist (#146) */
@@ -473,9 +483,20 @@ static void Port_PumpEvents(void) {
          * completes the pair. */
         {
             static bool s_select_held = false, s_start_held = false;
+            static bool s_l3_held = false, s_r3_held = false;
             const bool is_down = (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
             const bool is_up = (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP);
             if (is_down || is_up) {
+                if (e.gbutton.button == SDL_GAMEPAD_BUTTON_LEFT_STICK)
+                    s_l3_held = is_down;
+                if (e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK)
+                    s_r3_held = is_down;
+                if (is_down && s_l3_held && s_r3_held) {
+                    extern void Port_HD2D_Toggle(void);
+                    Port_HD2D_Toggle();
+                    s_l3_held = false;
+                    s_r3_held = false;
+                }
                 if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK)
                     s_select_held = is_down;
                 if (e.gbutton.button == SDL_GAMEPAD_BUTTON_START)

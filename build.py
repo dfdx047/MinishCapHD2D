@@ -411,6 +411,53 @@ def ensure_roms(selected: list, found: dict, non_interactive: bool = False) -> d
 
 # ── Build pipeline ────────────────────────────────────────────────────────────
 
+def compile_hd2d_shaders() -> None:
+    """Compile port/hd2d/shaders/*.{vert,frag} to Vulkan 1.1 SPIR-V blobs
+    under port/hd2d/shaders/build/ before xmake's bin2c pass embeds them."""
+    shader_dir = REPO_ROOT / "port" / "hd2d" / "shaders"
+    out_dir = shader_dir / "build"
+    if not shader_dir.is_dir():
+        return
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sources = sorted(shader_dir.glob("*.vert")) + sorted(shader_dir.glob("*.frag"))
+    if not sources:
+        return
+    ppu_core = REPO_ROOT / "port" / "shaders" / "ppu_core.glsl"
+    core_mtime = ppu_core.stat().st_mtime if ppu_core.exists() else 0.0
+
+    glslang = shutil.which("glslangValidator")
+    glslc = shutil.which("glslc")
+    compiled = 0
+    for src in sources:
+        stage = src.suffix.lstrip(".")
+        spv = out_dir / f"{src.name}.spv"
+        src_mtime = max(src.stat().st_mtime, core_mtime if src.name == "hd2d_ppu_mrt.frag" else 0.0)
+        if spv.exists() and spv.stat().st_mtime >= src_mtime:
+            continue
+        if glslang:
+            cmd = [glslang, "-V", "--target-env", "vulkan1.1", "-S", stage, "-o", str(spv), str(src)]
+        elif glslc:
+            cmd = [glslc, "--target-env=vulkan1.1", f"-fshader-stage={stage}", "-o", str(spv), str(src)]
+        else:
+            if spv.exists():
+                continue
+            err(f"No GLSL compiler (glslangValidator/glslc) found to build {src.name}")
+            sys.exit(1)
+        res = subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True, text=True)
+        if res.returncode != 0:
+            err(f"HD-2D shader compile failed: {src.name}")
+            if res.stdout:
+                print(res.stdout)
+            if res.stderr:
+                print(res.stderr)
+            sys.exit(1)
+        compiled += 1
+    if compiled > 0:
+        ok(f"HD-2D SPIR-V shaders compiled ({compiled} updated, target=vulkan1.1)")
+    else:
+        ok("HD-2D SPIR-V shaders up to date")
+
+
 def ensure_sounds_embed() -> None:
     """Generate port/generated_sounds_embed.cpp from assets/sounds.json.
 
@@ -941,6 +988,7 @@ def main():
     checkout would otherwise warn + fail to link with undefined
     references to PortSoundsEmbed::kData/kSize."""
     ensure_sounds_embed()
+    compile_hd2d_shaders()
 
     results = {}
     for v in buildable:

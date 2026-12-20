@@ -690,7 +690,7 @@ target("tmc_pc")
 
     -- Include directories
     add_includedirs("include", "libs")
-    add_includedirs("port")
+    add_includedirs("port", "port/hd2d")
     add_includedirs(".")
     add_includedirs("build/" .. pc_game_version) -- For assets/map_offsets.h etc (USA, EU, or JP)
     add_includedirs("port/ppu/include")          -- vendored software GBA PPU
@@ -793,6 +793,10 @@ target("tmc_pc")
     add_files("port/port_gpu_renderer.cpp")  -- SDL_GPU presentation (Stage 1: scaffold; gated on --gpu_renderer=y)
     add_files("port/port_gpu_raster.cpp")    -- SDL_GPU PPU rasterizer (docs/gpu-rasterizer-design.md; gated on --gpu_renderer=y)
     add_files("port/port_voxel.cpp")         -- experimental 3D room view (SDL_GPU; stubs without --gpu_renderer)
+    add_files("port/hd2d/hd2d_config.cpp")   -- HD-2D Remaster Core: config & presets
+    add_files("port/hd2d/hd2d_world.cpp")    -- HD-2D Remaster Core: read-only C world collector
+    add_files("port/hd2d/hd2d_ui.cpp")       -- HD-2D Remaster Core: ImGui F8 controls & debug views
+    add_files("port/hd2d/port_hd2d.cpp")     -- HD-2D Remaster Core: 5-pass SDL_GPU Vulkan 1.1 pipeline
     add_files("port/port_gpu_obj_cull.c")    -- per-line OBJ candidate cull (shared by GPU raster backends)
     add_files("port/port_gpu_raster_gl.cpp") -- GLES 3.1 compute PPU rasterizer (no-Vulkan devices; docs/gpu-rasterizer-design.md)
     add_files("port/port_glslp_parser.cpp")  -- libretro .glslp parser — steps 1-4 of the runtime scaffold (Stage 5+C)
@@ -824,6 +828,15 @@ target("tmc_pc")
         add_files("port/shaders/build/ppu_raster.frag.spv")
         add_files("port/shaders/build/voxel.vert.spv")
         add_files("port/shaders/build/voxel.frag.spv")
+        -- HD-2D Remaster Core SPIR-V shaders (Vulkan 1.1 mobile-safe).
+        add_files("port/hd2d/shaders/build/hd2d_quad.vert.spv")
+        add_files("port/hd2d/shaders/build/hd2d_ppu_mrt.frag.spv")
+        add_files("port/hd2d/shaders/build/hd2d_normal.frag.spv")
+        add_files("port/hd2d/shaders/build/hd2d_light.frag.spv")
+        add_files("port/hd2d/shaders/build/hd2d_bloom_prefilter.frag.spv")
+        add_files("port/hd2d/shaders/build/hd2d_bloom_down.frag.spv")
+        add_files("port/hd2d/shaders/build/hd2d_bloom_up.frag.spv")
+        add_files("port/hd2d/shaders/build/hd2d_composite.frag.spv")
         -- GLES compute backend: embed the shared core GLSL (built at runtime).
         add_files("port/shaders/ppu_core.glsl")
     end
