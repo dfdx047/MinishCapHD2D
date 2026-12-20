@@ -41,6 +41,10 @@ void main() {
 
     ivec2 p = ivec2(floor(vUv));
     if (kind == 0u) {
+        /* Clean solid architectural side walls are always opaque shadow casters. */
+        if ((matFlags & 256u) != 0u) {
+            return;
+        }
         if (p.x < 0 || p.y < 0 || p.x >= 1024 || p.y >= 1024) {
             discard;
         }

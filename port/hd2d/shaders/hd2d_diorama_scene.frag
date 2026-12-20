@@ -105,7 +105,7 @@ float fadeKeep() {
         if (vWorld.y <= feet.y + 3.0 || vWorld.z <= feet.z + 3.5) {
             continue;
         }
-        vec3 a = feet + vec3(0.0, u.fadeParams.w, 0.0) - u.camAndFade.xyz;
+        vec3 a = feet + vec3(0.0, 8.0, 0.0) - u.camAndFade.xyz;
         float L2 = dot(a, a);
         if (L2 <= 1e-4) {
             continue;
@@ -174,7 +174,10 @@ float sampleFloorContactAO(vec3 worldPos, float aoStr) {
     if (aoStr <= 0.005) {
         return 1.0;
     }
-    vec2 screenPx = worldPos.xz - u.scrollAndTime.xy;
+    /* Convert Z-compensated world coordinates back to room-pixel space for OccluderTex. */
+    float invZScale = max(u.fadeParams.w, 0.25);
+    vec2 roomPx = vec2(worldPos.x, worldPos.z * invZScale);
+    vec2 screenPx = roomPx - u.scrollAndTime.xy;
     vec2 occSize = u.occInfoAndWater.zw;
     vec2 baseCell = (screenPx + u.occInfoAndWater.xy) * (1.0 / 8.0);
     vec2 uv = baseCell / occSize;
@@ -191,7 +194,7 @@ float sampleFloorContactAO(vec3 worldPos, float aoStr) {
              + texture(uOccluderTex, uv + vec2(-stepUv.x, 0.0)).r
              + texture(uOccluderTex, uv + vec2(0.0, stepUv.y)).r * 0.7;
     float occ = clamp(nb * 0.25, 0.0, 1.0);
-    return clamp(1.0 - smoothstep(0.18, 0.85, occ) * aoStr * 0.34, 0.52, 1.0);
+    return clamp(1.0 - smoothstep(0.20, 0.85, occ) * aoStr * 0.28, 0.58, 1.0);
 }
 
 /* Compute miniature Tilt-Shift Circle of Confusion (0 = razor sharp around Link,
@@ -219,30 +222,40 @@ void main() {
     float alpha = 1.0;
 
     if (kind == 0u) {
-        if (p.x < 0 || p.y < 0 || p.x >= 1024 || p.y >= 1024) {
-            discard;
-        }
-        float keep = fadeKeep();
-        if (keep < 1.0 && bayer4(gl_FragCoord.xy) >= keep) {
-            discard;
-        }
-        uint mslot = (vParams.w >> 8) & 511u;
-        if (mslot != 0u) {
-            mslot -= 1u;
-            ivec2 mp = ivec2(int(mslot % 16u) * 16 + (p.x & 15), int(mslot / 16u) * 16 + (p.y & 15));
-            if (texelFetch(uMask, mp, 0).r < 0.5) {
+        if ((matFlags & 256u) != 0u) {
+            /* Clean solid architectural side wall (zero stretched vertical stripes!):
+             * uses dominant wall palette index + subtle pixel-snapped horizontal brick shading. */
+            uint fillIdx = (vParams.w >> 20) & 255u;
+            albedo = texelFetch(uPal, ivec2(int(fillIdx), 0), 0).rgb;
+            float course = 0.94 + 0.08 * fract(floor(vWorld.y * 0.25) * 0.5);
+            float hGrad = mix(0.84, 1.02, clamp(vWorld.y / 18.0, 0.0, 1.0));
+            albedo *= course * hGrad;
+        } else {
+            if (p.x < 0 || p.y < 0 || p.x >= 1024 || p.y >= 1024) {
                 discard;
             }
+            float keep = fadeKeep();
+            if (keep < 1.0 && bayer4(gl_FragCoord.xy) >= keep) {
+                discard;
+            }
+            uint mslot = (vParams.w >> 8) & 511u;
+            if (mslot != 0u) {
+                mslot -= 1u;
+                ivec2 mp = ivec2(int(mslot % 16u) * 16 + (p.x & 15), int(mslot / 16u) * 16 + (p.y & 15));
+                if (texelFetch(uMask, mp, 0).r < 0.5) {
+                    discard;
+                }
+            }
+            uint entry = texelFetch(uMaps, ivec2(p.x >> 3, (p.y >> 3) + int(vParams.y)), 0).r;
+            uint idx = bgTexel(entry, vParams.z, (vParams.w & 1u) != 0u, uint(p.x) & 7u, uint(p.y) & 7u);
+            if (idx == 0u && (vParams.w & 2u) != 0u) {
+                idx = (vParams.w >> 20) & 255u;
+            }
+            if (idx == 0u) {
+                discard;
+            }
+            albedo = texelFetch(uPal, ivec2(int(idx), 0), 0).rgb;
         }
-        uint entry = texelFetch(uMaps, ivec2(p.x >> 3, (p.y >> 3) + int(vParams.y)), 0).r;
-        uint idx = bgTexel(entry, vParams.z, (vParams.w & 1u) != 0u, uint(p.x) & 7u, uint(p.y) & 7u);
-        if (idx == 0u && (vParams.w & 2u) != 0u) {
-            idx = (vParams.w >> 20) & 255u;
-        }
-        if (idx == 0u) {
-            discard;
-        }
-        albedo = texelFetch(uPal, ivec2(int(idx), 0), 0).rgb;
     } else if (kind == 1u) {
         bool b8 = (vParams.w & 256u) != 0u;
         ivec2 ssz = ivec2(int((vParams.w >> 9) & 7u) + 1, int((vParams.w >> 12) & 7u) + 1) * 8;
@@ -331,41 +344,43 @@ void main() {
     vec3 sunDir = normalize(u.sunDirAndElev.xyz);
     int preset = int(u.focusAndDof.w + 0.5);
     int biome = int(u.ambientAndBiome.w + 0.5);
+    bool isPopUp = ((matFlags & 128u) != 0u) || (kind == 1u);
 
-    /* Entities use generous wrap diffuse so Link's front always reads clearly. */
-    float wrap = (kind == 1u) ? 0.68 : 0.28;
+    /* Generous wrap diffuse on upright pop-up cards, sprites & south facades so
+     * Link, trees, bushes and house fronts stay bright and sunny even with back-right sun! */
+    float wrap = isPopUp ? 0.85 : (abs(N.z) > 0.7 ? 0.65 : 0.32);
     float ndotl = clamp((dot(N, sunDir) + wrap) / (1.0 + wrap), 0.0, 1.0);
 
-    /* 3D directional shadow map PCF (entities still receive shadows from tall houses/trees). */
+    /* 3D directional shadow map PCF: pop-up cards & upright entities receive soft
+     * shadows from taller neighbors without self-shadowing dark spots on their front. */
     float rawShadow = sampleShadow3D(N, sunDir, preset);
-    float shadowVis = mix(1.0, rawShadow, u.sunDirAndElev.w);
+    float effShadowStr = isPopUp ? (u.sunDirAndElev.w * 0.45) : u.sunDirAndElev.w;
+    float shadowVis = mix(1.0, rawShadow, effShadowStr);
 
-    /* Subtle 3D architectural face contrast: roofs/ground brighter, side faces gently shaded. */
-    float faceShade = (kind == 0u) ? mix(0.86, 1.04, clamp(N.y * 0.5 + 0.5, 0.0, 1.0)) : 1.0;
+    /* Crisp architectural 3D face contrast (tops brightest, side walls shaded cleanly). */
+    float faceShade = (kind == 0u && !isPopUp) ? mix(0.88, 1.04, clamp(N.y * 0.5 + 0.5, 0.0, 1.0)) : 1.0;
 
-    /* Base Contact AO: grounds walls/houses/fences at y = 0..4 px AND floor next to walls! */
+    /* Base Contact AO: grounds 3D walls/houses/fences cleanly at y = 0..5.5 px.
+     * (Ground plane relies on the real 2048x2048 3D Shadow Map — never 2D tile-box AO!) */
     float contactAo = 1.0;
-    if (kind == 0u && u.shadowTintAndAO.w > 0.01) {
+    if (kind == 0u && !isPopUp && u.shadowTintAndAO.w > 0.01) {
         if (abs(N.y) < 0.5 && vWorld.y < 6.0) {
-            /* Vertical wall base meeting ground */
-            contactAo = mix(1.0 - 0.26 * min(u.shadowTintAndAO.w, 1.3), 1.0, smoothstep(0.0, 5.5, vWorld.y));
-        } else if (N.y > 0.8 && vWorld.y < 1.0 && !isWater && !isLava) {
-            contactAo = sampleFloorContactAO(vWorld, u.shadowTintAndAO.w);
+            contactAo = mix(1.0 - 0.22 * min(u.shadowTintAndAO.w, 1.3), 1.0, smoothstep(0.0, 5.5, vWorld.y));
         }
     }
 
-    /* Combine ambient + cool slate-blue shadowed fill + bright warm sunlit key! */
+    /* Bright, clean sunlit miniature daylight + cool slate-blue cast shadows (Pokemon reference)! */
     vec3 ambRgb = u.ambientAndBiome.rgb * faceShade * contactAo;
-    vec3 shadowFill = ambRgb * mix(vec3(1.0), u.shadowTintAndAO.rgb, 0.58);
-    vec3 keyRgb = isWater ? (u.sunColorAndShadow.rgb * vec3(0.78, 0.96, 1.18)) : u.sunColorAndShadow.rgb;
-    vec3 sunlit = ambRgb + keyRgb * (ndotl * 1.15);
+    vec3 shadowFill = ambRgb * mix(vec3(1.0), u.shadowTintAndAO.rgb, 0.56);
+    vec3 keyRgb = isWater ? (u.sunColorAndShadow.rgb * vec3(0.76, 0.96, 1.18)) : u.sunColorAndShadow.rgb;
+    vec3 sunlit = ambRgb + keyRgb * (ndotl * 1.12);
     vec3 totalLight = mix(shadowFill, sunlit, shadowVis);
 
-    /* Subtle warm sun bounce on bright sunlit paths & roofs (preserves emerald grass). */
-    if ((biome == 0 || biome == 1) && shadowVis > 0.5 && N.y > 0.7) {
+    /* Clean airy sunny bounce on bright sunlit paths, stone & roofs (Pokemon sunlit path look). */
+    if ((biome == 0 || biome == 1) && shadowVis > 0.55 && N.y > 0.7 && !isWater) {
         float luma = dot(albedo, vec3(0.299, 0.587, 0.114));
-        float sunnyLift = smoothstep(0.64, 0.95, luma) * 0.15 * shadowVis;
-        totalLight += vec3(1.04, 1.01, 0.93) * sunnyLift;
+        float sunnyLift = smoothstep(0.60, 0.94, luma) * 0.18 * shadowVis;
+        totalLight += vec3(1.05, 1.03, 0.96) * sunnyLift;
     }
 
     /* === Dynamic 3D Point Lights (Torches, Lantern, Fireplaces, Lava, Portals) === */

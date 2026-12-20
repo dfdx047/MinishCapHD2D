@@ -80,8 +80,8 @@ void SanitizeConfig(Hd2dConfig* cfg) {
         cfg->debug_view = HD2D_DEBUG_FINAL;
     }
 
-    cfg->diorama_pitch_deg = ClampF(cfg->diorama_pitch_deg, 15.0f, 60.0f);
-    cfg->diorama_fov_deg = ClampF(cfg->diorama_fov_deg, 28.0f, 60.0f);
+    cfg->diorama_pitch_deg = ClampF(cfg->diorama_pitch_deg, 35.0f, 82.0f);
+    cfg->diorama_fov_deg = ClampF(cfg->diorama_fov_deg, 12.0f, 52.0f);
     cfg->diorama_zoom = ClampF(cfg->diorama_zoom, 0.70f, 1.45f);
     cfg->diorama_height_scale = ClampF(cfg->diorama_height_scale, 0.50f, 1.80f);
     cfg->diorama_sun_azimuth = ClampF(cfg->diorama_sun_azimuth, 0.0f, 360.0f);
@@ -133,19 +133,19 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
 #endif
     cfg->debug_view = HD2D_DEBUG_FINAL;
 
-    /* 2.5D Diorama defaults calibrated to DOCS/refs/diorama/ */
-    cfg->diorama_pitch_deg = 40.0f;
-    cfg->diorama_fov_deg = 42.0f;
+    /* 2.5D Telephoto Pop-Up Diorama defaults calibrated to DOCS/refs/diorama/ */
+    cfg->diorama_pitch_deg = 65.0f;
+    cfg->diorama_fov_deg = 20.0f;
     cfg->diorama_zoom = 1.00f;
-    cfg->diorama_height_scale = 1.05f;
-    cfg->diorama_sun_azimuth = 28.0f;
-    cfg->diorama_sun_elevation = 38.0f;
-    cfg->diorama_shadow_strength = 0.78f;
+    cfg->diorama_height_scale = 1.00f;
+    cfg->diorama_sun_azimuth = 325.0f;
+    cfg->diorama_sun_elevation = 42.0f;
+    cfg->diorama_shadow_strength = 0.72f;
     cfg->diorama_shadow_softness = 1.15f;
-    cfg->diorama_dof_strength = 0.88f;
-    cfg->diorama_focus_band = 0.26f;
-    cfg->diorama_sun_bloom = 0.58f;
-    cfg->diorama_wall_fade = true;
+    cfg->diorama_dof_strength = 0.90f;
+    cfg->diorama_focus_band = 0.20f;
+    cfg->diorama_sun_bloom = 0.56f;
+    cfg->diorama_wall_fade = false;
 
     /* Surface Renewal & 2D Flat defaults */
     cfg->surface_renewal_enabled = true;

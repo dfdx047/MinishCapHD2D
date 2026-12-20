@@ -127,8 +127,8 @@ void Port_HD2D_DrawImGui(void) {
 
     if (ImGui::CollapsingHeader("2.5D Diorama (Camera, 3D Shadows, Sun Bloom & Tilt-Shift)",
                                 ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (ImGui::SliderFloat("Camera Pitch (deg)", &cfg->diorama_pitch_deg, 15.0f, 60.0f, "%.1f deg")) changed = true;
-        if (ImGui::SliderFloat("Camera FOV (deg)", &cfg->diorama_fov_deg, 28.0f, 60.0f, "%.1f deg")) changed = true;
+        if (ImGui::SliderFloat("Camera Pitch (deg)", &cfg->diorama_pitch_deg, 35.0f, 82.0f, "%.1f deg")) changed = true;
+        if (ImGui::SliderFloat("Camera FOV (deg)", &cfg->diorama_fov_deg, 12.0f, 52.0f, "%.1f deg")) changed = true;
         if (ImGui::SliderFloat("Camera Zoom", &cfg->diorama_zoom, 0.70f, 1.45f, "%.2fx")) changed = true;
         if (ImGui::SliderFloat("Extrusion Height Scale", &cfg->diorama_height_scale, 0.50f, 1.80f, "%.2fx"))
             changed = true;

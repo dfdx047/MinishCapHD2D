@@ -80,7 +80,6 @@ static const unsigned char kDioramaCompFragSpv[] = {
 namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
-constexpr float kBaseDistance = 248.0f;
 constexpr float kBaseTopLayerLift = 16.0f;
 constexpr int kDefaultWallTiles = 2;
 constexpr int kMaxProps = 256;
@@ -305,6 +304,8 @@ struct DioramaState {
     int map_vert_count = 0;
     Uint64 map_key = 0;
     float last_height_scale = -1.0f;
+    float last_z_scale = -1.0f;
+    float last_pitch_rad = -1.0f;
     int settle_frames = 0;
     Uint8 mask_pixels[256 * 256];
     int prop_count = 0;
@@ -458,11 +459,75 @@ bool BuildMask(Pix pix, int slot, int minCount = 24) {
     }
     int count = 0;
     for (int i = 0; i < 256; ++i) count += !reached[i];
-    if (count < minCount || count > 240) return false;
+    if (count < minCount || count > 246) return false;
     const int ox = (slot % 16) * 16, oy = (slot / 16) * 16;
     for (int i = 0; i < 256; ++i)
         sD.mask_pixels[(oy + (i >> 4)) * 256 + ox + (i & 15)] = reached[i] ? 0 : 255;
     return true;
+}
+
+/* Corner-grass background flood-fill cutout for outdoor bushes, flowers & signs
+ * whose bottom edge is medium brown/olive instead of pitch-black < 9. */
+template <typename Pix>
+bool BuildCornerMask(Pix pix, int slot) {
+    int cols[256];
+    for (int i = 0; i < 256; ++i) cols[i] = pix(i & 15, i >> 4);
+    const int cIdx[4] = { 0, 15, 240, 255 };
+    int bg[4], bgN = 0;
+    for (int k : cIdx) {
+        if (cols[k] >= 0 && !Dark555(cols[k])) bg[bgN++] = cols[k];
+    }
+    if (bgN < 1) return false;
+    auto isBg = [&](int c) -> bool {
+        if (c < 0) return true;
+        const int r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31;
+        for (int k = 0; k < bgN; ++k) {
+            const int br = bg[k] & 31, bgc = (bg[k] >> 5) & 31, bb = (bg[k] >> 10) & 31;
+            if (std::abs(r - br) + std::abs(g - bgc) + std::abs(b - bb) <= 2) return true;
+        }
+        return false;
+    };
+    bool reached[256] = {};
+    int stack[256], sp = 0;
+    for (int i = 0; i < 16; ++i) {
+        for (int e : { i, 240 + i, i * 16, i * 16 + 15 }) {
+            if (!reached[e] && isBg(cols[e])) {
+                reached[e] = true;
+                stack[sp++] = e;
+            }
+        }
+    }
+    while (sp) {
+        const int i = stack[--sp], px = i & 15, py = i >> 4;
+        const int nb[4] = { px > 0 ? i - 1 : -1, px < 15 ? i + 1 : -1, py > 0 ? i - 16 : -1, py < 15 ? i + 16 : -1 };
+        for (int j : nb) {
+            if (j >= 0 && !reached[j] && isBg(cols[j])) {
+                reached[j] = true;
+                stack[sp++] = j;
+            }
+        }
+    }
+    int count = 0;
+    for (int i = 0; i < 256; ++i) count += !reached[i];
+    if (count < 40 || count > 252) return false;
+    const int ox = (slot % 16) * 16, oy = (slot / 16) * 16;
+    for (int i = 0; i < 256; ++i)
+        sD.mask_pixels[(oy + (i >> 4)) * 256 + ox + (i & 15)] = reached[i] ? 0 : 255;
+    return true;
+}
+
+/* Fallback rounded bush cutout (clips 4 outer 2px corners) so bushes NEVER revert to cubes. */
+Uint32 BuildRoundedBushMask(int slot) {
+    const int ox = (slot % 16) * 16, oy = (slot / 16) * 16;
+    for (int py = 0; py < 16; ++py) {
+        for (int px = 0; px < 16; ++px) {
+            const int dx = std::min(px, 15 - px);
+            const int dy = std::min(py, 15 - py);
+            const bool clip = (dx + dy <= 2);
+            sD.mask_pixels[(oy + py) * 256 + ox + px] = clip ? 0 : 255;
+        }
+    }
+    return (Uint32)(slot + 1);
 }
 
 bool TopTileEmpty(int x, int y) {
@@ -545,15 +610,30 @@ Uint64 ComputeMapKey(void) {
     return h;
 }
 
-/* Build closed 2.5D Diorama geometry with true 3D face normals, watertight north
- * back faces (for directional shadow mapping from any sun angle), sunken water/pits,
- * raised overhead roofs/canopies, silhouette prop cutouts, and outdoor margin. */
-void BuildDioramaMap(float heightScale) {
+/* Build Telephoto Pop-Up 2.5D Diorama geometry:
+ * - Z-aspect compensated ground (zScale = 1/sin(pitch)) so 16x16 tiles stay 100% square
+ * - Erect Pop-Up Cards (~56 deg upright, 1:1 Capcom height) for trees, bushes & signs
+ *   casting real directional 3D shadows onto seamless walkable grass (zero black holes!)
+ * - Clean solid-fill architectural side walls (matFlags & 256u -> zero stretched stripes!)
+ * - Flush Lake Hylia island shoreline banks above sunken sapphire water (-6px)
+ * - Watertight north back walls for clean directional shadows from upper-right sun */
+void BuildDioramaMap(float heightScale, float zScale, float pitchRad) {
     int n = 0;
     const AreaShapes* shapes = CurrentShapes();
     const int wallTiles = shapes ? shapes->wall : kDefaultWallTiles;
     sD.prop_count = 0;
     std::memset(sD.mask_pixels, 0, sizeof(sD.mask_pixels));
+
+    /* Compute 1:1 height-compensated Pop-Up Card rise vector (popDy, popDz) per GBA pixel. */
+    const float camUpY = std::cos(pitchRad);
+    const float camUpZ = -std::sin(pitchRad);
+    const float cardTilt = std::clamp(pitchRad * 0.86f, 44.0f * kPi / 180.0f, 64.0f * kPi / 180.0f);
+    const float popDirY = std::sin(cardTilt);
+    const float popDirZ = -std::cos(cardTilt);
+    const float popProj = std::max(0.45f, popDirY * camUpY + popDirZ * camUpZ);
+    const float popStep = 1.0f / popProj;
+    const float popDy = popDirY * popStep;
+    const float popDz = popDirZ * popStep;
 
     const int W = gRoomControls.width / 16, H = gRoomControls.height / 16;
     const u16 cb = LayerCnt(gMapBottom.bgSettings);
@@ -720,19 +800,32 @@ void BuildDioramaMap(float heightScale) {
     };
 
     std::map<Uint64, Uint32> maskCache;
-    auto silhouette = [&](int x, int y) -> Uint32 {
+    auto silhouette = [&](int x, int y, int minPx = 72) -> Uint32 {
         const u16* ts = &gMapDataTopSpecial[y * 2 * 128 + x * 2];
         const Uint64 key = ((((Uint64)gMapBottom.mapData[y * 64 + x] << 48) | ((Uint64)ts[0] << 32) |
                              ((Uint64)ts[1] << 16) | ts[128]) ^
-                            ((Uint64)ts[129] << 8));
+                            ((Uint64)ts[129] << 8) ^ ((Uint64)minPx << 56));
         auto it = maskCache.find(key);
         if (it != maskCache.end()) return it->second;
         Uint32 m = 0;
         if (sD.prop_count < kMaxProps &&
-            BuildMask([&](int px, int py) { return VisPixel(x, y, px, py); }, sD.prop_count, 96)) {
+            BuildMask([&](int px, int py) { return VisPixel(x, y, px, py); }, sD.prop_count, minPx)) {
             m = (Uint32)++sD.prop_count;
         }
         maskCache[key] = m;
+        return m;
+    };
+    std::map<Uint32, Uint32> bushMaskCache;
+    auto bushSilhouette = [&](int x, int y) -> Uint32 {
+        const Uint32 key = gMapBottom.mapData[y * 64 + x];
+        auto it = bushMaskCache.find(key);
+        if (it != bushMaskCache.end()) return it->second;
+        Uint32 m = 0;
+        if (sD.prop_count < kMaxProps &&
+            BuildCornerMask([&](int px, int py) { return botPix(x, y, px, py); }, sD.prop_count)) {
+            m = (Uint32)++sD.prop_count;
+        }
+        bushMaskCache[key] = m;
         return m;
     };
 
@@ -759,11 +852,12 @@ void BuildDioramaMap(float heightScale) {
         return groundX >= 0;
     };
 
-    static const float kNormUp[3]    = {  0.0f, 1.0f,  0.0f };
-    static const float kNormSouth[3] = {  0.0f, 0.0f,  1.0f };
-    static const float kNormNorth[3] = {  0.0f, 0.0f, -1.0f };
-    static const float kNormEast[3]  = {  1.0f, 0.0f,  0.0f };
-    static const float kNormWest[3]  = { -1.0f, 0.0f,  0.0f };
+    static const float kNormUp[3]    = {  0.0f,  1.0f,  0.0f };
+    static const float kNormSouth[3] = {  0.0f,  0.25f, 0.968f };
+    static const float kNormNorth[3] = {  0.0f,  0.0f, -1.0f };
+    static const float kNormEast[3]  = {  1.0f,  0.0f,  0.0f };
+    static const float kNormWest[3]  = { -1.0f,  0.0f,  0.0f };
+    static const float kNormPopUp[3] = {  0.22f, 0.89f, 0.40f };
 
     auto baseParams = [&](Uint32 mask, Uint32 fill) {
         return b8 | (mask << 8) | (fill ? 2u | ((fill - 1) << 20) : 0u);
@@ -778,46 +872,75 @@ void BuildDioramaMap(float heightScale) {
     };
 
     auto flatV = [&](int x, int y, float h, float z0, float z1, Uint32 mask, Uint32 fill = 0, Uint32 mflags = 0) {
+        if (Cover(x, y) == 2) {
+            /* Fully opaque top layer (e.g. thatched roofs, ice caps): draw ONLY top
+             * layer at exact h so gMapBottom never peeks through as a 1px slit seam! */
+            flatL(true, x, x, y, h, z0, z1, mask, mflags);
+            return;
+        }
         const float x0 = x * 16.0f, x1 = x0 + 16.0f;
         const float c[4][3] = { { x0, h, z0 }, { x1, h, z0 }, { x0, h, z1 }, { x1, h, z1 } };
         EmitQuad(sD.map_verts, kMaxMapVerts, n, c, kNormUp, x0, y * 16.0f, x1, y * 16.0f + 16.0f, (mflags << 4), 0u,
                  bChar, baseParams(mask, fill));
-        if (Cover(x, y)) flatL(true, x, x, y, h + 0.3f, z0, z1, mask, mflags);
+        if (Cover(x, y) == 1) flatL(true, x, x, y, h + 0.04f, z0, z1, mask, mflags);
+    };
+
+    /* Erect Pop-Up Card helper: stands crisp 1:1 Capcom pixel art upright at ~56 deg
+     * from zAnchor (h0..h1 in GBA pixels along popDy/popDz) casting real 3D shadows! */
+    auto popUpCard = [&](int x, int y, bool topLayer, float zAnchor, float hBot, float hTop, Uint32 mask,
+                         Uint32 mflags) {
+        const float x0 = x * 16.0f, x1 = x0 + 16.0f;
+        const float yBot = hBot * popDy + 0.25f, zBot = zAnchor + hBot * popDz;
+        const float yTop = hTop * popDy + 0.25f, zTop = zAnchor + hTop * popDz;
+        const float c[4][3] = { { x0, yTop, zTop }, { x1, yTop, zTop }, { x0, yBot, zBot }, { x1, yBot, zBot } };
+        EmitQuad(sD.map_verts, kMaxMapVerts, n, c, kNormPopUp, x0, y * 16.0f, x1, y * 16.0f + 16.0f,
+                 ((mflags | 128u) << 4), topLayer ? 128u : 0u, topLayer ? tChar : bChar,
+                 (topLayer ? t8 : b8) | (mask << 8));
     };
 
     auto wallV = [&](int x, int y, float zFace, float h0, float hh, Uint32 mask, Uint32 fill,
                      const float* norm, Uint32 mflags = 64u) {
         const float x0 = x * 16.0f, x1 = x0 + 16.0f;
         const float c[4][3] = { { x0, h0 + hh, zFace }, { x1, h0 + hh, zFace }, { x0, h0, zFace }, { x1, h0, zFace } };
+        if (Cover(x, y) == 2 && !(mflags & 256u)) {
+            EmitQuad(sD.map_verts, kMaxMapVerts, n, c, norm, x0, y * 16.0f, x1, y * 16.0f + 16.0f, (mflags << 4),
+                     128u, tChar, t8 | (mask << 8));
+            return;
+        }
         EmitQuad(sD.map_verts, kMaxMapVerts, n, c, norm, x0, y * 16.0f, x1, y * 16.0f + 16.0f, (mflags << 4), 0u,
                  bChar, baseParams(mask, fill));
-        if (Cover(x, y)) {
+        if (Cover(x, y) == 1 && !(mflags & 256u)) {
             float c2[4][3];
             std::memcpy(c2, c, sizeof(c2));
-            const float zOff = (norm == kNormNorth) ? -0.3f : 0.3f;
+            const float zOff = (norm == kNormNorth) ? -0.04f : 0.04f;
             for (auto& v : c2) v[2] += zOff;
             EmitQuad(sD.map_verts, kMaxMapVerts, n, c2, norm, x0, y * 16.0f, x1, y * 16.0f + 16.0f, (mflags << 4),
                      128u, tChar, t8 | (mask << 8));
         }
     };
 
+    /* Architectural side wall: matFlags |= 256u renders clean dominant solid wall color
+     * + subtle horizontal brick/wood course shading — ZERO vertically stretched stripes! */
     auto sideV = [&](int x, int y, bool east, float z0, float z1, float h, Uint32 fill, Uint32 mask) {
         const float xs = east ? x * 16.0f + 16.0f : x * 16.0f;
         const float c[4][3] = { { xs, h, z0 }, { xs, h, z1 }, { xs, 0.0f, z0 }, { xs, 0.0f, z1 } };
         const float u0 = x * 16.0f, v0 = y * 16.0f;
         const bool top = Cover(x, y) != 0;
         EmitQuad(sD.map_verts, kMaxMapVerts, n, c, east ? kNormEast : kNormWest, east ? u0 : u0 + 16.0f, v0,
-                 east ? u0 + 16.0f : u0, v0 + 16.0f, (64u << 4), top ? 128u : 0u, top ? tChar : bChar,
+                 east ? u0 + 16.0f : u0, v0 + 16.0f, ((64u | 256u) << 4), top ? 128u : 0u, top ? tChar : bChar,
                  (top ? t8 : b8) | 2u | (fill << 20) | (mask << 8));
     };
 
     auto lip = [&](int x, int y, int edge, float d) {
-        const float x0 = x * 16.0f, x1 = x0 + 16.0f, z0 = y * 16.0f, z1 = z0 + 16.0f;
+        const float x0 = x * 16.0f, x1 = x0 + 16.0f;
+        const float z0 = y * 16.0f * zScale, z1 = (y + 1) * 16.0f * zScale;
+        const float vTile0 = y * 16.0f, vTile1 = vTile0 + 16.0f;
         float c[4][3];
         float u0, v0, u1, v1;
         const float* norm = kNormSouth;
         if (edge < 2) {
-            const float z = (edge == 0) ? z0 : z1, v = (edge == 0) ? z0 + 0.5f : z1 - 0.5f;
+            const float z = (edge == 0) ? z0 : z1;
+            const float v = (edge == 0) ? vTile0 + 0.5f : vTile1 - 0.5f;
             const float d2[4][3] = { { x0, 0, z }, { x1, 0, z }, { x0, d, z }, { x1, d, z } };
             std::memcpy(c, d2, sizeof(c));
             u0 = x0; u1 = x1; v0 = v1 = v;
@@ -826,7 +949,7 @@ void BuildDioramaMap(float heightScale) {
             const float xs = (edge == 2) ? x0 : x1, u = (edge == 2) ? x0 + 0.5f : x1 - 0.5f;
             const float d2[4][3] = { { xs, 0, z0 }, { xs, 0, z1 }, { xs, d, z0 }, { xs, d, z1 } };
             std::memcpy(c, d2, sizeof(c));
-            u0 = u1 = u; v0 = z0; v1 = z1;
+            u0 = u1 = u; v0 = vTile0; v1 = vTile1;
             norm = (edge == 2) ? kNormEast : kNormWest;
         }
         EmitQuad(sD.map_verts, kMaxMapVerts, n, c, norm, u0, v0, u1, v1, 0u, 0u, bChar, b8);
@@ -835,7 +958,7 @@ void BuildDioramaMap(float heightScale) {
     auto underlay = [&](int x, int y) {
         int ux, uy;
         if (groundFor(x, y, ux, uy)) {
-            flatL(false, x, ux, uy, 0.0f, y * 16.0f, y * 16.0f + 16.0f, 0, 0u);
+            flatL(false, x, ux, uy, 0.0f, y * 16.0f * zScale, (y + 1) * 16.0f * zScale, 0, 0u);
         }
     };
 
@@ -859,17 +982,27 @@ void BuildDioramaMap(float heightScale) {
         bool foliageCanopy;
     };
     std::vector<Run> runs;
-    static Uint8 kind[64 * 64]; /* 0 floor, 1 prop, 2 box, 3 trunk, 4 low obstacle, 5 foliage canopy */
+    static Uint8 kind[64 * 64]; /* 0 floor, 1 prop, 2 box, 3 dark trunk, 4 low obstacle, 5 tree canopy, 6 pop-up bush */
     static Uint32 propSlot[64 * 64];
     static float hmap[64 * 64];
     std::memset(kind, 0, sizeof(kind));
     std::memset(hmap, 0, sizeof(hmap));
 
+    auto isPopUpBush = [&](int x, int y) -> bool {
+        if (!outdoors) return false;
+        if (touchesWater(x, y) && !touchesWalkableLand(x, y)) return false;
+        const int t = y * 64 + x;
+        const uint8_t act = gMapBottom.actTiles[t];
+        const int tt = BottomTileType(t);
+        if (act == ACT_TILE_20 || act == ACT_TILE_21) return true;
+        if (tt >= TILE_TYPE_63 && tt <= TILE_TYPE_96) return true;
+        if (tt == TILE_TYPE_28 || tt == TILE_TYPE_29 || tt == TILE_TYPE_30) return true;
+        if (tileOverride(t) == PORT_VOXEL_SHAPE_PROP) return true;
+        return Cover(x, y) == 0 && Foliage(x, y) && !touchesWater(x, y);
+    };
     auto isLowObstacle = [&](int x, int y) -> bool {
         if (isLowTileType(x, y)) return true;
-        /* Ground bushes/hedges (outdoor green without overhead canopy) */
-        if (outdoors && Cover(x, y) == 0 && Foliage(x, y)) return true;
-        /* Isolated rocks sitting in water */
+        /* Isolated rocks/boulders sitting in water */
         if (outdoors && Cover(x, y) == 0 && touchesWater(x, y) && !touchesWalkableLand(x, y)) return true;
         return false;
     };
@@ -878,19 +1011,24 @@ void BuildDioramaMap(float heightScale) {
         int y = H - 1;
         while (y >= 0) {
             if (!Geom(x, y)) { --y; continue; }
+            if (isPopUpBush(x, y)) {
+                kind[y * 64 + x] = 6;
+                --y;
+                continue;
+            }
             if (isProp(x, y)) {
                 kind[y * 64 + x] = 1;
                 propSlot[y * 64 + x] = (Uint32)sD.prop_count;
                 --y;
                 continue;
             }
-            /* Low obstacles (bushes, water rocks, pots, signs): ALWAYS individual compact
-             * low blocks (0.42 tile, single UV 0..1 — never stacked into 2-tile tall cubes!). */
+            /* Low architectural obstacles (water rocks, indoor pots/statues):
+             * compact low blocks with solid-fill sides (never stacked!). */
             if (isLowObstacle(x, y)) {
                 Run rn{};
                 rn.x = x; rn.yt = y; rn.yb = y;
                 rn.face = 1;
-                rn.faceH = 6.8f * heightScale;
+                rn.faceH = 9.0f * heightScale;
                 rn.topH = rn.faceH;
                 rn.foot = y;
                 rn.ledge = true;
@@ -902,15 +1040,15 @@ void BuildDioramaMap(float heightScale) {
                 continue;
             }
             int yb = y;
-            while (y >= 0 && Geom(x, y) && !isLowObstacle(x, y)) --y;
+            while (y >= 0 && Geom(x, y) && !isPopUpBush(x, y) && !isLowObstacle(x, y)) --y;
             const int yt = y + 1;
             while (outdoors && yb > yt && DarkTile(x, yb) && Foliage(x, yb - 1)) {
                 kind[yb * 64 + x] = 3;
                 --yb;
             }
 
-            /* Detect overhead tree / forest canopy runs (Minish Woods & Hyrule trees):
-             * render as clean elevated alpha-cutout canopy layers with ZERO glass-box sides! */
+            /* Detect outdoor tree / forest runs (Minish Woods & Hyrule trees):
+             * stand as ERECT Pop-Up Tree Cards with 1:1 silhouette & real 3D shadows! */
             int folCount = 0, covCount = 0;
             const int len = yb - yt + 1;
             for (int r = yt; r <= yb; ++r) {
@@ -924,34 +1062,29 @@ void BuildDioramaMap(float heightScale) {
             rn.foliageCanopy = isTreeCanopy;
             if (isTreeCanopy) {
                 rn.face = 1;
-                rn.faceH = 12.5f * heightScale;
+                rn.faceH = 16.0f * heightScale;
                 rn.topH = rn.faceH;
                 rn.foot = yt;
                 for (int r = yt; r <= yb; ++r) kind[r * 64 + x] = 5;
-                /* Canopy floats cleanly without forcing rectangular wall height into neighbors */
                 runs.push_back(rn);
                 continue;
             }
 
-            /* Outdoor small 1-2 row bush clusters (even if partially on top layer) */
-            const bool bushCluster = outdoors && len <= 2 && !isTreeCanopy && Foliage(x, yb);
-            /* Indoor/dungeon small interior pillars, pots, woodpiles or narrow lava ledges
-             * (not touching room borders): keep compact (~0.55 tile) so they never stretch into monoliths! */
+            /* Small indoor pillars/pots/woodpiles/narrow lava ledges & outdoor fences:
+             * keep compact (~9px) with solid-fill sides so nothing stretches vertically. */
             const bool nearBorder = (x <= 1 || x >= W - 2 || yt <= 1 || yb >= H - 2);
             const bool smallObstacle = (!outdoors && len <= 2 && !nearBorder && Cover(x, yb) == 0);
-            rn.ledge = bushCluster || smallObstacle ||
-                       ((len == 1) && (Geom(x - 1, yb) || Geom(x + 1, yb)) && !Cover(x, yb));
-            rn.lowBlock = bushCluster || smallObstacle || (len == 1 && !Cover(x, yb));
+            rn.ledge = smallObstacle || ((len == 1) && (Geom(x - 1, yb) || Geom(x + 1, yb)) && !Cover(x, yb));
+            rn.lowBlock = smallObstacle || (len == 1 && !Cover(x, yb));
 
             if (rn.lowBlock) {
                 rn.face = 1;
-                rn.faceH = (bushCluster ? 6.8f : (smallObstacle ? 8.5f : 7.5f)) * heightScale;
+                rn.faceH = 9.0f * heightScale;
                 rn.topH = rn.faceH;
                 rn.foot = yt;
             } else {
                 rn.face = std::min(len, std::min(wallTiles, 2));
-                /* Compact, unstretched miniature diorama wall/house height (~1.35 tile max). */
-                rn.faceH = (rn.face >= 2 ? 11.0f : 14.0f) * heightScale;
+                rn.faceH = (rn.face >= 2 ? 14.5f : 15.0f) * heightScale;
                 rn.topH = rn.face * rn.faceH;
                 rn.foot = (len > rn.face) ? (yt == 0 ? 0 : yt + rn.face) : yb;
             }
@@ -962,20 +1095,47 @@ void BuildDioramaMap(float heightScale) {
     }
     auto hAt = [&](int x, int b) { return inRoom(x, b) ? hmap[b * 64 + x] : 0.0f; };
 
-    /* Pass 2: Floor, Props, Trunks, Overhead Arches */
+    /* Shared fallback rounded cutout slot (allocated lazily once per room). */
+    Uint32 roundedBushFallbackSlot = 0u;
+
+    /* Pass 2: Seamless Ground Floor, Pop-Up Bushes/Props, Clean Underlay Under Trunks */
     for (int y = 0; y < H; ++y) {
         for (int x = 0; x < W; ++x) {
             const int t = y * 64 + x;
             const Uint32 mf = TileMatFlags(t);
-            if (kind[t] == 1) {
+            const float z0 = y * 16.0f * zScale;
+            const float z1 = (y + 1) * 16.0f * zScale;
+            if (kind[t] == 6) {
+                /* Outdoor Pop-Up Bush / Sign / Prop: ALWAYS clean walkable grass + erect 1:1
+                 * Pop-Up Card (NEVER extruded into a stacked Minecraft cube!). */
                 underlay(x, y);
-                wallV(x, y, y * 16.0f + 10.0f, 0.0f, 9.5f * heightScale, propSlot[t], 0, kNormSouth, 128u | mf);
+                const float zAnc = z1 - 1.5f * zScale;
+                if (Cover(x, y) == 2) {
+                    popUpCard(x, y, true, zAnc, 0.0f, 15.5f * heightScale, 0u, mf);
+                } else {
+                    Uint32 bm = bushSilhouette(x, y);
+                    if (bm == 0u) bm = silhouette(x, y, 28);
+                    if (bm == 0u) {
+                        if (roundedBushFallbackSlot == 0u && sD.prop_count < kMaxProps) {
+                            roundedBushFallbackSlot = BuildRoundedBushMask(sD.prop_count++);
+                        }
+                        bm = roundedBushFallbackSlot;
+                    }
+                    popUpCard(x, y, false, zAnc, 0.0f, 15.5f * heightScale, bm, mf);
+                    if (Cover(x, y) == 1) {
+                        popUpCard(x, y, true, zAnc + 0.04f, 0.0f, 15.5f * heightScale, 0u, mf);
+                    }
+                }
+            } else if (kind[t] == 1) {
+                underlay(x, y);
+                popUpCard(x, y, false, z1 - 2.0f * zScale, 0.0f, 15.0f * heightScale, propSlot[t], mf);
             } else if (kind[t] == 3) {
+                /* Dark GBA trunk-shadow tile under pine trees: draw ONLY seamless grass!
+                 * Real 3D Shadow Map casts the true soft diagonal tree shadow here! */
                 underlay(x, y);
-                flatV(x, y, 0.2f, y * 16.0f, y * 16.0f + 16.0f, 0, 0, mf);
             } else if (kind[t] == 0) {
                 const float d = sinkDepth(x, y);
-                flatL(false, x, x, y, d, y * 16.0f, y * 16.0f + 16.0f, 0, mf);
+                flatL(false, x, x, y, d, z0, z1, 0, mf);
                 if (d < 0.0f) {
                     static const int kEdge[4][2] = { { 0, -1 }, { 0, 1 }, { -1, 0 }, { 1, 0 } };
                     for (int e = 0; e < 4; ++e) {
@@ -987,34 +1147,71 @@ void BuildDioramaMap(float heightScale) {
                     int clear = 0;
                     for (int i = 0; i < 256; i += 3) clear += (botPix(x, y, i & 15, i >> 4) < 0);
                     if (clear >= 4) {
-                        flatL(true, x, x, y, d + 0.25f, y * 16.0f, y * 16.0f + 16.0f, 0, mf);
+                        flatL(true, x, x, y, d + 0.25f, z0, z1, 0, mf);
+                    } else if (outdoors && Foliage(x, y)) {
+                        /* Overhanging outdoor tree tip: stand erect instead of flat pancake! */
+                        popUpCard(x, y, true, z1, 0.0f, 16.0f * heightScale, 0u, 64u);
                     } else {
-                        flatL(true, x, x, y, topLift, y * 16.0f + kBaseTopLayerLift,
-                              y * 16.0f + 16.0f + kBaseTopLayerLift, 0, 64u);
+                        flatL(true, x, x, y, topLift, (y * 16.0f + kBaseTopLayerLift) * zScale,
+                              ((y + 1) * 16.0f + kBaseTopLayerLift) * zScale, 0, 64u);
                     }
                 }
             }
         }
     }
 
-    /* Pass 3: Extruded Closed 3D Boxes, Low Obstacles & Clean Organic Tree Canopies */
+    /* Precompute 2D-unified tree base row (treeSegBot) for all foliageCanopy tiles
+     * so adjacent columns of the SAME pine/broadleaf tree share 1 exact zAnchor -> ZERO cracks! */
+    static int treeSegBot[64 * 64];
+    for (int i = 0; i < 64 * 64; ++i) treeSegBot[i] = -1;
+    for (const Run& rn : runs) {
+        if (!rn.foliageCanopy) continue;
+        int segBot = rn.yb;
+        while (segBot >= rn.yt) {
+            const int rem = segBot - rn.yt + 1;
+            /* Never split a single 3- or 4-row pine/broadleaf tree across its middle! */
+            const int segLen = (rem <= 4) ? rem : 3;
+            const int segTop = segBot - segLen + 1;
+            for (int r = segTop; r <= segBot; ++r) treeSegBot[r * 64 + rn.x] = segBot;
+            segBot = segTop - 1;
+        }
+    }
+    /* Unify treeSegBot horizontally across columns of the same tree (within +/-1 row) */
+    for (int pass = 0; pass < 3; ++pass) {
+        for (int y = 0; y < H; ++y) {
+            for (int x = 0; x < W - 1; ++x) {
+                const int a = treeSegBot[y * 64 + x];
+                const int b = treeSegBot[y * 64 + (x + 1)];
+                if (a >= 0 && b >= 0 && a != b && std::abs(a - b) <= 2) {
+                    const int u = std::max(a, b);
+                    treeSegBot[y * 64 + x] = u;
+                    treeSegBot[y * 64 + (x + 1)] = u;
+                }
+            }
+        }
+    }
+
+    /* Pass 3: Erect Pop-Up Trees + Crisp Closed Houses / Cliffs / Dungeon Walls */
     for (const Run& rn : runs) {
         const int x = rn.x, yt = rn.yt, yb = rn.yb, face = rn.face;
-        const float topH = rn.topH, zFace = (yb + 1) * 16.0f;
+        const float topH = rn.topH, zFace = (yb + 1) * 16.0f * zScale;
 
-        /* Organic Tree Canopies (Minish Woods & Hyrule trees):
-         * Clean grass floor underneath + crisp elevated alpha-cutout canopy art ONLY
-         * (zero rectangular glass-box walls, zero grass wrapped on sides, real leafy 3D shadows!). */
+        /* Erect Pop-Up Pine & Broadleaf Trees (Minish Woods & Hyrule):
+         * Seamless grass underlay + 2D-unified upright 1:1 Capcom tree silhouettes ->
+         * ZERO flat pancakes, ZERO horizontal cracks, ZERO black holes, REAL 3D shadows! */
         if (rn.foliageCanopy) {
             for (int r = yt; r <= yb; ++r) {
                 underlay(x, r);
+                const int sb = std::max(r, treeSegBot[r * 64 + x]);
+                const float zAnchor = (sb + 1) * 16.0f * zScale - 1.5f * zScale;
+                const float hBot = (float)(sb - r) * 16.0f * heightScale;
+                const float hTop = (float)(sb - r + 1) * 16.0f * heightScale;
                 if (Cover(x, r) > 0) {
-                    /* Uniform seamless canopy plane (zero horizontal step gaps between rows!). */
-                    flatL(true, x, x, r, topH, r * 16.0f, r * 16.0f + 16.0f, 0u, 64u);
-                } else {
-                    /* Bottom-layer trunk/shrub base with crisp silhouette cutout if available. */
-                    const Uint32 m = silhouette(x, r);
-                    flatV(x, r, 0.25f, r * 16.0f, r * 16.0f + 16.0f, m, 0u, 0u);
+                    popUpCard(x, r, true, zAnchor, hBot, hTop, 0u, 64u);
+                } else if (!DarkTile(x, r)) {
+                    Uint32 m = bushSilhouette(x, r);
+                    if (m == 0u) m = silhouette(x, r, 40);
+                    popUpCard(x, r, false, zAnchor, hBot, hTop, m, 64u);
                 }
             }
             continue;
@@ -1026,39 +1223,43 @@ void BuildDioramaMap(float heightScale) {
         bool anyMask = false;
         if (outdoors && !rn.ledge && !rn.lowBlock) {
             for (int r = yt; r <= yb; ++r) {
-                anyMask |= (rowMask[r] = Foliage(x, r) ? silhouette(x, r) : 0u) != 0;
+                anyMask |= (rowMask[r] = Foliage(x, r) ? silhouette(x, r, 72) : 0u) != 0;
             }
         }
         for (int r = yt; r <= yb; ++r) {
             if (anyMask || r < rn.foot) underlay(x, r);
         }
 
-        std::map<int, int> counts;
-        int fill = 0, fillN = 0;
+        /* Pick dominant non-transparent wall color (preferring non-dark) for solid side walls */
+        std::map<int, int> counts, anyCounts;
+        int fill = 1, fillN = 0, anyFill = 1, anyFillN = 0;
         for (int r = yt; r <= yb; ++r) {
             for (int i = 0; i < 256; i += 4) {
                 int ci = Cover(x, r) ? topIdx(x, r, i & 15, i >> 4) : -1;
                 if (ci < 0) ci = botIdx(x, r, i & 15, i >> 4);
-                if (ci >= 0 && !Dark555(gBgPltt[ci]) && ++counts[ci] > fillN) {
-                    fillN = counts[ci]; fill = ci;
+                if (ci > 0) {
+                    if (++anyCounts[ci] > anyFillN) { anyFillN = anyCounts[ci]; anyFill = ci; }
+                    if (!Dark555(gBgPltt[ci]) && ++counts[ci] > fillN) { fillN = counts[ci]; fill = ci; }
                 }
             }
         }
+        if (fillN == 0 && anyFillN > 0) { fill = anyFill; fillN = anyFillN; }
         const Uint32 fillP = fillN ? (Uint32)fill + 1u : 0u;
         const Uint32 runEmissive = TileMatFlags(yb * 64 + x) & 16u;
 
-        /* Compact low obstacles (bushes, boulders, pots, low ledges): single tile
-         * UV 0..1 on front/back/top/sides — never stacked twice vertically! */
+        /* Compact low obstacles (water boulders, woodpiles, yard fences, dungeon pots):
+         * crisp front/top + clean solid-fill side & north walls (zero stretched stripes!). */
         if (rn.lowBlock) {
-            const float z0 = yt * 16.0f, z1 = (yb + 1) * 16.0f;
+            const float z0 = yt * 16.0f * zScale, z1 = (yb + 1) * 16.0f * zScale;
             wallV(x, yb, z1, 0.0f, topH, 0u, fillP, kNormSouth, 64u | runEmissive);
             if (hAt(x, yt - 1) < topH) {
-                wallV(x, yt, z0, 0.0f, topH, 0u, fillP, kNormNorth, 64u);
+                wallV(x, yt, z0, 0.0f, topH, 0u, fillP, kNormNorth, 64u | 256u);
             }
             for (int b = yt; b <= yb; ++b) {
-                flatV(x, b, topH, b * 16.0f, b * 16.0f + 16.0f, 0u, fillP, 64u | runEmissive);
-                if (hAt(x - 1, b) < topH && x > 0) sideV(x, b, false, b * 16.0f, b * 16.0f + 16.0f, topH, (Uint32)fill, 0u);
-                if (hAt(x + 1, b) < topH && x < W - 1) sideV(x, b, true, b * 16.0f, b * 16.0f + 16.0f, topH, (Uint32)fill, 0u);
+                const float bz0 = b * 16.0f * zScale, bz1 = (b + 1) * 16.0f * zScale;
+                flatV(x, b, topH, bz0, bz1, 0u, fillP, 64u | runEmissive);
+                if (hAt(x - 1, b) < topH && x > 0) sideV(x, b, false, bz0, bz1, topH, (Uint32)fill, 0u);
+                if (hAt(x + 1, b) < topH && x < W - 1) sideV(x, b, true, bz0, bz1, topH, (Uint32)fill, 0u);
             }
             continue;
         }
@@ -1067,24 +1268,25 @@ void BuildDioramaMap(float heightScale) {
         for (int i = 0; i < face; ++i) {
             wallV(x, yb - i, zFace, i * rn.faceH, rn.faceH, rowMask[yb - i], fillP, kNormSouth, 64u | runEmissive);
         }
-        const float zBack = thin ? (zFace - 8.0f) : (rn.foot * 16.0f);
+        const float thinDepth = 8.0f * zScale;
+        const float zBack = thin ? (zFace - thinDepth) : (rn.foot * 16.0f * zScale);
         if (!anyMask && hAt(x, thin ? (yb - 1) : (rn.foot - 1)) < topH) {
-            wallV(x, yt, zBack, 0.0f, topH, 0u, fillP, kNormNorth, 64u);
+            wallV(x, yt, zBack, 0.0f, topH, 0u, fillP, kNormNorth, 64u | 256u);
         }
 
         auto artRow = [&](int b) { return thin ? yt : std::max(yt, b - face); };
         if (thin) {
-            flatV(x, yt, topH, zFace - 8.0f, zFace, rowMask[yt], anyMask ? 0u : fillP, 64u | runEmissive);
+            flatV(x, yt, topH, zFace - thinDepth, zFace, rowMask[yt], anyMask ? 0u : fillP, 64u | runEmissive);
         } else {
             for (int b = rn.foot; b <= yb; ++b) {
                 const int r = artRow(b);
-                flatV(x, r, topH, b * 16.0f, b * 16.0f + 16.0f, rowMask[r], rowMask[r] ? 0u : fillP,
-                      64u | runEmissive);
+                flatV(x, r, topH, b * 16.0f * zScale, (b + 1) * 16.0f * zScale, rowMask[r],
+                      rowMask[r] ? 0u : fillP, 64u | runEmissive);
             }
         }
         for (int b = thin ? yb : rn.foot; b <= yb; ++b) {
-            const float z0 = thin ? (zFace - 8.0f) : (b * 16.0f);
-            const float z1 = thin ? zFace : (b * 16.0f + 16.0f);
+            const float z0 = thin ? (zFace - thinDepth) : (b * 16.0f * zScale);
+            const float z1 = thin ? zFace : ((b + 1) * 16.0f * zScale);
             const int r = artRow(b);
             if (rowMask[r] != 0u) continue;
             if (hAt(x - 1, b) < topH && x > 0) sideV(x, r, false, z0, z1, topH, (Uint32)fill, 0u);
@@ -1097,7 +1299,7 @@ void BuildDioramaMap(float heightScale) {
         for (int y = 0; y < H; ++y)
             for (int x = 0; x < W; ++x)
                 if (!TopTileEmpty(x, y))
-                    flatL(true, x, x, y, -kBelow, y * 16.0f - kBelow, y * 16.0f + 16.0f - kBelow, 0, 0u);
+                    flatL(true, x, x, y, -kBelow, y * 16.0f * zScale - kBelow, (y + 1) * 16.0f * zScale - kBelow, 0, 0u);
     }
 
     /* Outdoor horizon extension margin (prevents black void around room edges). */
@@ -1108,8 +1310,8 @@ void BuildDioramaMap(float heightScale) {
             const int ex = std::clamp(x, 0, W - 1), ey = std::clamp(y, 0, H - 1);
             const float h = hAt(ex, ey);
             const Uint32 mf = TileMatFlags(ey * 64 + ex);
-            flatL(false, x, ex, ey, h, y * 16.0f, y * 16.0f + 16.0f, 0, mf);
-            if (Cover(ex, ey)) flatL(true, x, ex, ey, h + 0.3f, y * 16.0f, y * 16.0f + 16.0f, 0, 0u);
+            flatL(false, x, ex, ey, h, y * 16.0f * zScale, (y + 1) * 16.0f * zScale, 0, mf);
+            if (Cover(ex, ey)) flatL(true, x, ex, ey, h + 0.04f, y * 16.0f * zScale, (y + 1) * 16.0f * zScale, 0, 0u);
         }
     }
 
@@ -1445,14 +1647,14 @@ bool EnsureTargets(const Hd2dDioramaSharedGpu& sh, int swapW, int swapH, int pre
     return true;
 }
 
-void GatherFadeActors(DioramaSceneUbo& u, float heightScale) {
+void GatherFadeActors(DioramaSceneUbo& u, float heightScale, float zScale) {
     int n = 0;
     const float lift = kBaseTopLayerLift * heightScale;
     auto add = [&](const Entity& e) {
         if (n >= 16) return;
         u.actors[n][0] = (float)(e.x.HALF.HI - gRoomControls.origin_x);
         u.actors[n][1] = (e.collisionLayer == 2 ? lift : 0.0f) + std::max(0.0f, -(float)e.z.HALF.HI);
-        u.actors[n][2] = (float)(e.y.HALF.HI - gRoomControls.origin_y);
+        u.actors[n][2] = (float)(e.y.HALF.HI - gRoomControls.origin_y) * zScale;
         u.actors[n][3] = 0.0f;
         ++n;
     };
@@ -1522,25 +1724,42 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     const float hScale = cfg->diorama_height_scale;
     const float topLift = kBaseTopLayerLift * hScale;
 
-    /* 1. Rebuild static room mesh when room or extrusion height scale changes. */
+    /* Telephoto Diorama camera math:
+     * zScale = 1/sin(pitch) compensates vertical perspective foreshortening so 16x16
+     * tiles stay 100% square in the center, and narrow FOV (18-22 deg) eliminates
+     * wide-angle trapezoid stretching on the left/right edges! */
+    const float pitchRad = cfg->diorama_pitch_deg * kPi / 180.0f;
+    const float sinPitch = std::max(0.35f, std::sin(pitchRad));
+    const float zScale = 1.0f / sinPitch;
+
+    /* 1. Rebuild static room mesh when room, height scale, or camera pitch/zScale changes. */
     const Uint64 key = ComputeMapKey();
-    bool mapDirty = (key != sD.map_key) || (std::fabs(hScale - sD.last_height_scale) > 0.005f);
+    bool mapDirty = (key != sD.map_key) || (std::fabs(hScale - sD.last_height_scale) > 0.005f) ||
+                    (std::fabs(zScale - sD.last_z_scale) > 0.002f) ||
+                    (std::fabs(pitchRad - sD.last_pitch_rad) > 0.002f);
     if (key != sD.map_key) {
         sD.settle_frames = 18;
     } else if (sD.settle_frames > 0 && --sD.settle_frames == 0) {
         mapDirty = true;
     }
     if (mapDirty) {
-        BuildDioramaMap(hScale);
+        BuildDioramaMap(hScale, zScale, pitchRad);
         sD.map_key = key;
         sD.last_height_scale = hScale;
+        sD.last_z_scale = zScale;
+        sD.last_pitch_rad = pitchRad;
     }
 
-    /* 2. Build dynamic OBJ billboards (high -> low OAM order for authentic GBA layering). */
-    const float pitchRad = cfg->diorama_pitch_deg * kPi / 180.0f;
-    const float upY = std::cos(pitchRad);
-    const float upZ = -std::sin(pitchRad);
-    const float entNorm[3] = { 0.0f, 0.55f, 0.835f };
+    /* 2. Build dynamic OBJ billboards (erect 1:1 height Pop-Up cards matching trees/bushes). */
+    const float camUpY = std::cos(pitchRad);
+    const float camUpZ = -std::sin(pitchRad);
+    const float cardTilt = std::clamp(pitchRad * 0.86f, 44.0f * kPi / 180.0f, 64.0f * kPi / 180.0f);
+    const float popDirY = std::sin(cardTilt);
+    const float popDirZ = -std::cos(cardTilt);
+    const float popStep = 1.0f / std::max(0.45f, popDirY * camUpY + popDirZ * camUpZ);
+    const float popDy = popDirY * popStep;
+    const float popDz = popDirZ * popStep;
+    const float entNorm[3] = { 0.22f, 0.89f, 0.40f };
     const float flatNorm[3] = { 0.0f, 1.0f, 0.0f };
 
     int dynN = 0;
@@ -1563,18 +1782,18 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         const float* norm = entNorm;
         if (tag.kind == PORT_VOXEL_OAM_DECAL) {
             mflags |= 32u;
-            const float y = elev + 0.25f, z0 = sy0 + scrollY, z1 = sy1 + scrollY;
+            const float y = elev + 0.25f, z0 = (sy0 + scrollY) * zScale, z1 = (sy1 + scrollY) * zScale;
             const float d[4][3] = { { x0, y, z0 }, { x1, y, z0 }, { x0, y, z1 }, { x1, y, z1 } };
             std::memcpy(c, d, sizeof(c));
             norm = flatNorm;
         } else {
             const int foot = std::max<int>(tag.groundY, sy1);
-            const float footZ = foot + scrollY, footY = elev + 0.45f;
+            const float footZ = (foot + scrollY) * zScale, footY = elev + 0.45f;
             const float h0 = (float)(foot - sy0), h1 = (float)(foot - sy1);
-            const float d[4][3] = { { x0, footY + upY * h0, footZ + upZ * h0 },
-                                    { x1, footY + upY * h0, footZ + upZ * h0 },
-                                    { x0, footY + upY * h1, footZ + upZ * h1 },
-                                    { x1, footY + upY * h1, footZ + upZ * h1 } };
+            const float d[4][3] = { { x0, footY + popDy * h0, footZ + popDz * h0 },
+                                    { x1, footY + popDy * h0, footZ + popDz * h0 },
+                                    { x0, footY + popDy * h1, footZ + popDz * h1 },
+                                    { x1, footY + popDy * h1, footZ + popDz * h1 } };
             std::memcpy(c, d, sizeof(c));
         }
         EmitQuadUv(sD.dyn_verts, kMaxDynVerts, dynN, c, norm, o.uv, 1u | (mflags << 4), o.tile, o.pal, o.rowParam);
@@ -1685,14 +1904,14 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     }
     SDL_EndGPUCopyPass(cp);
 
-    /* 4. Camera & Texel-Snapped Orthographic Sun Shadow Matrix. */
-    const float target3[3] = { scrollX + viewW * 0.5f, 0.0f, scrollY + 80.0f };
-    const float camDist = kBaseDistance / std::max(0.5f, cfg->diorama_zoom);
+    /* 4. Telephoto Camera & Texel-Snapped Orthographic Sun Shadow Matrix. */
+    const float fovRad = cfg->diorama_fov_deg * kPi / 180.0f;
+    const float target3[3] = { scrollX + viewW * 0.5f, 0.0f, (scrollY + 80.0f) * zScale };
+    const float camDist = (80.0f / std::max(0.5f, cfg->diorama_zoom)) / std::tan(fovRad * 0.5f);
     const float eye[3] = { target3[0], camDist * std::sin(pitchRad), target3[2] + camDist * std::cos(pitchRad) };
     const float upYAxis[3] = { 0.0f, 1.0f, 0.0f };
 
-    const Mat4 camMvp = Mul(Perspective(cfg->diorama_fov_deg * kPi / 180.0f,
-                                        (float)sD.scene_w / (float)std::max(1, sD.scene_h), 24.0f, 4000.0f),
+    const Mat4 camMvp = Mul(Perspective(fovRad, (float)sD.scene_w / (float)std::max(1, sD.scene_h), 40.0f, 4000.0f),
                             LookAt(eye, target3, upYAxis));
 
     const float azRad = cfg->diorama_sun_azimuth * kPi / 180.0f;
@@ -1704,11 +1923,11 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     };
 
     /* Snap light frustum center to shadow-map texel grid to eliminate shadow edge shimmer! */
-    constexpr float kShadowHalfExtent = 256.0f;
+    constexpr float kShadowHalfExtent = 280.0f;
     const float lightEyeRaw[3] = {
-        target3[0] + sunDir[0] * 380.0f,
-        target3[1] + sunDir[1] * 380.0f,
-        target3[2] + sunDir[2] * 380.0f,
+        target3[0] + sunDir[0] * 420.0f,
+        target3[1] + sunDir[1] * 420.0f,
+        target3[2] + sunDir[2] * 420.0f,
     };
     const Mat4 lightViewRaw = LookAt(lightEyeRaw, target3, upYAxis);
     const float texelWorld = (2.0f * kShadowHalfExtent) / (float)sD.shadow_size;
@@ -1723,7 +1942,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     lightView.m[13] += snapDy;
 
     const Mat4 lightMvp = Mul(OrthoLight(-kShadowHalfExtent, kShadowHalfExtent, -kShadowHalfExtent, kShadowHalfExtent,
-                                         20.0f, 900.0f),
+                                         20.0f, 1000.0f),
                               lightView);
 
     /* =========================================================================
@@ -1790,8 +2009,8 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         DioramaSceneUbo su{};
         su.camAndFade[0] = eye[0]; su.camAndFade[1] = eye[1]; su.camAndFade[2] = eye[2];
         su.camAndFade[3] = cfg->diorama_wall_fade ? 1.0f : 0.0f;
-        /* Tight sightline tunnel: only fade geometry strictly blocking Link's center. */
-        su.fadeParams[0] = 0.28f; su.fadeParams[1] = 10.0f; su.fadeParams[2] = 6.0f; su.fadeParams[3] = 8.0f;
+        /* Tight sightline tunnel + invZScale (sinPitch) in .w for Contact AO un-projection. */
+        su.fadeParams[0] = 0.28f; su.fadeParams[1] = 10.0f; su.fadeParams[2] = 6.0f; su.fadeParams[3] = sinPitch;
 
         /* Directional sun + shadow strength calibrated per biome (bold sunny in
          * Overworld/Forest, atmospheric directional + dynamic torches in Dungeons). */
@@ -1800,19 +2019,19 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         su.sunDirAndElev[0] = sunDir[0]; su.sunDirAndElev[1] = sunDir[1]; su.sunDirAndElev[2] = sunDir[2];
         su.sunDirAndElev[3] = cfg->diorama_shadow_strength * biomeShadowMul;
 
-        /* Balanced sunny miniature daylight in Overworld/Forest (preserves Capcom
-         * emerald greens without neon clipping while keeping bold sun-vs-shadow contrast). */
+        /* Clean, bright sunlit miniature daylight in Overworld/Forest matching the
+         * crisp, airy Pokemon 2.5D references (luminous paths, clean cool slate-blue shadows). */
         const float ambMul = cfg->ambient_intensity;
         if (isOutdoor && !world->is_twilight_area) {
-            su.sunColorAndShadow[0] = 0.45f * ambMul;
-            su.sunColorAndShadow[1] = 0.42f * ambMul;
-            su.sunColorAndShadow[2] = 0.34f * ambMul;
-            su.ambientAndBiome[0] = world->ambient_rgb[0] * 0.88f * ambMul;
-            su.ambientAndBiome[1] = world->ambient_rgb[1] * 0.90f * ambMul;
-            su.ambientAndBiome[2] = world->ambient_rgb[2] * 0.94f * ambMul;
-            su.shadowTintAndAO[0] = 0.44f;
-            su.shadowTintAndAO[1] = 0.54f;
-            su.shadowTintAndAO[2] = 0.78f;
+            su.sunColorAndShadow[0] = 0.48f * ambMul;
+            su.sunColorAndShadow[1] = 0.46f * ambMul;
+            su.sunColorAndShadow[2] = 0.40f * ambMul;
+            su.ambientAndBiome[0] = world->ambient_rgb[0] * 0.94f * ambMul;
+            su.ambientAndBiome[1] = world->ambient_rgb[1] * 0.96f * ambMul;
+            su.ambientAndBiome[2] = world->ambient_rgb[2] * 0.99f * ambMul;
+            su.shadowTintAndAO[0] = 0.46f;
+            su.shadowTintAndAO[1] = 0.56f;
+            su.shadowTintAndAO[2] = 0.76f;
         } else {
             su.sunColorAndShadow[0] = world->sun_rgb[0] * 1.25f * ambMul;
             su.sunColorAndShadow[1] = world->sun_rgb[1] * 1.25f * ambMul;
@@ -1828,16 +2047,15 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         su.ambientAndBiome[3] = (float)world->biome;
         su.shadowTintAndAO[3] = cfg->surface_renewal_enabled ? cfg->contact_ao_strength : 0.0f;
 
-        /* Focus plane tracks Link smoothly while staying anchored near camera
-         * center during cutscenes/room edges so center gameplay is always crisp! */
+        /* Focus plane tracks Link smoothly in Z-compensated world coordinates. */
         float focusZ = target3[2];
         if (world->player_valid) {
-            const float linkRoomZ = (float)(gPlayerEntity.base.y.HALF.HI - gRoomControls.origin_y);
-            focusZ = std::clamp(linkRoomZ, target3[2] - 32.0f, target3[2] + 32.0f);
+            const float linkRoomZ = (float)(gPlayerEntity.base.y.HALF.HI - gRoomControls.origin_y) * zScale;
+            focusZ = std::clamp(linkRoomZ, target3[2] - 32.0f * zScale, target3[2] + 32.0f * zScale);
         }
         su.focusAndDof[0] = focusZ;
-        su.focusAndDof[1] = cfg->diorama_focus_band * 160.0f; /* crisp focal band half-width in px */
-        su.focusAndDof[2] = 78.0f;                            /* smooth bokeh transition distance */
+        su.focusAndDof[1] = cfg->diorama_focus_band * 160.0f * zScale; /* crisp focal band half-width */
+        su.focusAndDof[2] = 54.0f * zScale;                            /* creamy bokeh transition */
         su.focusAndDof[3] = (float)cfg->preset;
 
         su.scrollAndTime[0] = scrollX;
@@ -1853,14 +2071,14 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         su.extraFlags[0] = cfg->water_shader_enabled ? cfg->water_intensity : 0.0f;
         su.extraFlags[1] = 1.0f / (float)sD.shadow_size;
         su.extraFlags[2] = cfg->lighting_enabled ? cfg->dynamic_light_intensity : 0.0f;
-        GatherFadeActors(su, hScale);
+        GatherFadeActors(su, hScale, zScale);
 
-        /* Convert dynamic screen-space lights to room-local 3D world X/Z. */
+        /* Convert dynamic screen-space lights to Z-compensated room-local 3D world X/Z. */
         LightArrayUbo la{};
         for (int i = 0; i < world->light_count && i < HD2D_MAX_LIGHTS; ++i) {
             la.lights[i] = world->lights[i];
             la.lights[i].pos_x += scrollX;
-            la.lights[i].pos_y += scrollY;
+            la.lights[i].pos_y = (la.lights[i].pos_y + scrollY) * zScale;
         }
 
         SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &ct, 1, &dep);
@@ -1920,8 +2138,8 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     {
         const bool sunnyBiome = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
         BloomPreUbo bp{};
-        bp.threshKneeTexel[0] = sunnyBiome ? 0.95f : world->bloom_threshold;
-        bp.threshKneeTexel[1] = sunnyBiome ? 0.28f : world->bloom_knee;
+        bp.threshKneeTexel[0] = sunnyBiome ? 0.90f : world->bloom_threshold;
+        bp.threshKneeTexel[1] = sunnyBiome ? 0.30f : world->bloom_knee;
         bp.threshKneeTexel[2] = 1.0f / (float)sD.scene_w;
         bp.threshKneeTexel[3] = 1.0f / (float)sD.scene_h;
 
