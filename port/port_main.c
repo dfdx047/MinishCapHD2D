@@ -970,6 +970,22 @@ int main(int argc, char* argv[]) {
          * explicit cleanup used if AgbMain ever returns. */
         atexit(Port_Audio_Shutdown);
         fprintf(stderr, "Audio init complete.\n");
+
+        /* Opt-in lossless 48 kHz / 24-bit song extractor: TMC_AUDIO_DUMP="songId,seconds,out.wav" */
+        {
+            const char* dumpSpec = getenv("TMC_AUDIO_DUMP");
+            if (dumpSpec && dumpSpec[0]) {
+                int songId = 0;
+                float secs = 0.0f;
+                char outPath[512] = { 0 };
+                if (sscanf(dumpSpec, "%d,%f,%511[^\n]", &songId, &secs, outPath) == 3) {
+                    extern bool Port_Audio_DumpSongWav(int songId, float seconds, const char* outPath);
+                    bool ok = Port_Audio_DumpSongWav(songId, secs, outPath);
+                    fflush(stderr);
+                    _Exit(ok ? 0 : 2);
+                }
+            }
+        }
     }
 
     /* RetroAchievements. After Port_LoadRom (rc_client hashes gRomData to

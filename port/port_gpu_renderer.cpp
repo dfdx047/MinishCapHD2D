@@ -15,7 +15,15 @@
 
 #include "port_gpu_renderer.h"
 #include "hd2d/port_hd2d.h"
+#include "hd2d/hd2d_config.h"
 #include "port_imgui_menu.h"
+
+#if defined(TMC_REPRO_HARNESS) && !defined(__ANDROID__)
+extern "C" {
+bool Port_Trailer_ShouldRecord(const char** outPrefix, int* outTotalFrames, int* outCaptured);
+void Port_Trailer_NoteCapturedFrame(void);
+}
+#endif
 #include "port_runtime_config.h"
 #include "port_voxel.h"
 #include "port_ppu.h"
@@ -731,6 +739,142 @@ extern "C" bool Port_GPU_PresentFrame(const uint32_t* fb, int fb_w, int fb_h, in
     }
 #endif
     if (Port_HD2D_IsEnabled()) {
+#if defined(TMC_REPRO_HARNESS) && !defined(__ANDROID__)
+        /* Opt-in frame-locked dual trailer recorder (Original GBA + HD-2D on the EXACT same frame):
+         * Enabled ONLY when TMC_TRAILER_PREFIX is active. Zero effect on normal gameplay. */
+        static FILE* sTrailerPipeOrig = nullptr;
+        static FILE* sTrailerPipeHd2d = nullptr;
+        static SDL_GPUTexture* sTrailerTexOrig = nullptr;
+        static SDL_GPUTexture* sTrailerTexHd2d = nullptr;
+        static SDL_GPUTransferBuffer* sTrailerDlOrig = nullptr;
+        static SDL_GPUTransferBuffer* sTrailerDlHd2d = nullptr;
+        static Uint32 sTrailerW = 0, sTrailerH = 0;
+        const char* trPrefix = nullptr;
+        int trTotal = 0, trCap = 0;
+        if (Port_Trailer_ShouldRecord(&trPrefix, &trTotal, &trCap)) {
+            const SDL_GPUTextureFormat fmt = SDL_GetGPUSwapchainTextureFormat(sDevice, sWindow);
+            const bool isBgra = (fmt == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM ||
+                                 fmt == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB);
+            if (!sTrailerPipeOrig && trPrefix && trPrefix[0] && swap_w >= 240 && swap_h >= 160) {
+                sTrailerW = swap_w;
+                sTrailerH = swap_h;
+                SDL_GPUTextureCreateInfo ci = {};
+                ci.type = SDL_GPU_TEXTURETYPE_2D;
+                ci.format = fmt;
+                ci.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+                ci.width = swap_w;
+                ci.height = swap_h;
+                ci.layer_count_or_depth = 1;
+                ci.num_levels = 1;
+                sTrailerTexOrig = SDL_CreateGPUTexture(sDevice, &ci);
+                sTrailerTexHd2d = SDL_CreateGPUTexture(sDevice, &ci);
+                SDL_GPUTransferBufferCreateInfo ti = {};
+                ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+                ti.size = swap_w * swap_h * 4;
+                sTrailerDlOrig = SDL_CreateGPUTransferBuffer(sDevice, &ti);
+                sTrailerDlHd2d = SDL_CreateGPUTransferBuffer(sDevice, &ti);
+
+                const char* pixFmt = isBgra ? "bgra" : "rgba";
+                const int padY = (swap_h < 1080) ? ((1080 - (int)swap_h) / 2) : 0;
+                char cmdOrig[1024], cmdHd2d[1024];
+                if (swap_w == 1920 && swap_h <= 1080) {
+                    std::snprintf(cmdOrig, sizeof(cmdOrig),
+                                  "ffmpeg -y -loglevel error -f rawvideo -pix_fmt %s -s %ux%u -r 60 -i - "
+                                  "-vf \"pad=1920:1080:0:%d:black\" -c:v prores_ks -profile:v 3 -pix_fmt yuv422p10le "
+                                  "\"%s_orig.mov\"",
+                                  pixFmt, swap_w, swap_h, padY, trPrefix);
+                    std::snprintf(cmdHd2d, sizeof(cmdHd2d),
+                                  "ffmpeg -y -loglevel error -f rawvideo -pix_fmt %s -s %ux%u -r 60 -i - "
+                                  "-vf \"pad=1920:1080:0:%d:black\" -c:v prores_ks -profile:v 3 -pix_fmt yuv422p10le "
+                                  "\"%s_hd2d.mov\"",
+                                  pixFmt, swap_w, swap_h, padY, trPrefix);
+                } else {
+                    std::snprintf(cmdOrig, sizeof(cmdOrig),
+                                  "ffmpeg -y -loglevel error -f rawvideo -pix_fmt %s -s %ux%u -r 60 -i - "
+                                  "-vf \"scale=1920:1080:force_original_aspect_ratio=decrease:flags=neighbor,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black\" "
+                                  "-c:v prores_ks -profile:v 3 -pix_fmt yuv422p10le \"%s_orig.mov\"",
+                                  pixFmt, swap_w, swap_h, trPrefix);
+                    std::snprintf(cmdHd2d, sizeof(cmdHd2d),
+                                  "ffmpeg -y -loglevel error -f rawvideo -pix_fmt %s -s %ux%u -r 60 -i - "
+                                  "-vf \"scale=1920:1080:force_original_aspect_ratio=decrease:flags=lanczos,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black\" "
+                                  "-c:v prores_ks -profile:v 3 -pix_fmt yuv422p10le \"%s_hd2d.mov\"",
+                                  pixFmt, swap_w, swap_h, trPrefix);
+                }
+                sTrailerPipeOrig = popen(cmdOrig, "w");
+                sTrailerPipeHd2d = popen(cmdHd2d, "w");
+                std::fprintf(stderr, "[trailer-rec] started dual ProRes 1080p60 capture -> %s_{orig,hd2d}.mov (%ux%u, %d frames)\n",
+                             trPrefix, swap_w, swap_h, trTotal);
+            }
+            if (sTrailerPipeOrig && sTrailerPipeHd2d && sTrailerTexOrig && sTrailerTexHd2d &&
+                swap_w == sTrailerW && swap_h == sTrailerH) {
+                Hd2dConfig* cfg = Hd2d_Config_GetMutable();
+                const bool prevSplit = cfg->split_screen;
+                const float prevPos = cfg->split_pos;
+
+                /* 1. Render 100% HD-2D for this exact frame */
+                cfg->split_screen = false;
+                Port_HD2D_Present(cmd, sTrailerTexHd2d, (int)swap_w, (int)swap_h, sSourceTexture, fb_w, fb_h);
+
+                /* 2. Render 100% Original GBA for this EXACT SAME frame (split_pos=2.0 -> all left, zero line, zero particles) */
+                cfg->split_screen = true;
+                cfg->split_pos = 2.0f;
+                Port_HD2D_Present(cmd, sTrailerTexOrig, (int)swap_w, (int)swap_h, sSourceTexture, fb_w, fb_h);
+
+                cfg->split_screen = prevSplit;
+                cfg->split_pos = prevPos;
+
+                /* Blit HD-2D to live window for monitoring */
+                SDL_GPUBlitInfo blit = {};
+                blit.source.texture = sTrailerTexHd2d;
+                blit.source.w = swap_w;
+                blit.source.h = swap_h;
+                blit.destination.texture = swap_tex;
+                blit.destination.w = swap_w;
+                blit.destination.h = swap_h;
+                blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
+                blit.filter = SDL_GPU_FILTER_NEAREST;
+                SDL_BlitGPUTexture(cmd, &blit);
+
+                /* Download both targets in one copy pass */
+                SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
+                SDL_GPUTextureRegion r1 = {}; r1.texture = sTrailerTexOrig; r1.w = swap_w; r1.h = swap_h; r1.d = 1;
+                SDL_GPUTextureTransferInfo d1 = {}; d1.transfer_buffer = sTrailerDlOrig;
+                SDL_DownloadFromGPUTexture(cp, &r1, &d1);
+                SDL_GPUTextureRegion r2 = {}; r2.texture = sTrailerTexHd2d; r2.w = swap_w; r2.h = swap_h; r2.d = 1;
+                SDL_GPUTextureTransferInfo d2 = {}; d2.transfer_buffer = sTrailerDlHd2d;
+                SDL_DownloadFromGPUTexture(cp, &r2, &d2);
+                SDL_EndGPUCopyPass(cp);
+
+                SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+                if (fence && SDL_WaitForGPUFences(sDevice, true, &fence, 1)) {
+                    const size_t bytes = (size_t)swap_w * (size_t)swap_h * 4u;
+                    void* pOrig = SDL_MapGPUTransferBuffer(sDevice, sTrailerDlOrig, false);
+                    void* pHd2d = SDL_MapGPUTransferBuffer(sDevice, sTrailerDlHd2d, false);
+                    if (pOrig && pHd2d) {
+                        (void)std::fwrite(pOrig, 1, bytes, sTrailerPipeOrig);
+                        (void)std::fwrite(pHd2d, 1, bytes, sTrailerPipeHd2d);
+                    }
+                    if (pOrig) SDL_UnmapGPUTransferBuffer(sDevice, sTrailerDlOrig);
+                    if (pHd2d) SDL_UnmapGPUTransferBuffer(sDevice, sTrailerDlHd2d);
+                    Port_Trailer_NoteCapturedFrame();
+                    if (trCap + 1 >= trTotal) {
+                        std::fflush(sTrailerPipeOrig);
+                        std::fflush(sTrailerPipeHd2d);
+                        pclose(sTrailerPipeOrig);
+                        pclose(sTrailerPipeHd2d);
+                        sTrailerPipeOrig = nullptr;
+                        sTrailerPipeHd2d = nullptr;
+                        std::fprintf(stderr, "[trailer-rec] finished %d synchronized frames -> %s_{orig,hd2d}.mov\n",
+                                     trCap + 1, trPrefix);
+                        std::fflush(stderr);
+                        _Exit(0);
+                    }
+                }
+                if (fence) SDL_ReleaseGPUFence(sDevice, fence);
+                return true;
+            }
+        }
+#endif
         SDL_GPUTexture* hd2dCapture = nullptr;
         if (Port_PPU_PresentationCapturePath()) {
             SDL_GPUTextureCreateInfo cinfo = {};

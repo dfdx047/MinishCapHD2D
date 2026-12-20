@@ -16,6 +16,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdbool.h>
 #include <string.h>
 #include <errno.h>
 #include <ctype.h>
@@ -93,6 +94,63 @@ static void RoomCap_DumpPpu(const char* path) {
 
 #define KEYINPUT_REG 0x130
 #define START_BUTTON 0x0008
+
+/* ---- Opt-in Dual Frame-Locked Trailer Recorder state ---- */
+static char sTrailerPrefix[512] = { 0 };
+static int sTrailerActive = 0;
+static int sTrailerTotalFrames = 0;
+static int sTrailerCaptured = 0;
+
+bool Port_Trailer_ShouldRecord(const char** outPrefix, int* outTotalFrames, int* outCaptured) {
+    if (!sTrailerActive) return false;
+    if (outPrefix) *outPrefix = sTrailerPrefix;
+    if (outTotalFrames) *outTotalFrames = sTrailerTotalFrames;
+    if (outCaptured) *outCaptured = sTrailerCaptured;
+    return true;
+}
+
+void Port_Trailer_NoteCapturedFrame(void) {
+    ++sTrailerCaptured;
+}
+
+/* Parse & drive scripted directional/action steps: "W:20;D:70;R:90;A:6;DR:60;ROLL:4;..." */
+static void Trailer_DriveScript(int relFrame) {
+    const char* script = getenv("TMC_TRAILER_SCRIPT");
+    if (!script || !script[0]) return;
+    extern void Port_Config_TestForceEdge(int input);
+    const char* p = script;
+    int cursor = 0;
+    while (*p) {
+        while (*p == ';' || *p == ' ') ++p;
+        if (!*p) break;
+        char cmd[16] = { 0 };
+        int ci = 0;
+        while (*p && *p != ':' && *p != ';' && ci < 15) cmd[ci++] = *p++;
+        int dur = 0;
+        if (*p == ':') {
+            ++p;
+            dur = atoi(p);
+            while (*p && *p != ';') ++p;
+        }
+        if (dur <= 0) continue;
+        if (relFrame >= cursor && relFrame < cursor + dur) {
+            /* PORT_INPUT_A=0, B=1, RIGHT=4, LEFT=5, UP=6, DOWN=7, R=8 */
+            if (strcmp(cmd, "R") == 0)       { Port_Config_TestForceEdge(4); }
+            else if (strcmp(cmd, "L") == 0)  { Port_Config_TestForceEdge(5); }
+            else if (strcmp(cmd, "U") == 0)  { Port_Config_TestForceEdge(6); }
+            else if (strcmp(cmd, "D") == 0)  { Port_Config_TestForceEdge(7); }
+            else if (strcmp(cmd, "UR") == 0) { Port_Config_TestForceEdge(6); Port_Config_TestForceEdge(4); }
+            else if (strcmp(cmd, "UL") == 0) { Port_Config_TestForceEdge(6); Port_Config_TestForceEdge(5); }
+            else if (strcmp(cmd, "DR") == 0) { Port_Config_TestForceEdge(7); Port_Config_TestForceEdge(4); }
+            else if (strcmp(cmd, "DL") == 0) { Port_Config_TestForceEdge(7); Port_Config_TestForceEdge(5); }
+            else if (strcmp(cmd, "A") == 0)  { if (relFrame == cursor || relFrame == cursor + 1) Port_Config_TestForceEdge(0); }
+            else if (strcmp(cmd, "B") == 0)  { if (relFrame == cursor || relFrame == cursor + 1) Port_Config_TestForceEdge(1); }
+            else if (strcmp(cmd, "ROLL") == 0) { if (relFrame == cursor || relFrame == cursor + 1) Port_Config_TestForceEdge(8); }
+            return;
+        }
+        cursor += dur;
+    }
+}
 
 void Port_ReproRoomCap_Tick(unsigned int frame) {
     static int active = -1;
@@ -452,6 +510,28 @@ void Port_ReproRoomCap_Tick(unsigned int frame) {
 
     /* Once stable in TASK_GAME, warp to the target (re-renders from active ROM). */
     if (booted && !warp_done && gMain.task == TASK_GAME && frame % 20 == 0) {
+        /* If TMC_TRAILER_PREFIX is set (or TMC_ROOMCAP_PROGRESS), initialize full
+         * adventure state (TABIDACHI + sword + flippers + full hearts + no FPS counter)
+         * unless TMC_TRAILER_PROLOGUE=1 is requested for intro scenes! */
+        static int trProgressDone = 0;
+        const char* trPref = getenv("TMC_TRAILER_PREFIX");
+        const char* trProl = getenv("TMC_TRAILER_PROLOGUE");
+        if (!trProgressDone && trPref && trPref[0]) {
+            trProgressDone = 1;
+            extern void Port_Config_SetShowFps(bool on);
+            Port_Config_SetShowFps(false);
+            gSave.stats.health = gSave.stats.maxHealth;
+            if (!trProl || strcmp(trProl, "1") != 0) {
+                SetGlobalFlag(TABIDACHI);
+                SetGlobalFlag(LV1_CLEAR);
+                SetInventoryValue(ITEM_SMITH_SWORD, 1);
+                SetInventoryValue(ITEM_FLIPPERS, 1);
+                SetInventoryValue(ITEM_EARTH_ELEMENT, 1);
+                SetInventoryValue(ITEM_KINSTONE_BAG, 1);
+                gSave.stats.equipped[0] = ITEM_SMITH_SWORD;
+                UpdateGlobalProgress();
+            }
+        }
         int rc = Port_DebugAction_Warp((unsigned char)a, (unsigned char)r, (unsigned short)x, (unsigned short)y,
                                        (unsigned char)l);
         fprintf(stderr, "[roomcap] frame %u: warp -> %d (task=%u area=0x%02x room=0x%02x)\n", frame, rc,
@@ -459,6 +539,25 @@ void Port_ReproRoomCap_Tick(unsigned int frame) {
         if (rc == 1) {
             warp_done = 1;
             cap_frame = (int)(frame + settle);
+        }
+    }
+
+    /* Opt-in Dual Frame-Locked Trailer Recorder driver */
+    if (warp_done && cap_frame) {
+        const char* trPref = getenv("TMC_TRAILER_PREFIX");
+        if (trPref && trPref[0]) {
+            if ((int)frame >= cap_frame) {
+                if (!sTrailerActive) {
+                    strncpy(sTrailerPrefix, trPref, sizeof(sTrailerPrefix) - 1);
+                    const char* tf = getenv("TMC_TRAILER_FRAMES");
+                    sTrailerTotalFrames = (tf && atoi(tf) > 0) ? atoi(tf) : 600;
+                    sTrailerCaptured = 0;
+                    sTrailerActive = 1;
+                }
+                gSave.stats.health = gSave.stats.maxHealth;
+                Trailer_DriveScript((int)frame - cap_frame);
+            }
+            return;
         }
     }
 

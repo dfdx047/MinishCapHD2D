@@ -473,3 +473,92 @@ void Port_Audio_SetMasterVolume(float volume) {
 float Port_Audio_GetMasterVolume(void) {
     return Port_M4A_Backend_GetMasterVolume();
 }
+
+/* Opt-in offline lossless 48 kHz / 24-bit stereo WAV extractor for trailer/OST
+ * production (invoked only when TMC_AUDIO_DUMP="songId,seconds,out.wav" is set). */
+bool Port_Audio_DumpSongWav(int songId, float seconds, const char* outPath) {
+    if (!outPath || !outPath[0] || songId <= 0 || seconds <= 0.1f) {
+        return false;
+    }
+    Port_Audio_SetPaused(true);
+    Port_M4A_Backend_Reset();
+    Port_M4A_Backend_SetGbaAccurate(false);
+    Port_M4A_Backend_SetMasterVolume(1.0f);
+    Port_M4A_Backend_SetReverbLevel(5); /* gentle studio room air on PCM; PSG stays dry */
+
+    if (!Port_M4A_Backend_StartSongById(0, (uint16_t)songId)) {
+        fprintf(stderr, "[audio-dump] failed to start songId=%d\n", songId);
+        return false;
+    }
+
+    const uint32_t totalFrames = (uint32_t)(seconds * (float)PORT_AUDIO_SAMPLE_RATE);
+    const uint32_t dataBytes = totalFrames * 2u * 3u; /* stereo 24-bit PCM */
+    const uint32_t riffSize = 36u + dataBytes;
+
+    FILE* fp = fopen(outPath, "wb");
+    if (!fp) {
+        fprintf(stderr, "[audio-dump] cannot open %s\n", outPath);
+        return false;
+    }
+
+    /* Standard 44-byte WAV header: 48000 Hz, 2 ch, 24-bit signed little-endian PCM */
+    uint8_t hdr[44] = {
+        'R', 'I', 'F', 'F',
+        (uint8_t)(riffSize & 0xFFu), (uint8_t)((riffSize >> 8) & 0xFFu),
+        (uint8_t)((riffSize >> 16) & 0xFFu), (uint8_t)((riffSize >> 24) & 0xFFu),
+        'W', 'A', 'V', 'E',
+        'f', 'm', 't', ' ',
+        16, 0, 0, 0,
+        1, 0,       /* PCM */
+        2, 0,       /* Stereo */
+        0x80, 0xBB, 0, 0, /* 48000 Hz */
+        0x00, 0x65, 0x04, 0, /* byte rate = 48000 * 6 = 288000 */
+        6, 0,       /* block align = 6 */
+        24, 0,      /* 24 bits/sample */
+        'd', 'a', 't', 'a',
+        (uint8_t)(dataBytes & 0xFFu), (uint8_t)((dataBytes >> 8) & 0xFFu),
+        (uint8_t)((dataBytes >> 16) & 0xFFu), (uint8_t)((dataBytes >> 24) & 0xFFu),
+    };
+    fwrite(hdr, 1, sizeof(hdr), fp);
+
+    float fbuf[1024 * 2];
+    uint8_t out24[1024 * 6];
+    float hpInL = 0.0f, hpOutL = 0.0f, hpInR = 0.0f, hpOutR = 0.0f;
+    uint32_t done = 0;
+    while (done < totalFrames) {
+        const uint32_t chunk = (totalFrames - done > 1024u) ? 1024u : (totalFrames - done);
+        Port_M4A_Backend_Render(fbuf, chunk, false);
+        for (uint32_t i = 0; i < chunk; ++i) {
+            float l = fbuf[i * 2 + 0];
+            float r = fbuf[i * 2 + 1];
+            float hl = kHpAlpha * (hpOutL + l - hpInL);
+            float hr = kHpAlpha * (hpOutR + r - hpInR);
+            hpInL = l; hpOutL = hl;
+            hpInR = r; hpOutR = hr;
+
+            /* Subtle 1.16x mid/side widening + smooth tanh soft clip at 24-bit scale */
+            float mid = 0.5f * (hl + hr);
+            float side = 0.5f * (hl - hr) * 1.16f;
+            float sl = Port_Audio_SoftClip(mid + side) / 32768.0f;
+            float sr = Port_Audio_SoftClip(mid - side) / 32768.0f;
+            if (sl > 0.99999f) sl = 0.99999f;
+            if (sl < -0.99999f) sl = -0.99999f;
+            if (sr > 0.99999f) sr = 0.99999f;
+            if (sr < -0.99999f) sr = -0.99999f;
+            int32_t il = (int32_t)lrintf(sl * 8388607.0f);
+            int32_t ir = (int32_t)lrintf(sr * 8388607.0f);
+            out24[i * 6 + 0] = (uint8_t)(il & 0xFF);
+            out24[i * 6 + 1] = (uint8_t)((il >> 8) & 0xFF);
+            out24[i * 6 + 2] = (uint8_t)((il >> 16) & 0xFF);
+            out24[i * 6 + 3] = (uint8_t)(ir & 0xFF);
+            out24[i * 6 + 4] = (uint8_t)((ir >> 8) & 0xFF);
+            out24[i * 6 + 5] = (uint8_t)((ir >> 16) & 0xFF);
+        }
+        fwrite(out24, 1, (size_t)chunk * 6u, fp);
+        done += chunk;
+    }
+    fclose(fp);
+    fprintf(stderr, "[audio-dump] wrote %u frames (%.2fs, 48kHz/24-bit stereo) songId=%d -> %s\n",
+            totalFrames, seconds, songId, outPath);
+    return true;
+}

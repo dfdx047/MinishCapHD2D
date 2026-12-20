@@ -98,6 +98,7 @@ _Deparsed_XSubs.pm
 *.sna
 __pycache__
 Info.plist
+trailer_work/
 ctx.c
 
 .xmake
