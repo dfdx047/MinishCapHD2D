@@ -51,8 +51,10 @@ data class Hd2dSettings(
     val widescreenMode: Int = WIDESCREEN_16_9,     // 0 = 16:9, 1 = Fullscreen (21:9), 2 = GBA 3:2
     val audioMasterVolume: Float = 1.00f,          // 0..1
     val touchMode: Int = TOUCH_AUTO,               // 0 = Auto (hide on gamepad), 1 = Always, 2 = Hidden
-    val touchOpacity: Float = 0.72f,               // 0.25..1.0
+    val touchOpacity: Float = 0.78f,               // 0.25..1.0
     val touchScale: Float = 1.00f,                 // 0.75..1.35
+    val touchGlassGlow: Float = 0.85f,             // 0.20..1.40 Liquid Glass specular sheen
+    val touchBottomOffsetDp: Float = 16.0f,        // 4..48 dp ergonomic bottom margin
     val hapticsEnabled: Boolean = true,
     val buttonLayout: Int = LAYOUT_NINTENDO,       // 0 = Nintendo (B/A), 1 = Xbox (A/B)
     val showFpsPill: Boolean = true,

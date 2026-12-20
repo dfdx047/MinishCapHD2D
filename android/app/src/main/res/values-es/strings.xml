@@ -7,8 +7,10 @@
 
     <!-- Navigation Tabs -->
     <string name="tab_play">Jugar</string>
-    <string name="tab_visual">Visual y Controles</string>
-    <string name="tab_rom">ROM, Parche y Guardados</string>
+    <string name="tab_graphics">Gráficos</string>
+    <string name="tab_controls">Controles</string>
+    <string name="tab_rom">ROM</string>
+    <string name="tab_about">Acerca</string>
 
     <!-- Play Tab -->
     <string name="cta_play">Entrar en Hyrule</string>
@@ -136,6 +138,9 @@
     <string name="touch_mode_hidden">Ocultos</string>
     <string name="slider_touch_opacity">Opacidad Táctil</string>
     <string name="slider_touch_scale">Escala de Botones</string>
+    <string name="slider_touch_glass_glow">Brillo Liquid Glass</string>
+    <string name="slider_touch_bottom_offset">Margen Inferior Ergonómico</string>
+    <string name="controls_preview_badge">Vista Previa Liquid Glass • Prueba el toque</string>
     <string name="toggle_haptics">Vibración Háptica</string>
     <string name="button_layout_label">Distribución de Botones</string>
     <string name="layout_nintendo">Nintendo (B / A)</string>
@@ -158,11 +163,31 @@
     <string name="toast_defaults_restored">Calibración de lanzamiento restaurada</string>
     <string name="gamepad_connected_badge">Mando Conectado</string>
 
-    <!-- Touch Control Labels -->
+    <!-- Touch Control Labels & Minish Cap Hints -->
     <string name="btn_a">A</string>
     <string name="btn_b">B</string>
     <string name="btn_l">L</string>
     <string name="btn_r">R</string>
     <string name="btn_start">START</string>
     <string name="btn_select">SELECT</string>
+    <string name="touch_hint_a">ESPADA</string>
+    <string name="touch_hint_b">OBJETO</string>
+    <string name="touch_hint_l">PIEDRA</string>
+    <string name="touch_hint_r">RODAR</string>
+    <string name="touch_hint_start">MENÚ</string>
+    <string name="touch_hint_select">EZLO</string>
+
+    <!-- About Tab -->
+    <string name="about_author_line">Port Android y Remaster HD-2D por %1$s</string>
+    <string name="about_bio">Remaster nativo ARM64 NEON + Vulkan 1.1 con profundidad 2.5D Diorama Mirage, sombras reales, panel lateral en vivo y controles Liquid Glass.</string>
+    <string name="about_version_badge">Versión %1$s • Vulkan 1.1 • ARM64 NEON</string>
+    <string name="about_links_title">Autor y Comunidad</string>
+    <string name="about_github_title">Portafolio en GitHub</string>
+    <string name="about_discord_title">Comunidad de Discord</string>
+    <string name="about_telegram_title">Grupo de Telegram</string>
+    <string name="about_kofi_title">Apoyar en Ko-fi</string>
+    <string name="about_youtube_title">Canal de YouTube</string>
+    <string name="about_credits_title">Créditos Open-Source</string>
+    <string name="about_credits_body">Construido sobre Project Picori (999sian/tmc), descompilación zeldaret/tmc y SDL3. Requiere tu propia copia legal de la ROM GBA USA.</string>
+    <string name="about_upstream_title">Upstream Project Picori</string>
 </resources>

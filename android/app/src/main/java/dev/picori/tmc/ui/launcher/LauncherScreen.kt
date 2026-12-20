@@ -1,8 +1,12 @@
 package dev.picori.tmc.ui.launcher
 
+import android.content.Intent
 import android.content.res.Configuration
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,22 +20,31 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.LocalCafe
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SdStorage
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.SmartDisplay
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,18 +70,27 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import dev.picori.tmc.BuildConfig
 import dev.picori.tmc.R
+import dev.picori.tmc.data.AuthorLinks
 import dev.picori.tmc.data.Hd2dSettings
 import dev.picori.tmc.rom.RomStatus
-import dev.picori.tmc.ui.components.Hd2dAllControlsList
+import dev.picori.tmc.ui.components.AnimatedHyrulePlayButton
+import dev.picori.tmc.ui.components.Hd2dGraphicsControlsList
 import dev.picori.tmc.ui.components.MinishHeroBanner
+import dev.picori.tmc.ui.components.TouchAndGamepadControlsList
 import dev.picori.tmc.ui.components.ZeldaChoiceRow
 import dev.picori.tmc.ui.components.ZeldaLabeledSwitch
 import dev.picori.tmc.ui.components.ZeldaSectionCard
+import dev.picori.tmc.ui.ingame.LiquidGlassControlsPreview
 import dev.picori.tmc.ui.theme.ZeldaColors
 import dev.picori.tmc.ui.theme.safeAlpha
 
@@ -93,8 +115,10 @@ fun LauncherScreen(
 
     val tabs = listOf(
         Triple(0, stringResource(R.string.tab_play), Icons.Rounded.PlayArrow),
-        Triple(1, stringResource(R.string.tab_visual), Icons.Rounded.Tune),
-        Triple(2, stringResource(R.string.tab_rom), Icons.Rounded.SdStorage)
+        Triple(1, stringResource(R.string.tab_graphics), Icons.Rounded.AutoAwesome),
+        Triple(2, stringResource(R.string.tab_controls), Icons.Rounded.SportsEsports),
+        Triple(3, stringResource(R.string.tab_rom), Icons.Rounded.SdStorage),
+        Triple(4, stringResource(R.string.tab_about), Icons.Rounded.Info)
     )
 
     val bgBrush = Brush.verticalGradient(
@@ -145,7 +169,7 @@ fun LauncherScreen(
                     containerColor = ZeldaColors.SurfaceCard,
                     modifier = Modifier.fillMaxHeight()
                 ) {
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     tabs.forEach { (idx, label, icon) ->
                         NavigationRailItem(
                             selected = selectedTab == idx,
@@ -180,15 +204,19 @@ fun LauncherScreen(
                             compactHero = isLandscape,
                             onPlayClick = onPlayClick,
                             onImportRomClick = onImportRomClick,
-                            onOpenRomTab = { selectedTab = 2 }
+                            onOpenRomTab = { selectedTab = 3 }
                         )
-                        1 -> Hd2dAllControlsList(
+                        1 -> Hd2dGraphicsControlsList(
                             settings = settings,
                             compact = false,
                             onUpdate = onUpdateSettings,
                             onResetVisualDefaults = onResetVisualDefaults
                         )
-                        2 -> RomAndTranslationTabContent(
+                        2 -> ControlsTabContent(
+                            settings = settings,
+                            onUpdateSettings = onUpdateSettings
+                        )
+                        3 -> RomAndTranslationTabContent(
                             settings = settings,
                             romStatus = romStatus,
                             onImportRomClick = onImportRomClick,
@@ -201,6 +229,7 @@ fun LauncherScreen(
                             onImportSramClick = onImportSramClick,
                             onLanguageSelected = onLanguageSelected
                         )
+                        4 -> AboutTabContent()
                     }
                     Spacer(modifier = Modifier.height(16.dp))
                 }
@@ -249,7 +278,6 @@ private fun PlayTabContent(
     MinishHeroBanner(compact = compactHero)
 
     if (!romStatus.hasValidUsaRom) {
-        // Prominent Zelda-themed USA ROM requirement banner
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -308,32 +336,15 @@ private fun PlayTabContent(
         }
     }
 
-    // Primary Play CTA
-    Button(
-        onClick = { if (romStatus.hasValidUsaRom) onPlayClick() else onImportRomClick() },
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 56.dp),
-        shape = RoundedCornerShape(14.dp),
+    // Animated Liquid-Glass + Shimmer Primary Play CTA
+    AnimatedHyrulePlayButton(
+        text = stringResource(
+            if (romStatus.hasValidUsaRom) R.string.cta_play else R.string.cta_play_disabled
+        ),
         enabled = romStatus.hasValidUsaRom,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = ZeldaColors.HyruleEmerald,
-            contentColor = ZeldaColors.ForestDeep,
-            disabledContainerColor = ZeldaColors.SurfaceElevated,
-            disabledContentColor = ZeldaColors.TextMuted
-        )
-    ) {
-        Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = stringResource(
-                if (romStatus.hasValidUsaRom) R.string.cta_play else R.string.cta_play_disabled
-            ),
-            style = MaterialTheme.typography.titleMedium
-        )
-    }
+        onClick = { if (romStatus.hasValidUsaRom) onPlayClick() else onImportRomClick() }
+    )
 
-    // Compact Status Cards Grid
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -390,7 +401,6 @@ private fun PlayTabContent(
         )
     }
 
-    // Live overlay quick hint
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -430,6 +440,193 @@ private fun PlayTabContent(
             Spacer(modifier = Modifier.width(8.dp))
             Text(stringResource(R.string.patch_section_title))
         }
+    }
+}
+
+@Composable
+private fun ControlsTabContent(
+    settings: Hd2dSettings,
+    onUpdateSettings: (Hd2dSettings) -> Unit
+) {
+    LiquidGlassControlsPreview(settings = settings)
+    TouchAndGamepadControlsList(
+        settings = settings,
+        compact = false,
+        initiallyExpanded = true,
+        onUpdate = onUpdateSettings
+    )
+}
+
+@Composable
+private fun AboutTabContent() {
+    val context = LocalContext.current
+
+    fun openExternal(url: String) {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }
+    }
+
+    // Author & Port Identity Card
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = ZeldaColors.SurfaceCard,
+        border = BorderStroke(1.2.dp, ZeldaColors.PicoriGold.safeAlpha(0.42f))
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.app_name),
+                style = MaterialTheme.typography.headlineMedium,
+                color = ZeldaColors.PicoriGoldBright
+            )
+            Text(
+                text = stringResource(R.string.about_author_line, AuthorLinks.AUTHOR_NAME),
+                style = MaterialTheme.typography.titleMedium,
+                color = ZeldaColors.HyruleEmerald
+            )
+            Text(
+                text = stringResource(R.string.about_bio),
+                style = MaterialTheme.typography.bodyMedium,
+                color = ZeldaColors.TextSecondary
+            )
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = ZeldaColors.ForestDeep,
+                border = BorderStroke(1.dp, ZeldaColors.HyruleEmerald.safeAlpha(0.40f))
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.about_version_badge,
+                        BuildConfig.VERSION_NAME
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ZeldaColors.PicoriGoldBright,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+        }
+    }
+
+    // Community & Support Links Section
+    ZeldaSectionCard(
+        title = stringResource(R.string.about_links_title),
+        initiallyExpanded = true
+    ) {
+        AboutLinkRow(
+            icon = Icons.Rounded.Code,
+            accent = Color(0xFFE6EDF3),
+            title = stringResource(R.string.about_github_title),
+            subtitle = AuthorLinks.GITHUB_HANDLE,
+            onClick = { openExternal(AuthorLinks.GITHUB_URL) }
+        )
+        AboutLinkRow(
+            icon = Icons.Rounded.Forum,
+            accent = Color(0xFF7289FF),
+            title = stringResource(R.string.about_discord_title),
+            subtitle = AuthorLinks.DISCORD_HANDLE,
+            onClick = { openExternal(AuthorLinks.DISCORD_URL) }
+        )
+        AboutLinkRow(
+            icon = Icons.AutoMirrored.Rounded.Send,
+            accent = Color(0xFF34B7F1),
+            title = stringResource(R.string.about_telegram_title),
+            subtitle = AuthorLinks.TELEGRAM_HANDLE,
+            onClick = { openExternal(AuthorLinks.TELEGRAM_URL) }
+        )
+        AboutLinkRow(
+            icon = Icons.Rounded.LocalCafe,
+            accent = Color(0xFFFF6B6B),
+            title = stringResource(R.string.about_kofi_title),
+            subtitle = AuthorLinks.KOFI_HANDLE,
+            onClick = { openExternal(AuthorLinks.KOFI_URL) }
+        )
+        AboutLinkRow(
+            icon = Icons.Rounded.SmartDisplay,
+            accent = Color(0xFFFF4E45),
+            title = stringResource(R.string.about_youtube_title),
+            subtitle = AuthorLinks.YOUTUBE_HANDLE,
+            onClick = { openExternal(AuthorLinks.YOUTUBE_URL) }
+        )
+    }
+
+    // Open-Source Credits
+    ZeldaSectionCard(
+        title = stringResource(R.string.about_credits_title),
+        initiallyExpanded = true
+    ) {
+        Text(
+            text = stringResource(R.string.about_credits_body),
+            style = MaterialTheme.typography.bodyMedium,
+            color = ZeldaColors.TextSecondary
+        )
+        AboutLinkRow(
+            icon = Icons.Rounded.Code,
+            accent = ZeldaColors.HyruleEmerald,
+            title = stringResource(R.string.about_upstream_title),
+            subtitle = "github.com/999sian/tmc",
+            onClick = { openExternal(AuthorLinks.UPSTREAM_PICORI_URL) }
+        )
+    }
+}
+
+@Composable
+private fun AboutLinkRow(
+    icon: ImageVector,
+    accent: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
+            .clip(shape)
+            .background(ZeldaColors.ForestDeep.safeAlpha(0.76f))
+            .border(BorderStroke(1.dp, accent.safeAlpha(0.32f)), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(accent.safeAlpha(0.16f))
+                .border(1.dp, accent.safeAlpha(0.45f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = ZeldaColors.TextPrimary
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelMedium,
+                color = ZeldaColors.TextSecondary
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+            contentDescription = null,
+            tint = ZeldaColors.PicoriGold.safeAlpha(0.85f),
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 
@@ -482,7 +679,6 @@ private fun RomAndTranslationTabContent(
     onImportSramClick: () -> Unit,
     onLanguageSelected: (String) -> Unit
 ) {
-    // 1. USA ROM Card
     ZeldaSectionCard(title = stringResource(R.string.rom_banner_title), initiallyExpanded = true) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -526,7 +722,6 @@ private fun RomAndTranslationTabContent(
         }
     }
 
-    // 2. External PT-BR Patcher Card
     ZeldaSectionCard(title = stringResource(R.string.patch_section_title), initiallyExpanded = true) {
         Text(
             text = stringResource(R.string.patch_section_body),
@@ -580,7 +775,6 @@ private fun RomAndTranslationTabContent(
         }
     }
 
-    // 3. SRAM Backup & Restore
     ZeldaSectionCard(title = stringResource(R.string.sram_section_title), initiallyExpanded = true) {
         Text(
             text = stringResource(R.string.sram_section_body),
@@ -617,7 +811,6 @@ private fun RomAndTranslationTabContent(
         }
     }
 
-    // 4. App Language Selector (System / PT-BR / EN / ES)
     ZeldaSectionCard(title = stringResource(R.string.language_section_title), initiallyExpanded = true) {
         val langIdx = when (settings.languageTag) {
             Hd2dSettings.LANG_PT_BR -> 1

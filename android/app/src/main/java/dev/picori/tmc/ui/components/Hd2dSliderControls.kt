@@ -221,11 +221,10 @@ fun ZeldaLabeledSwitch(
 }
 
 /**
- * Shared full suite of HD-2D & Diorama Mirage sliders/toggles.
- * Used identically by both the Launcher's Visual tab and the In-Game Live Side Overlay.
+ * Full suite of HD-2D & Diorama Mirage graphics + display/audio sliders and toggles.
  */
 @Composable
-fun Hd2dAllControlsList(
+fun Hd2dGraphicsControlsList(
     settings: Hd2dSettings,
     compact: Boolean,
     onUpdate: (Hd2dSettings) -> Unit,
@@ -484,10 +483,41 @@ fun Hd2dAllControlsList(
         )
     }
 
-    // 9. Touch & Gamepad Controls
+    // Restore frozen launch calibration button
+    OutlinedButton(
+        onClick = onResetVisualDefaults,
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, ZeldaColors.PicoriGold.safeAlpha(0.55f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = ZeldaColors.PicoriGoldBright)
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.RestartAlt,
+            contentDescription = null,
+            modifier = Modifier.padding(end = 8.dp)
+        )
+        Text(
+            text = stringResource(R.string.action_reset_defaults),
+            style = MaterialTheme.typography.labelLarge
+        )
+    }
+}
+
+/**
+ * Dedicated Liquid Glass touch & gamepad controls configuration section.
+ */
+@Composable
+fun TouchAndGamepadControlsList(
+    settings: Hd2dSettings,
+    compact: Boolean,
+    initiallyExpanded: Boolean = true,
+    onUpdate: (Hd2dSettings) -> Unit
+) {
     ZeldaSectionCard(
         title = stringResource(R.string.sec_controls),
-        initiallyExpanded = false,
+        initiallyExpanded = initiallyExpanded,
         compact = compact
     ) {
         Text(
@@ -516,6 +546,19 @@ fun Hd2dAllControlsList(
             valueRange = 0.75f..1.35f,
             onValueChange = { onUpdate(settings.copy(touchScale = it)) }
         )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_touch_glass_glow),
+            value = settings.touchGlassGlow,
+            valueRange = 0.20f..1.40f,
+            onValueChange = { onUpdate(settings.copy(touchGlassGlow = it)) }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_touch_bottom_offset),
+            value = settings.touchBottomOffsetDp,
+            valueRange = 4f..48f,
+            valueFormat = "%.0f dp",
+            onValueChange = { onUpdate(settings.copy(touchBottomOffsetDp = it)) }
+        )
         ZeldaLabeledSwitch(
             label = stringResource(R.string.toggle_haptics),
             checked = settings.hapticsEnabled,
@@ -535,25 +578,28 @@ fun Hd2dAllControlsList(
             onSelected = { onUpdate(settings.copy(buttonLayout = it)) }
         )
     }
+}
 
-    // Restore frozen launch calibration button
-    OutlinedButton(
-        onClick = onResetVisualDefaults,
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 48.dp),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, ZeldaColors.PicoriGold.safeAlpha(0.55f)),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = ZeldaColors.PicoriGoldBright)
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.RestartAlt,
-            contentDescription = null,
-            modifier = Modifier.padding(end = 8.dp)
-        )
-        Text(
-            text = stringResource(R.string.action_reset_defaults),
-            style = MaterialTheme.typography.labelLarge
-        )
-    }
+/**
+ * Combined suite used by the In-Game Live Side Overlay (all Graphics + Liquid Glass Controls).
+ */
+@Composable
+fun Hd2dAllControlsList(
+    settings: Hd2dSettings,
+    compact: Boolean,
+    onUpdate: (Hd2dSettings) -> Unit,
+    onResetVisualDefaults: () -> Unit
+) {
+    Hd2dGraphicsControlsList(
+        settings = settings,
+        compact = compact,
+        onUpdate = onUpdate,
+        onResetVisualDefaults = onResetVisualDefaults
+    )
+    TouchAndGamepadControlsList(
+        settings = settings,
+        compact = compact,
+        initiallyExpanded = false,
+        onUpdate = onUpdate
+    )
 }

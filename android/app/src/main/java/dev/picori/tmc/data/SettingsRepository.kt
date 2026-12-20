@@ -80,6 +80,8 @@ class SettingsRepository private constructor(private val dataStore: DataStore<Pr
             touchMode = p[KEY_TOUCH_MODE] ?: d.touchMode,
             touchOpacity = (p[KEY_TOUCH_OPACITY] ?: d.touchOpacity).coerceIn(0.25f, 1f),
             touchScale = (p[KEY_TOUCH_SCALE] ?: d.touchScale).coerceIn(0.75f, 1.35f),
+            touchGlassGlow = (p[KEY_TOUCH_GLASS_GLOW] ?: d.touchGlassGlow).coerceIn(0.20f, 1.40f),
+            touchBottomOffsetDp = (p[KEY_TOUCH_BOTTOM_OFFSET] ?: d.touchBottomOffsetDp).coerceIn(4f, 48f),
             hapticsEnabled = p[KEY_HAPTICS] ?: d.hapticsEnabled,
             buttonLayout = p[KEY_BUTTON_LAYOUT] ?: d.buttonLayout,
             showFpsPill = p[KEY_SHOW_FPS] ?: d.showFpsPill,
@@ -119,6 +121,8 @@ class SettingsRepository private constructor(private val dataStore: DataStore<Pr
         p[KEY_TOUCH_MODE] = s.touchMode
         p[KEY_TOUCH_OPACITY] = s.touchOpacity
         p[KEY_TOUCH_SCALE] = s.touchScale
+        p[KEY_TOUCH_GLASS_GLOW] = s.touchGlassGlow
+        p[KEY_TOUCH_BOTTOM_OFFSET] = s.touchBottomOffsetDp
         p[KEY_HAPTICS] = s.hapticsEnabled
         p[KEY_BUTTON_LAYOUT] = s.buttonLayout
         p[KEY_SHOW_FPS] = s.showFpsPill
@@ -167,6 +171,8 @@ class SettingsRepository private constructor(private val dataStore: DataStore<Pr
         private val KEY_TOUCH_MODE = intPreferencesKey("touch_mode")
         private val KEY_TOUCH_OPACITY = floatPreferencesKey("touch_opacity")
         private val KEY_TOUCH_SCALE = floatPreferencesKey("touch_scale")
+        private val KEY_TOUCH_GLASS_GLOW = floatPreferencesKey("touch_glass_glow")
+        private val KEY_TOUCH_BOTTOM_OFFSET = floatPreferencesKey("touch_bottom_offset_dp")
         private val KEY_HAPTICS = booleanPreferencesKey("touch_haptics")
         private val KEY_BUTTON_LAYOUT = intPreferencesKey("touch_button_layout")
         private val KEY_SHOW_FPS = booleanPreferencesKey("hud_show_fps")
