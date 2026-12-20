@@ -19,6 +19,9 @@ bool Port_HD2D_IsEnabled(void);
 /* True when HD-2D actually presented the last frame (used to suppress conflicting
  * overlays such as Port_HDText_Draw while HD-2D owns the swapchain). */
 bool Port_HD2D_IsActive(void);
+/* True when the 2.5D Diorama 3D perspective camera rendered the last frame
+ * (tells port_draw.c to retain off-screen top/side entities in OAM). */
+bool Port_HD2D_IsDioramaActive(void);
 void Port_HD2D_ReloadPacks(void);
 void Port_HD2D_Shutdown(void);
 

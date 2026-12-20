@@ -27,6 +27,7 @@
 #include "port_widescreen.h"
 #include "port_rom.h"
 #include "port_voxel.h"
+#include "port_hd2d.h"
 
 #include <setjmp.h>
 #include <stdio.h>
@@ -421,7 +422,7 @@ static void RenderSpritePieces(const u8* data, /* pointer to frame data (count b
     /* OAM entries start at offset 0x20 in OAMControls, each 8 bytes */
     u8* oamBase = (u8*)&gOAMControls.oam[0];
     u8* ip = oamBase + updated * 8;
-    const bool voxelView = Port_Voxel_IsDrawing();
+    const bool voxelView = Port_Voxel_IsDrawing() || Port_HD2D_IsDioramaActive();
 
     for (int i = 0; i < count; i++) {
         if (updated >= 0x80) {
@@ -655,7 +656,7 @@ u32 CheckOnScreen(Entity* entity) {
 static u32 CheckOnScreenForDraw(Entity* entity) {
     if (CheckOnScreen(entity))
         return 1;
-    if (!Port_Voxel_IsDrawing())
+    if (!Port_Voxel_IsDrawing() && !Port_HD2D_IsDioramaActive())
         return 0;
     const s32 x = (s32)entity->x.HALF.HI - (s32)gRoomControls.scroll_x;
     const s32 y = (s32)entity->y.HALF.HI - (s32)gRoomControls.scroll_y + (s32)entity->z.HALF.HI;

@@ -23,6 +23,7 @@
 
 #include "port_hd2d.h"
 #include "hd2d_config.h"
+#include "hd2d_diorama.h"
 #include "hd2d_pack.h"
 #include "hd2d_particles.h"
 #include "hd2d_world.h"
@@ -32,6 +33,7 @@
 extern "C" void Port_HD2D_Toggle(void) {}
 extern "C" bool Port_HD2D_IsEnabled(void) { return false; }
 extern "C" bool Port_HD2D_IsActive(void) { return false; }
+extern "C" bool Port_HD2D_IsDioramaActive(void) { return false; }
 extern "C" void Port_HD2D_ReloadPacks(void) {}
 extern "C" void Port_HD2D_Shutdown(void) {}
 
@@ -103,6 +105,7 @@ static const unsigned char kHd2dParticleFragSpv[] = {
 /* Live telemetry exposed to hd2d_ui.cpp for the F8 HD-2D Remaster panel. */
 struct Hd2dLiveTelemetry {
     bool active = false;
+    bool diorama_active = false;
     bool gpu_ready = false;
     bool is_gameplay = false;
     bool hud_isolated = false;
@@ -908,20 +911,30 @@ bool UploadFrameGpuData(SDL_GPUCommandBuffer* cmd, int logW, int logH, int parti
 extern "C" void Port_HD2D_Toggle(void) {
     Hd2dConfig* cfg = Hd2d_Config_GetMutable();
     cfg->enabled = !cfg->enabled;
+    if (cfg->enabled && cfg->render_mode == HD2D_MODE_ORIGINAL) {
+        cfg->render_mode = HD2D_MODE_DIORAMA;
+    }
     Hd2d_Config_Save();
     if (cfg->enabled) {
         Hd2d_World_ResetSmoothing();
         Hd2d_Particles_Reset();
     }
-    Port_DebugMenu_ToastFromExternal(cfg->enabled ? "HD-2D Remaster: ON" : "HD-2D Remaster: OFF (Original)");
+    Port_DebugMenu_ToastFromExternal(
+        cfg->enabled ? (cfg->render_mode == HD2D_MODE_DIORAMA ? "HD-2D: 2.5D Diorama ON" : "HD-2D: 2D Flat ON")
+                     : "HD-2D Remaster: OFF (Original)");
 }
 
 extern "C" bool Port_HD2D_IsEnabled(void) {
-    return Hd2d_Config_Get()->enabled;
+    const Hd2dConfig* cfg = Hd2d_Config_Get();
+    return cfg && cfg->enabled && cfg->render_mode != HD2D_MODE_ORIGINAL;
 }
 
 extern "C" bool Port_HD2D_IsActive(void) {
     return sTelemetry.active;
+}
+
+extern "C" bool Port_HD2D_IsDioramaActive(void) {
+    return sTelemetry.diorama_active;
 }
 
 extern "C" void Port_HD2D_ReloadPacks(void) {
@@ -932,6 +945,7 @@ extern "C" void Port_HD2D_ReloadPacks(void) {
 
 extern "C" void Port_HD2D_Shutdown(void) {
     SDL_GPUDevice* d = sGpu.dev;
+    Hd2d_Diorama_Shutdown(d);
     Hd2d_Pack_Shutdown(d);
     Hd2d_Particles_Reset();
     ReleaseTargets();
@@ -989,22 +1003,26 @@ extern "C" void Port_HD2D_Shutdown(void) {
     sGpu.ready = false;
     sGpu.init_tried = false;
     sTelemetry.active = false;
+    sTelemetry.diorama_active = false;
     sTelemetry.gpu_ready = false;
 }
 
 bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int swap_w, int swap_h,
                        SDL_GPUTexture* original_tex, int orig_w, int orig_h) {
     const Hd2dConfig* cfg = Hd2d_Config_Get();
-    if (!cfg || !cfg->enabled) {
+    if (!cfg || !cfg->enabled || cfg->render_mode == HD2D_MODE_ORIGINAL) {
         sTelemetry.active = false;
+        sTelemetry.diorama_active = false;
         return false;
     }
     if (!cmd || !swap_tex || !original_tex || swap_w <= 0 || swap_h <= 0) {
         sTelemetry.active = false;
+        sTelemetry.diorama_active = false;
         return false;
     }
     if (!EnsureInit()) {
         sTelemetry.active = false;
+        sTelemetry.diorama_active = false;
         return false;
     }
 
@@ -1087,6 +1105,30 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
         SDL_DrawGPUPrimitives(rp, 4, 1, 0, 0);
         SDL_EndGPURenderPass(rp);
     }
+
+    /* =========================================================================
+     * 2.5D DIORAMA MODE (3D perspective, extruded room, billboards, 3D shadow
+     * map, sun bloom, 2-pass tilt-shift DoF + 100% pure 2D HudColor overlay)
+     * ========================================================================= */
+    if (cfg->render_mode == HD2D_MODE_DIORAMA && cfg->debug_view == HD2D_DEBUG_FINAL && Hd2d_Diorama_IsApplicable()) {
+        Hd2dDioramaSharedGpu shared{};
+        shared.dev = sGpu.dev;
+        shared.swap_fmt = sGpu.swap_fmt;
+        shared.hdr_fmt = sGpu.hdr_fmt;
+        shared.vert_quad = sGpu.vert_quad;
+        shared.pipe_bloom_down = sGpu.pipe_bloom_down;
+        shared.pipe_bloom_up = sGpu.pipe_bloom_up;
+        shared.pipe_particle = sGpu.pipe_particle;
+        shared.sampler_nearest = sGpu.sampler_nearest;
+        shared.sampler_linear = sGpu.sampler_linear;
+
+        if (Hd2d_Diorama_Render(cmd, shared, swap_tex, swap_w, swap_h, original_tex, sGpu.hud_color, sGpu.occ_tex,
+                                sGpu.particle_vb, particleVerts, logW, logH, &sWorld, cfg)) {
+            sTelemetry.diorama_active = true;
+            return true;
+        }
+    }
+    sTelemetry.diorama_active = false;
 
     /* =========================================================================
      * PASS 2: Surface Renewal, Hybrid World-Space Normals & Contact AO (W x 160)

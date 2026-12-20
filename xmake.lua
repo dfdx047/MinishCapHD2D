@@ -797,8 +797,9 @@ target("tmc_pc")
     add_files("port/hd2d/hd2d_world.cpp")     -- HD-2D Remaster: read-only C world & material collector
     add_files("port/hd2d/hd2d_pack.cpp")      -- HD-2D Remaster: optional data-driven HD texture pack hook
     add_files("port/hd2d/hd2d_particles.cpp") -- HD-2D Remaster: fixed-pool native-res HD 2D VFX particles
+    add_files("port/hd2d/hd2d_diorama.cpp")   -- HD-2D Remaster: 5-pass 2.5D Diorama (3D shadows + DoF)
     add_files("port/hd2d/hd2d_ui.cpp")        -- HD-2D Remaster: ImGui F8 controls & 10 debug views
-    add_files("port/hd2d/port_hd2d.cpp")      -- HD-2D Remaster: 6-pass SDL_GPU Vulkan 1.1 pipeline
+    add_files("port/hd2d/port_hd2d.cpp")      -- HD-2D Remaster: SDL_GPU Vulkan 1.1 orchestrator
     add_files("port/port_gpu_obj_cull.c")    -- per-line OBJ candidate cull (shared by GPU raster backends)
     add_files("port/port_gpu_raster_gl.cpp") -- GLES 3.1 compute PPU rasterizer (no-Vulkan devices; docs/gpu-rasterizer-design.md)
     add_files("port/port_glslp_parser.cpp")  -- libretro .glslp parser — steps 1-4 of the runtime scaffold (Stage 5+C)
@@ -842,6 +843,13 @@ target("tmc_pc")
         add_files("port/hd2d/shaders/build/hd2d_composite.frag.spv")
         add_files("port/hd2d/shaders/build/hd2d_particle.vert.spv")
         add_files("port/hd2d/shaders/build/hd2d_particle.frag.spv")
+        add_files("port/hd2d/shaders/build/hd2d_diorama_shadow.vert.spv")
+        add_files("port/hd2d/shaders/build/hd2d_diorama_shadow.frag.spv")
+        add_files("port/hd2d/shaders/build/hd2d_diorama_scene.vert.spv")
+        add_files("port/hd2d/shaders/build/hd2d_diorama_scene.frag.spv")
+        add_files("port/hd2d/shaders/build/hd2d_diorama_bloom_pre.frag.spv")
+        add_files("port/hd2d/shaders/build/hd2d_diorama_dof.frag.spv")
+        add_files("port/hd2d/shaders/build/hd2d_diorama_composite.frag.spv")
         -- GLES compute backend: embed the shared core GLSL (built at runtime).
         add_files("port/shaders/ppu_core.glsl")
     end

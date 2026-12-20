@@ -1,0 +1,1931 @@
+/*
+ * hd2d_diorama.cpp — 5-Pass 2.5D Diorama SDL_GPU (Vulkan 1.1 / SPIR-V) Pipeline.
+ *
+ * Passes:
+ *   A. Shadow Map 3D (1024/2048 depth-only, texel-snapped ortho, alpha-cutout)
+ *   B. 3D Diorama Lit Scene (RGBA16F + Depth, live VRAM/Maps/Pal decoding, PCF 3x3,
+ *      warm sunlit highlights + cool slate-blue shadows, Contact AO, <=64 3D point
+ *      lights, Living Water/Ice/Swamp/Lava, Wall-Fade dither, Tilt-Shift CoC in .a)
+ *   C. Dual-Kawase Sun Bloom (3-4 mips)
+ *   D. 2-Pass Separable Tilt-Shift Bokeh DoF (half-res Low/Med, 0.75x High)
+ *   E. Final Composite + 50/50 Split-Screen + 100% Pure 2D HudColor + HD Particles
+ */
+
+#include "hd2d_diorama.h"
+
+#ifdef TMC_GPU_RENDERER
+
+#include "hd2d_config.h"
+#include "hd2d_particles.h"
+#include "hd2d_world.h"
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_gpu.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+extern "C" {
+#define this this_ptr
+#include "global.h"
+#include "area.h"
+#include "entity.h"
+#include "game.h"
+#include "main.h"
+#include "map.h"
+#include "player.h"
+#include "room.h"
+#include "screen.h"
+#include "tiles.h"
+#undef this
+#include "cpu/mode1.h"
+#include "port_gba_mem.h"
+#include "port_ppu.h"
+#include "port_runtime_config.h"
+#include "port_voxel.h"
+#include "port_widescreen.h"
+extern u16 gMapDataBottomSpecial[0x4000];
+extern u16 gMapDataTopSpecial[0x4000];
+}
+
+static const unsigned char kDioramaShadowVertSpv[] = {
+#include "hd2d_diorama_shadow.vert.spv.h"
+};
+static const unsigned char kDioramaShadowFragSpv[] = {
+#include "hd2d_diorama_shadow.frag.spv.h"
+};
+static const unsigned char kDioramaSceneVertSpv[] = {
+#include "hd2d_diorama_scene.vert.spv.h"
+};
+static const unsigned char kDioramaSceneFragSpv[] = {
+#include "hd2d_diorama_scene.frag.spv.h"
+};
+static const unsigned char kDioramaBloomPreFragSpv[] = {
+#include "hd2d_diorama_bloom_pre.frag.spv.h"
+};
+static const unsigned char kDioramaDofFragSpv[] = {
+#include "hd2d_diorama_dof.frag.spv.h"
+};
+static const unsigned char kDioramaCompFragSpv[] = {
+#include "hd2d_diorama_composite.frag.spv.h"
+};
+
+namespace {
+
+constexpr float kPi = 3.14159265358979323846f;
+constexpr float kBaseDistance = 248.0f;
+constexpr float kBaseTopLayerLift = 16.0f;
+constexpr int kDefaultWallTiles = 2;
+constexpr int kMaxProps = 256;
+constexpr int kMaxBloomLevels = 4;
+
+constexpr Uint32 kVramBytes = 0x18000;
+constexpr Uint32 kMapBytes = 0x8000;
+constexpr Uint32 kPalBytes = 512 * 4;
+constexpr Uint32 kBgAuxBytes = MODE1_GBA_WIDTH * 480 * 4;
+
+/* 48-byte 3D vertex matching hd2d_diorama_{shadow,scene}.vert */
+struct DioramaVert {
+    float pos[3];
+    float norm[3];
+    float uv[2];
+    Uint32 p[4];
+};
+static_assert(sizeof(DioramaVert) == 48, "DioramaVert layout mismatch");
+
+/* Room mesh capacity: closed boxes (front/back/top/sides) + outdoor edge margin. */
+constexpr int kMaxMapVerts = (64 * 64 * 10 + 112 * 112 * 2) * 6;
+constexpr int kMaxDynVerts = 6 * 512;
+
+struct Mat4 {
+    float m[16];
+};
+
+Mat4 Mul(const Mat4& a, const Mat4& b) {
+    Mat4 r{};
+    for (int c = 0; c < 4; ++c)
+        for (int rr = 0; rr < 4; ++rr) {
+            float s = 0.0f;
+            for (int k = 0; k < 4; ++k)
+                s += a.m[k * 4 + rr] * b.m[c * 4 + k];
+            r.m[c * 4 + rr] = s;
+        }
+    return r;
+}
+
+Mat4 LookAt(const float eye[3], const float at[3], const float upHint[3]) {
+    float f[3] = { at[0] - eye[0], at[1] - eye[1], at[2] - eye[2] };
+    float fl = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+    if (fl < 1e-5f) fl = 1.0f;
+    for (float& v : f) v /= fl;
+
+    float s[3] = {
+        f[1] * upHint[2] - f[2] * upHint[1],
+        f[2] * upHint[0] - f[0] * upHint[2],
+        f[0] * upHint[1] - f[1] * upHint[0],
+    };
+    float sl = std::sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
+    if (sl < 1e-5f) {
+        s[0] = 1.0f; s[1] = 0.0f; s[2] = 0.0f;
+    } else {
+        for (float& v : s) v /= sl;
+    }
+
+    float u[3] = {
+        s[1] * f[2] - s[2] * f[1],
+        s[2] * f[0] - s[0] * f[2],
+        s[0] * f[1] - s[1] * f[0],
+    };
+
+    Mat4 r{};
+    r.m[0] = s[0]; r.m[4] = s[1]; r.m[8] = s[2];
+    r.m[1] = u[0]; r.m[5] = u[1]; r.m[9] = u[2];
+    r.m[2] = -f[0]; r.m[6] = -f[1]; r.m[10] = -f[2];
+    r.m[12] = -(s[0] * eye[0] + s[1] * eye[1] + s[2] * eye[2]);
+    r.m[13] = -(u[0] * eye[0] + u[1] * eye[1] + u[2] * eye[2]);
+    r.m[14] = (f[0] * eye[0] + f[1] * eye[1] + f[2] * eye[2]);
+    r.m[15] = 1.0f;
+    return r;
+}
+
+/* Right-handed perspective, depth [0..1] (SDL_GPU Vulkan clip space). */
+Mat4 Perspective(float fovY, float aspect, float zn, float zf) {
+    const float t = 1.0f / std::tan(fovY * 0.5f);
+    Mat4 r{};
+    r.m[0] = t / aspect;
+    r.m[5] = t;
+    r.m[10] = zf / (zn - zf);
+    r.m[11] = -1.0f;
+    r.m[14] = zn * zf / (zn - zf);
+    return r;
+}
+
+/* Right-handed orthographic, depth [0..1] (SDL_GPU Vulkan clip space). */
+Mat4 OrthoLight(float l, float r, float b, float t, float zn, float zf) {
+    Mat4 m{};
+    m.m[0] = 2.0f / (r - l);
+    m.m[5] = 2.0f / (t - b);
+    m.m[10] = 1.0f / (zn - zf);
+    m.m[12] = -(r + l) / (r - l);
+    m.m[13] = -(t + b) / (t - b);
+    m.m[14] = zn / (zn - zf);
+    m.m[15] = 1.0f;
+    return m;
+}
+
+Mat4 OrthoScreen(float w, float h) {
+    Mat4 r{};
+    r.m[0] = 2.0f / w;
+    r.m[5] = -2.0f / h;
+    r.m[12] = -1.0f;
+    r.m[13] = 1.0f;
+    r.m[15] = 1.0f;
+    return r;
+}
+
+/* Uniform buffer layouts matching our GLSL std140 blocks byte-for-byte. */
+struct ShadowCamUbo {
+    float lightMvp[16];
+};
+
+struct DioramaCamUbo {
+    float camMvp[16];
+    float lightMvp[16];
+};
+
+struct DioramaSceneUbo {
+    float camAndFade[4];
+    float fadeParams[4];
+    float sunDirAndElev[4];
+    float sunColorAndShadow[4];
+    float ambientAndBiome[4];
+    float shadowTintAndAO[4];
+    float focusAndDof[4];
+    float scrollAndTime[4];
+    float occInfoAndWater[4];
+    float extraFlags[4];
+    float actors[16][4];
+};
+
+struct LightArrayUbo {
+    Hd2dGpuLight lights[HD2D_MAX_LIGHTS];
+};
+
+struct BloomPreUbo {
+    float threshKneeTexel[4];
+};
+
+struct KawaseUbo {
+    float halfPixelAndParam[4];
+};
+
+struct DofParamsUbo {
+    float dirAndRadius[4];
+};
+
+struct DioramaCompUbo {
+    float hudRect[4];
+    float logicalAndSwap[4];
+    float postParams[4];
+    float splitAndState[4];
+};
+
+struct ParticleParamsUbo {
+    float logicalAndViewport[4];
+    float splitAndEffect[4];
+};
+
+/* Read-only voxel_shapes.json loader (portable via SDL_IOFromFile for Android assets/). */
+struct AreaShapes {
+    int wall = kDefaultWallTiles;
+    std::map<int, int> tiles;
+};
+
+struct DioramaState {
+    bool init_tried = false;
+    bool ready = false;
+    SDL_GPUDevice* dev = nullptr;
+    SDL_GPUTextureFormat depth_fmt = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    SDL_GPUTextureFormat shadow_fmt = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+
+    SDL_GPUShader* vs_shadow = nullptr;
+    SDL_GPUShader* fs_shadow = nullptr;
+    SDL_GPUShader* vs_scene = nullptr;
+    SDL_GPUShader* fs_scene = nullptr;
+    SDL_GPUShader* fs_bloom_pre = nullptr;
+    SDL_GPUShader* fs_dof = nullptr;
+    SDL_GPUShader* fs_comp = nullptr;
+
+    SDL_GPUGraphicsPipeline* pipe_shadow = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_scene = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_sprite = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_bloom_pre = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_dof = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_comp = nullptr;
+
+    SDL_GPUSampler* sampler_shadow = nullptr;
+
+    /* Live GBA GPU decode textures (VRAM, bottom+top maps, 512 palette, BG3/fg, prop masks). */
+    SDL_GPUTexture* vram_tex = nullptr;
+    SDL_GPUTexture* map_tex = nullptr;
+    SDL_GPUTexture* pal_tex = nullptr;
+    SDL_GPUTexture* bgaux_tex = nullptr;
+    SDL_GPUTexture* mask_tex = nullptr;
+
+    SDL_GPUBuffer* vert_buf = nullptr;
+    SDL_GPUTransferBuffer* xfer_dyn = nullptr;
+    SDL_GPUTransferBuffer* xfer_map = nullptr;
+
+    /* Sized targets (recreated on resize / preset change). */
+    int shadow_size = 0;
+    SDL_GPUTexture* shadow_tex = nullptr;
+
+    int scene_w = 0, scene_h = 0;
+    SDL_GPUTexture* scene_tex = nullptr;
+    SDL_GPUTexture* depth_tex = nullptr;
+
+    int dof_w = 0, dof_h = 0;
+    SDL_GPUTexture* dof_tmp = nullptr;
+    SDL_GPUTexture* dof_out = nullptr;
+
+    int bloom_w[kMaxBloomLevels] = {};
+    int bloom_h[kMaxBloomLevels] = {};
+    SDL_GPUTexture* bloom_down[kMaxBloomLevels] = {};
+    SDL_GPUTexture* bloom_up[kMaxBloomLevels - 1] = {};
+
+    /* CPU geometry scratch (static lifetime, zero per-frame heap alloc). */
+    DioramaVert map_verts[kMaxMapVerts];
+    int map_vert_count = 0;
+    Uint64 map_key = 0;
+    float last_height_scale = -1.0f;
+    int settle_frames = 0;
+    Uint8 mask_pixels[256 * 256];
+    int prop_count = 0;
+    DioramaVert dyn_verts[kMaxDynVerts];
+    uint32_t bgaux_pixels[MODE1_GBA_WIDTH * 480];
+
+    std::map<int, AreaShapes> shapes;
+    bool shapes_loaded = false;
+};
+
+DioramaState sD;
+
+/* ---- GBA room & map helpers (mirrors port_voxel.cpp cleanly) ---- */
+
+int LayerBg(const void* s) {
+    return s == (const void*)&gScreen.bg1 ? 1 : s == (const void*)&gScreen.bg2 ? 2 : -1;
+}
+
+u16 LayerCnt(const BgSettings* s) {
+    const int bg = LayerBg(s);
+    return bg < 0 ? (s ? s->control : 0) : (u16)(gIoMem[8 + bg * 2] | (gIoMem[9 + bg * 2] << 8));
+}
+
+int MapShownPct(const MapLayer& layer, const u16* map) {
+    const int bg = LayerBg(layer.bgSettings);
+    if (bg < 0 || !(gIoMem[1] & (1 << bg))) return 0;
+    const u16 cnt = LayerCnt(layer.bgSettings);
+    const u16* sb = reinterpret_cast<const u16*>(&gVram[((cnt >> 8) & 31) * 0x800]);
+    const int size = cnt >> 14;
+    const int hofs = gIoMem[0x10 + bg * 4] | (gIoMem[0x11 + bg * 4] << 8);
+    const int vofs = gIoMem[0x12 + bg * 4] | (gIoMem[0x13 + bg * 4] << 8);
+    int best = 0;
+    for (int oy = -8; oy <= 8; oy += 8) {
+        for (int ox = -8; ox <= 8; ox += 8) {
+            const int rx0 = gRoomControls.scroll_x - gRoomControls.origin_x + ox;
+            const int ry0 = gRoomControls.scroll_y - gRoomControls.origin_y + oy;
+            int match = 0, total = 0;
+            for (int sy = 4; sy < 160; sy += 8) {
+                for (int sx = 4; sx < 240; sx += 8) {
+                    const int rx = rx0 + sx, ry = ry0 + sy;
+                    if (rx < 0 || ry < 0 || rx >= 1024 || ry >= 1024) continue;
+                    const int tx = ((sx + hofs) >> 3) & (size & 1 ? 63 : 31);
+                    const int ty = ((sy + vofs) >> 3) & (size & 2 ? 63 : 31);
+                    const int block = (tx >> 5) + (ty >> 5) * (size & 1 ? 2 : 1);
+                    const u16 e = sb[(block * 1024 + (ty & 31) * 32 + (tx & 31)) & 0x3FFF];
+                    match += (e == map[(ry >> 3) * 128 + (rx >> 3)]);
+                    ++total;
+                }
+            }
+            if (total) best = std::max(best, match * 100 / total);
+        }
+    }
+    return best;
+}
+
+bool BottomMapShown(void) {
+    return MapShownPct(gMapBottom, gMapDataBottomSpecial) >= 50;
+}
+
+bool TopMapShown(void) {
+    return gMapTop.bgSettings != nullptr && MapShownPct(gMapTop, gMapDataTopSpecial) >= 50;
+}
+
+void LoadShapesPortable(void) {
+    sD.shapes_loaded = true;
+    SDL_IOStream* io = SDL_IOFromFile("voxel_shapes.json", "rb");
+    if (!io) return;
+    Sint64 sz = SDL_GetIOSize(io);
+    if (sz <= 0 || sz > 2 * 1024 * 1024) {
+        SDL_CloseIO(io);
+        return;
+    }
+    std::string text((size_t)sz, '\0');
+    SDL_ReadIO(io, text.data(), (size_t)sz);
+    SDL_CloseIO(io);
+    try {
+        nlohmann::json j = nlohmann::json::parse(text);
+        for (auto& [areaKey, a] : j.items()) {
+            AreaShapes& s = sD.shapes[std::stoi(areaKey)];
+            s.wall = std::clamp(a.value("wall", kDefaultWallTiles), 1, 4);
+            if (a.contains("tiles")) {
+                for (auto& [typeKey, shape] : a["tiles"].items()) {
+                    const std::string v = shape.get<std::string>();
+                    s.tiles[std::stoi(typeKey)] = v == "floor"  ? PORT_VOXEL_SHAPE_FLOOR
+                                                  : v == "prop" ? PORT_VOXEL_SHAPE_PROP
+                                                                : PORT_VOXEL_SHAPE_BLOCK;
+                }
+            }
+        }
+    } catch (...) {
+        sD.shapes.clear();
+    }
+}
+
+const AreaShapes* CurrentShapes(void) {
+    if (!sD.shapes_loaded) LoadShapesPortable();
+    auto it = sD.shapes.find(gRoomControls.area);
+    return it == sD.shapes.end() ? nullptr : &it->second;
+}
+
+int BottomTileType(int t) {
+    const u16 idx = gMapBottom.mapData[t];
+    return idx < TILESET_SIZE ? gMapBottom.tileTypes[idx] : -1;
+}
+
+int MapIndex(const u16* map, int x, int y, int px, int py, Uint32 charBase, bool bpp8) {
+    const u16 e = map[(y * 2 + (py >> 3)) * 128 + x * 2 + (px >> 3)];
+    int sx = px & 7, sy = py & 7;
+    if (e & 0x400) sx = 7 - sx;
+    if (e & 0x800) sy = 7 - sy;
+    const u32 tile = e & 0x3FF;
+    u32 ci, idx;
+    if (bpp8) {
+        ci = gVram[(charBase + tile * 64 + sy * 8 + sx) % 0x18000];
+        idx = ci;
+    } else {
+        const u8 b = gVram[(charBase + tile * 32 + sy * 4 + (sx >> 1)) % 0x18000];
+        ci = (sx & 1) ? (b >> 4) : (b & 15);
+        idx = (e >> 12) * 16 + ci;
+    }
+    return ci == 0 ? -1 : (int)idx;
+}
+
+bool Dark555(int c) {
+    return std::max(c & 31, std::max((c >> 5) & 31, (c >> 10) & 31)) < 9;
+}
+
+template <typename Pix>
+bool BuildMask(Pix pix, int slot, int minCount = 24) {
+    bool outline[256], reached[256] = {};
+    for (int i = 0; i < 256; ++i) {
+        const int c = pix(i & 15, i >> 4);
+        const int r = c < 0 ? 31 : c & 31, g = c < 0 ? 31 : (c >> 5) & 31, b = c < 0 ? 31 : (c >> 10) & 31;
+        outline[i] = std::max(r, std::max(g, b)) < 9;
+    }
+    int stack[256], sp = 0;
+    for (int i = 0; i < 16; ++i)
+        for (int e : { i, 240 + i, i * 16, i * 16 + 15 })
+            if (!outline[e] && !reached[e]) {
+                reached[e] = true;
+                stack[sp++] = e;
+            }
+    while (sp) {
+        const int i = stack[--sp], px = i & 15, py = i >> 4;
+        const int nb[4] = { px > 0 ? i - 1 : -1, px < 15 ? i + 1 : -1, py > 0 ? i - 16 : -1, py < 15 ? i + 16 : -1 };
+        for (int j : nb)
+            if (j >= 0 && !outline[j] && !reached[j]) {
+                reached[j] = true;
+                stack[sp++] = j;
+            }
+    }
+    int count = 0;
+    for (int i = 0; i < 256; ++i) count += !reached[i];
+    if (count < minCount || count > 240) return false;
+    const int ox = (slot % 16) * 16, oy = (slot / 16) * 16;
+    for (int i = 0; i < 256; ++i)
+        sD.mask_pixels[(oy + (i >> 4)) * 256 + ox + (i & 15)] = reached[i] ? 0 : 255;
+    return true;
+}
+
+bool TopTileEmpty(int x, int y) {
+    const u16* s = &gMapDataTopSpecial[y * 2 * 128 + x * 2];
+    return (s[0] | s[1] | s[128] | s[129]) == 0;
+}
+
+Uint32 TileMatFlags(int t) {
+    const uint8_t act = gMapBottom.actTiles[t];
+    Uint32 f = 0u;
+    if (act >= ACT_TILE_14 && act <= ACT_TILE_17) f |= 1u;  /* Water */
+    else if (act == ACT_TILE_90) f |= (2u | 16u);           /* Lava + Emissive */
+    else if (act == ACT_TILE_18) f |= 4u;                   /* Ice */
+    else if (act == ACT_TILE_19) f |= 8u;                   /* Swamp */
+    else if (act == ACT_TILE_61) f |= 16u;                  /* Minish Portal Emissive */
+    const u16 md = gMapBottom.mapData[t];
+    if (md == SPECIAL_TILE_97) f |= 16u;
+    else if (md < TILESET_SIZE) {
+        const u16 tt = gMapBottom.tileTypes[md];
+        if (tt == TILE_TYPE_118 || tt == TILE_TYPE_119) f |= 16u;
+    }
+    return f;
+}
+
+void EmitQuadUv(DioramaVert* out, int cap, int& n, const float c[4][3], const float norm[3], const float uv[4][2],
+                Uint32 p0, Uint32 p1, Uint32 p2, Uint32 p3) {
+    if (n + 6 > cap) return;
+    static const int kIdx[6] = { 0, 2, 1, 1, 2, 3 };
+    for (int k : kIdx) {
+        DioramaVert& v = out[n++];
+        std::memcpy(v.pos, c[k], sizeof(v.pos));
+        std::memcpy(v.norm, norm, sizeof(v.norm));
+        v.uv[0] = uv[k][0];
+        v.uv[1] = uv[k][1];
+        v.p[0] = p0;
+        v.p[1] = p1;
+        v.p[2] = p2;
+        v.p[3] = p3;
+    }
+}
+
+void EmitQuad(DioramaVert* out, int cap, int& n, const float c[4][3], const float norm[3], float u0, float v0, float u1,
+              float v1, Uint32 p0, Uint32 p1, Uint32 p2, Uint32 p3) {
+    const float uv[4][2] = { { u0, v0 }, { u1, v0 }, { u0, v1 }, { u1, v1 } };
+    EmitQuadUv(out, cap, n, c, norm, uv, p0, p1, p2, p3);
+}
+
+Uint64 ComputeMapKey(void) {
+    Uint64 h = 1469598103934665603ull;
+    auto mix = [&](const void* p, size_t len) {
+        const auto* b = static_cast<const Uint8*>(p);
+        for (size_t i = 0; i < len; ++i) h = (h ^ b[i]) * 1099511628211ull;
+    };
+    mix(gMapBottom.collisionData, sizeof(gMapBottom.collisionData));
+    mix(gMapBottom.actTiles, sizeof(gMapBottom.actTiles));
+    mix(gMapDataTopSpecial, sizeof(u16) * 0x4000);
+    mix(gMapDataBottomSpecial, sizeof(u16) * 0x4000);
+    mix(&gRoomControls.width, sizeof(gRoomControls.width));
+    mix(&gRoomControls.height, sizeof(gRoomControls.height));
+    const u16 cb = LayerCnt(gMapBottom.bgSettings), ct = LayerCnt(gMapTop.bgSettings);
+    const bool topShown = TopMapShown();
+    mix(&cb, sizeof(cb));
+    mix(&ct, sizeof(ct));
+    mix(&topShown, sizeof(topShown));
+    mix(gMapBottom.mapData, sizeof(gMapBottom.mapData));
+    mix(&gRoomControls.area, sizeof(gRoomControls.area));
+    return h;
+}
+
+/* Build closed 2.5D Diorama geometry with true 3D face normals, watertight north
+ * back faces (for directional shadow mapping from any sun angle), sunken water/pits,
+ * raised overhead roofs/canopies, silhouette prop cutouts, and outdoor margin. */
+void BuildDioramaMap(float heightScale) {
+    int n = 0;
+    const AreaShapes* shapes = CurrentShapes();
+    const int wallTiles = shapes ? shapes->wall : kDefaultWallTiles;
+    sD.prop_count = 0;
+    std::memset(sD.mask_pixels, 0, sizeof(sD.mask_pixels));
+
+    const int W = gRoomControls.width / 16, H = gRoomControls.height / 16;
+    const u16 cb = LayerCnt(gMapBottom.bgSettings);
+    const Uint32 bChar = ((cb >> 2) & 3u) * 0x4000u, b8 = (cb & 0x80) ? 1u : 0u;
+    const u16 ct = LayerCnt(gMapTop.bgSettings);
+    const bool topBelow = TopMapShown() && (ct & 3) > (cb & 3);
+    const bool hasTop = TopMapShown() && !topBelow;
+    const Uint32 tChar = ((ct >> 2) & 3u) * 0x4000u, t8 = (ct & 0x80) ? 1u : 0u;
+    const bool outdoors = (gArea.areaMetadata & AR_IS_OVERWORLD) != 0;
+    const float topLift = kBaseTopLayerLift * heightScale;
+
+    auto inRoom = [&](int x, int y) { return x >= 0 && y >= 0 && x < W && y < H; };
+    auto tileOverride = [&](int t) -> int {
+        if (!shapes) return PORT_VOXEL_SHAPE_AUTO;
+        auto it = shapes->tiles.find(BottomTileType(t));
+        return it == shapes->tiles.end() ? PORT_VOXEL_SHAPE_AUTO : it->second;
+    };
+    auto solidTile = [&](int x, int y) -> bool {
+        const int t = y * 64 + x;
+        const int ov = tileOverride(t);
+        if (ov != PORT_VOXEL_SHAPE_AUTO) return ov != PORT_VOXEL_SHAPE_FLOOR;
+        if (gMapBottom.collisionData[t] != 0x0F) return false;
+        switch (gMapBottom.actTiles[t]) {
+            case 0x0E: case 0x0F: case 0x10: case 0x11: case 0x12: case 0x13:
+            case 0x19: case 0x5A: case 0xF0:
+                return false;
+            default:
+                return true;
+        }
+    };
+    auto sinkDepth = [&](int x, int y) -> float {
+        switch (gMapBottom.actTiles[y * 64 + x]) {
+            case 0x10: case 0x11: case 0x5A: return -3.0f;
+            case 0x19: case 0xF0: return -8.0f;
+            default: return 0.0f;
+        }
+    };
+    auto botIdx = [&](int x, int y, int px, int py) {
+        return MapIndex(gMapDataBottomSpecial, x, y, px, py, bChar, b8 != 0);
+    };
+    auto topIdx = [&](int x, int y, int px, int py) {
+        return MapIndex(gMapDataTopSpecial, x, y, px, py, tChar, t8 != 0);
+    };
+    auto botPix = [&](int x, int y, int px, int py) {
+        const int i = botIdx(x, y, px, py);
+        return i < 0 ? -1 : (int)gBgPltt[i];
+    };
+
+    static Uint8 cover[64 * 64], solid[64 * 64], geom[64 * 64];
+    for (int y = 0; y < H; ++y) {
+        for (int x = 0; x < W; ++x) {
+            const int t = y * 64 + x;
+            int op = 0;
+            if (hasTop && !TopTileEmpty(x, y)) {
+                for (int i = 0; i < 256; i += 3) op += (topIdx(x, y, i & 15, i >> 4) >= 0);
+            }
+            cover[t] = op >= 70 ? 2 : (op > 0 ? 1 : 0);
+            solid[t] = solidTile(x, y) ? 1 : 0;
+            geom[t] = solid[t];
+        }
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int y = 0; y < H; ++y) {
+            for (int x = 0; x < W; ++x) {
+                const int t = y * 64 + x;
+                if (geom[t] || !cover[t] || sinkDepth(x, y) != 0.0f) continue;
+                static const int kNb[4][2] = { { 0, 1 }, { 0, -1 }, { -1, 0 }, { 1, 0 } };
+                for (const auto& d : kNb) {
+                    const int nx = x + d[0], ny = y + d[1];
+                    if (inRoom(nx, ny) && geom[ny * 64 + nx] && cover[ny * 64 + nx]) {
+                        geom[t] = 2;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    auto Geom = [&](int x, int y) { return inRoom(x, y) && geom[y * 64 + x] != 0; };
+    auto Cover = [&](int x, int y) { return inRoom(x, y) ? cover[y * 64 + x] : 0; };
+    auto VisPixel = [&](int x, int y, int px, int py) -> int {
+        if (Cover(x, y)) {
+            const int i = topIdx(x, y, px, py);
+            if (i >= 0) return gBgPltt[i];
+            if (Cover(x, y) == 2) return -1;
+        }
+        return botPix(x, y, px, py);
+    };
+    auto Foliage = [&](int x, int y) -> bool {
+        std::map<int, int> counts;
+        int best = -1, bestN = 0;
+        for (int i = 0; i < 256; i += 2) {
+            const int c = VisPixel(x, y, i & 15, i >> 4);
+            if (c >= 0 && !Dark555(c) && ++counts[c] > bestN) { bestN = counts[c]; best = c; }
+        }
+        return best >= 0 && ((best >> 5) & 31) > (best & 31);
+    };
+    auto DarkTile = [&](int x, int y) -> bool {
+        int dark = 0;
+        for (int i = 0; i < 256; i += 2) {
+            const int c = VisPixel(x, y, i & 15, i >> 4);
+            dark += (c >= 0 && std::max(c & 31, std::max((c >> 5) & 31, (c >> 10) & 31)) < 12);
+        }
+        return dark * 5 >= 128 * 2;
+    };
+
+    std::map<Uint64, Uint32> maskCache;
+    auto silhouette = [&](int x, int y) -> Uint32 {
+        const u16* ts = &gMapDataTopSpecial[y * 2 * 128 + x * 2];
+        const Uint64 key = ((((Uint64)gMapBottom.mapData[y * 64 + x] << 48) | ((Uint64)ts[0] << 32) |
+                             ((Uint64)ts[1] << 16) | ts[128]) ^
+                            ((Uint64)ts[129] << 8));
+        auto it = maskCache.find(key);
+        if (it != maskCache.end()) return it->second;
+        Uint32 m = 0;
+        if (sD.prop_count < kMaxProps &&
+            BuildMask([&](int px, int py) { return VisPixel(x, y, px, py); }, sD.prop_count, 96)) {
+            m = (Uint32)++sD.prop_count;
+        }
+        maskCache[key] = m;
+        return m;
+    };
+
+    int groundX = -1, groundY = -1;
+    {
+        std::map<int, int> freq;
+        int bestN = 0;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+                if (!Geom(x, y) && Cover(x, y) < 2 && sinkDepth(x, y) == 0.0f) {
+                    const int k = gMapBottom.mapData[y * 64 + x];
+                    if (++freq[k] > bestN) { bestN = freq[k]; groundX = x; groundY = y; }
+                }
+    }
+    auto groundFor = [&](int x, int y, int& ux, int& uy) -> bool {
+        static const int kNb[4][2] = { { 0, 1 }, { -1, 0 }, { 1, 0 }, { 0, -1 } };
+        for (const auto& d : kNb) {
+            const int nx = x + d[0], ny = y + d[1];
+            if (inRoom(nx, ny) && !Geom(nx, ny) && Cover(nx, ny) < 2 && sinkDepth(nx, ny) == 0.0f) {
+                ux = nx; uy = ny; return true;
+            }
+        }
+        ux = groundX; uy = groundY;
+        return groundX >= 0;
+    };
+
+    static const float kNormUp[3]    = {  0.0f, 1.0f,  0.0f };
+    static const float kNormSouth[3] = {  0.0f, 0.0f,  1.0f };
+    static const float kNormNorth[3] = {  0.0f, 0.0f, -1.0f };
+    static const float kNormEast[3]  = {  1.0f, 0.0f,  0.0f };
+    static const float kNormWest[3]  = { -1.0f, 0.0f,  0.0f };
+
+    auto baseParams = [&](Uint32 mask, Uint32 fill) {
+        return b8 | (mask << 8) | (fill ? 2u | ((fill - 1) << 20) : 0u);
+    };
+
+    auto flatL = [&](bool top, int x, int ux, int uy, float h, float z0, float z1, Uint32 mask, Uint32 mflags) {
+        const float x0 = x * 16.0f, x1 = x0 + 16.0f;
+        const float c[4][3] = { { x0, h, z0 }, { x1, h, z0 }, { x0, h, z1 }, { x1, h, z1 } };
+        EmitQuad(sD.map_verts, kMaxMapVerts, n, c, kNormUp, ux * 16.0f, uy * 16.0f, ux * 16.0f + 16.0f,
+                 uy * 16.0f + 16.0f, (mflags << 4), top ? 128u : 0u, top ? tChar : bChar,
+                 (top ? t8 : b8) | (mask << 8));
+    };
+
+    auto flatV = [&](int x, int y, float h, float z0, float z1, Uint32 mask, Uint32 fill = 0, Uint32 mflags = 0) {
+        const float x0 = x * 16.0f, x1 = x0 + 16.0f;
+        const float c[4][3] = { { x0, h, z0 }, { x1, h, z0 }, { x0, h, z1 }, { x1, h, z1 } };
+        EmitQuad(sD.map_verts, kMaxMapVerts, n, c, kNormUp, x0, y * 16.0f, x1, y * 16.0f + 16.0f, (mflags << 4), 0u,
+                 bChar, baseParams(mask, fill));
+        if (Cover(x, y)) flatL(true, x, x, y, h + 0.3f, z0, z1, mask, mflags);
+    };
+
+    auto wallV = [&](int x, int y, float zFace, float h0, float hh, Uint32 mask, Uint32 fill,
+                     const float* norm, Uint32 mflags = 64u) {
+        const float x0 = x * 16.0f, x1 = x0 + 16.0f;
+        const float c[4][3] = { { x0, h0 + hh, zFace }, { x1, h0 + hh, zFace }, { x0, h0, zFace }, { x1, h0, zFace } };
+        EmitQuad(sD.map_verts, kMaxMapVerts, n, c, norm, x0, y * 16.0f, x1, y * 16.0f + 16.0f, (mflags << 4), 0u,
+                 bChar, baseParams(mask, fill));
+        if (Cover(x, y)) {
+            float c2[4][3];
+            std::memcpy(c2, c, sizeof(c2));
+            const float zOff = (norm == kNormNorth) ? -0.3f : 0.3f;
+            for (auto& v : c2) v[2] += zOff;
+            EmitQuad(sD.map_verts, kMaxMapVerts, n, c2, norm, x0, y * 16.0f, x1, y * 16.0f + 16.0f, (mflags << 4),
+                     128u, tChar, t8 | (mask << 8));
+        }
+    };
+
+    auto sideV = [&](int x, int y, bool east, float z0, float z1, float h, Uint32 fill, Uint32 mask) {
+        const float xs = east ? x * 16.0f + 16.0f : x * 16.0f;
+        const float c[4][3] = { { xs, h, z0 }, { xs, h, z1 }, { xs, 0.0f, z0 }, { xs, 0.0f, z1 } };
+        const float u0 = x * 16.0f, v0 = y * 16.0f;
+        const bool top = Cover(x, y) != 0;
+        EmitQuad(sD.map_verts, kMaxMapVerts, n, c, east ? kNormEast : kNormWest, east ? u0 : u0 + 16.0f, v0,
+                 east ? u0 + 16.0f : u0, v0 + 16.0f, (64u << 4), top ? 128u : 0u, top ? tChar : bChar,
+                 (top ? t8 : b8) | 2u | (fill << 20) | (mask << 8));
+    };
+
+    auto lip = [&](int x, int y, int edge, float d) {
+        const float x0 = x * 16.0f, x1 = x0 + 16.0f, z0 = y * 16.0f, z1 = z0 + 16.0f;
+        float c[4][3];
+        float u0, v0, u1, v1;
+        const float* norm = kNormSouth;
+        if (edge < 2) {
+            const float z = (edge == 0) ? z0 : z1, v = (edge == 0) ? z0 + 0.5f : z1 - 0.5f;
+            const float d2[4][3] = { { x0, 0, z }, { x1, 0, z }, { x0, d, z }, { x1, d, z } };
+            std::memcpy(c, d2, sizeof(c));
+            u0 = x0; u1 = x1; v0 = v1 = v;
+            norm = (edge == 0) ? kNormSouth : kNormNorth;
+        } else {
+            const float xs = (edge == 2) ? x0 : x1, u = (edge == 2) ? x0 + 0.5f : x1 - 0.5f;
+            const float d2[4][3] = { { xs, 0, z0 }, { xs, 0, z1 }, { xs, d, z0 }, { xs, d, z1 } };
+            std::memcpy(c, d2, sizeof(c));
+            u0 = u1 = u; v0 = z0; v1 = z1;
+            norm = (edge == 2) ? kNormEast : kNormWest;
+        }
+        EmitQuad(sD.map_verts, kMaxMapVerts, n, c, norm, u0, v0, u1, v1, 0u, 0u, bChar, b8);
+    };
+
+    auto underlay = [&](int x, int y) {
+        int ux, uy;
+        if (groundFor(x, y, ux, uy)) {
+            flatL(false, x, ux, uy, 0.0f, y * 16.0f, y * 16.0f + 16.0f, 0, 0u);
+        }
+    };
+
+    auto isProp = [&](int x, int y) -> bool {
+        const int ov = tileOverride(y * 64 + x);
+        if (ov == PORT_VOXEL_SHAPE_FLOOR || ov == PORT_VOXEL_SHAPE_BLOCK || sD.prop_count >= kMaxProps || Cover(x, y))
+            return false;
+        if (ov != PORT_VOXEL_SHAPE_PROP && (Geom(x, y - 1) || Geom(x, y + 1) || Geom(x - 1, y) || Geom(x + 1, y)))
+            return false;
+        if (!BuildMask([&](int px, int py) { return botPix(x, y, px, py); }, sD.prop_count))
+            return false;
+        ++sD.prop_count;
+        return true;
+    };
+
+    struct Run {
+        int x, yt, yb, face, foot;
+        float faceH, topH;
+        bool ledge;
+    };
+    std::vector<Run> runs;
+    static Uint8 kind[64 * 64];
+    static Uint32 propSlot[64 * 64];
+    static float hmap[64 * 64];
+    std::memset(kind, 0, sizeof(kind));
+    std::memset(hmap, 0, sizeof(hmap));
+
+    for (int x = 0; x < W; ++x) {
+        int y = H - 1;
+        while (y >= 0) {
+            if (!Geom(x, y)) { --y; continue; }
+            if (isProp(x, y)) {
+                kind[y * 64 + x] = 1;
+                propSlot[y * 64 + x] = (Uint32)sD.prop_count;
+                --y;
+                continue;
+            }
+            int yb = y;
+            while (y >= 0 && Geom(x, y)) --y;
+            const int yt = y + 1;
+            while (outdoors && yb > yt && DarkTile(x, yb) && Foliage(x, yb - 1)) {
+                kind[yb * 64 + x] = 3;
+                --yb;
+            }
+            Run rn;
+            rn.x = x; rn.yt = yt; rn.yb = yb;
+            const int len = yb - yt + 1;
+            rn.ledge = (len == 1) && (Geom(x - 1, yb) || Geom(x + 1, yb)) && !Cover(x, yb);
+            rn.face = std::min(len, wallTiles);
+            rn.faceH = (rn.ledge ? 9.0f : 16.0f) * heightScale;
+            rn.topH = rn.face * rn.faceH;
+            rn.foot = (len > rn.face) ? (yt == 0 ? 0 : yt + rn.face) : yb;
+            for (int r = yt; r <= yb; ++r) kind[r * 64 + x] = 2;
+            for (int b = rn.foot; b <= yb; ++b) hmap[b * 64 + x] = rn.topH;
+            runs.push_back(rn);
+        }
+    }
+    auto hAt = [&](int x, int b) { return inRoom(x, b) ? hmap[b * 64 + x] : 0.0f; };
+
+    /* Pass 2: Floor, Props, Trunks, Overhead Arches */
+    for (int y = 0; y < H; ++y) {
+        for (int x = 0; x < W; ++x) {
+            const int t = y * 64 + x;
+            const Uint32 mf = TileMatFlags(t);
+            if (kind[t] == 1) {
+                underlay(x, y);
+                wallV(x, y, y * 16.0f + 10.0f, 0.0f, 16.0f * heightScale, propSlot[t], 0, kNormSouth, 128u | mf);
+            } else if (kind[t] == 3) {
+                underlay(x, y);
+                flatV(x, y, 0.2f, y * 16.0f, y * 16.0f + 16.0f, 0, 0, mf);
+            } else if (kind[t] == 0) {
+                const float d = sinkDepth(x, y);
+                flatL(false, x, x, y, d, y * 16.0f, y * 16.0f + 16.0f, 0, mf);
+                if (d < 0.0f) {
+                    static const int kEdge[4][2] = { { 0, -1 }, { 0, 1 }, { -1, 0 }, { 1, 0 } };
+                    for (int e = 0; e < 4; ++e) {
+                        const int nx = x + kEdge[e][0], ny = y + kEdge[e][1];
+                        if (!inRoom(nx, ny) || Geom(nx, ny) || sinkDepth(nx, ny) > d) lip(x, y, e, d);
+                    }
+                }
+                if (Cover(x, y)) {
+                    int clear = 0;
+                    for (int i = 0; i < 256; i += 3) clear += (botPix(x, y, i & 15, i >> 4) < 0);
+                    if (clear >= 4) {
+                        flatL(true, x, x, y, d + 0.25f, y * 16.0f, y * 16.0f + 16.0f, 0, mf);
+                    } else {
+                        flatL(true, x, x, y, topLift, y * 16.0f + kBaseTopLayerLift,
+                              y * 16.0f + 16.0f + kBaseTopLayerLift, 0, 64u);
+                    }
+                }
+            }
+        }
+    }
+
+    /* Pass 3: Extruded Closed 3D Boxes (Front + North Back + Top + East/West Sides) */
+    for (const Run& rn : runs) {
+        const int x = rn.x, yt = rn.yt, yb = rn.yb, face = rn.face;
+        const float topH = rn.topH, zFace = (yb + 1) * 16.0f;
+        const bool thin = (yb - yt + 1 <= face);
+
+        Uint32 rowMask[64] = {};
+        bool anyMask = false;
+        if (outdoors && !rn.ledge) {
+            for (int r = yt; r <= yb; ++r) {
+                anyMask |= (rowMask[r] = Foliage(x, r) ? silhouette(x, r) : 0u) != 0;
+            }
+        }
+        for (int r = yt; r <= yb; ++r) {
+            if (anyMask || r < rn.foot) underlay(x, r);
+        }
+
+        std::map<int, int> counts;
+        int fill = 0, fillN = 0;
+        for (int r = yt; r <= yb; ++r) {
+            for (int i = 0; i < 256; i += 4) {
+                int ci = Cover(x, r) ? topIdx(x, r, i & 15, i >> 4) : -1;
+                if (ci < 0) ci = botIdx(x, r, i & 15, i >> 4);
+                if (ci >= 0 && !Dark555(gBgPltt[ci]) && ++counts[ci] > fillN) {
+                    fillN = counts[ci]; fill = ci;
+                }
+            }
+        }
+        const Uint32 fillP = fillN ? (Uint32)fill + 1u : 0u;
+        const Uint32 runEmissive = TileMatFlags(yb * 64 + x) & 16u;
+
+        /* South front wall */
+        for (int i = 0; i < face; ++i) {
+            wallV(x, yb - i, zFace, i * rn.faceH, rn.faceH, rowMask[yb - i], fillP, kNormSouth, 64u | runEmissive);
+        }
+        /* Watertight North back wall for architectural boxes (skip on masked
+         * round tree canopies so foliage doesn't grow rectangular side slabs). */
+        const float zBack = thin ? (zFace - 8.0f) : (rn.foot * 16.0f);
+        if (!anyMask && hAt(x, thin ? (yb - 1) : (rn.foot - 1)) < topH) {
+            wallV(x, yt, zBack, 0.0f, topH, 0u, fillP, kNormNorth, 64u);
+        }
+
+        auto artRow = [&](int b) { return thin ? yt : std::max(yt, b - face); };
+        if (thin) {
+            flatV(x, yt, topH, zFace - 8.0f, zFace, rowMask[yt], anyMask ? 0u : fillP, 64u | runEmissive);
+        } else {
+            for (int b = rn.foot; b <= yb; ++b) {
+                const int r = artRow(b);
+                flatV(x, r, topH, b * 16.0f, b * 16.0f + 16.0f, rowMask[r], rowMask[r] ? 0u : fillP,
+                      64u | runEmissive);
+            }
+        }
+        for (int b = thin ? yb : rn.foot; b <= yb; ++b) {
+            const float z0 = thin ? (zFace - 8.0f) : (b * 16.0f);
+            const float z1 = thin ? zFace : (b * 16.0f + 16.0f);
+            const int r = artRow(b);
+            if (rowMask[r] != 0u) continue; /* keep round tree canopies organic */
+            if (hAt(x - 1, b) < topH && x > 0) sideV(x, r, false, z0, z1, topH, (Uint32)fill, 0u);
+            if (hAt(x + 1, b) < topH && x < W - 1) sideV(x, r, true, z0, z1, topH, (Uint32)fill, 0u);
+        }
+    }
+
+    if (topBelow) {
+        constexpr float kBelow = 64.0f;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+                if (!TopTileEmpty(x, y))
+                    flatL(true, x, x, y, -kBelow, y * 16.0f - kBelow, y * 16.0f + 16.0f - kBelow, 0, 0u);
+    }
+
+    /* Outdoor horizon extension margin (prevents black void around room edges). */
+    const int margin = outdoors ? 20 : 0;
+    for (int y = -margin; y < H + margin; ++y) {
+        for (int x = -margin; x < W + margin; ++x) {
+            if (inRoom(x, y)) continue;
+            const int ex = std::clamp(x, 0, W - 1), ey = std::clamp(y, 0, H - 1);
+            const float h = hAt(ex, ey);
+            const Uint32 mf = TileMatFlags(ey * 64 + ex);
+            flatL(false, x, ex, ey, h, y * 16.0f, y * 16.0f + 16.0f, 0, mf);
+            if (Cover(ex, ey)) flatL(true, x, ex, ey, h + 0.3f, y * 16.0f, y * 16.0f + 16.0f, 0, 0u);
+        }
+    }
+
+    sD.map_vert_count = n;
+}
+
+const u8 kObjSize[3][4][2] = {
+    { { 8, 8 }, { 16, 16 }, { 32, 32 }, { 64, 64 } },
+    { { 16, 8 }, { 32, 8 }, { 32, 16 }, { 64, 32 } },
+    { { 8, 16 }, { 8, 32 }, { 16, 32 }, { 32, 64 } },
+};
+
+struct ObjRect {
+    int x, y, w, h, sw, sh;
+    float uv[4][2];
+    Uint32 tile, pal, rowParam;
+};
+
+bool DecodeObj(int i, bool obj1d, ObjRect& o) {
+    const u16 a0 = gOamMem[i * 4 + 0], a1 = gOamMem[i * 4 + 1], a2 = gOamMem[i * 4 + 2];
+    const bool affine = (a0 & 0x100) != 0;
+    if (!affine && (a0 & 0x200)) return false;
+    if (((a0 >> 10) & 3) == 2) return false;
+    const int shape = (a0 >> 14) & 3;
+    if (shape == 3) return false;
+    const int size = (a1 >> 14) & 3;
+    o.sw = kObjSize[shape][size][0];
+    o.sh = kObjSize[shape][size][1];
+    const bool dbl = affine && (a0 & 0x200);
+    o.w = dbl ? o.sw * 2 : o.sw;
+    o.h = dbl ? o.sh * 2 : o.sh;
+    o.y = a0 & 0xFF;
+    if (o.y >= 160) o.y -= 256;
+    o.x = a1 & 0x1FF;
+    if (o.x >= Port_Widescreen_EffectiveViewWidth()) o.x -= 512;
+    if (affine) {
+        const int g = (a1 >> 9) & 31;
+        const float pa = (s16)gOamMem[g * 16 + 3] / 256.0f, pb = (s16)gOamMem[g * 16 + 7] / 256.0f;
+        const float pc = (s16)gOamMem[g * 16 + 11] / 256.0f, pd = (s16)gOamMem[g * 16 + 15] / 256.0f;
+        for (int k = 0; k < 4; ++k) {
+            const float dx = (k & 1 ? 0.5f : -0.5f) * o.w, dy = (k & 2 ? 0.5f : -0.5f) * o.h;
+            o.uv[k][0] = pa * dx + pb * dy + o.sw * 0.5f;
+            o.uv[k][1] = pc * dx + pd * dy + o.sh * 0.5f;
+        }
+    } else {
+        const bool hf = (a1 & 0x1000) != 0, vf = (a1 & 0x2000) != 0;
+        for (int k = 0; k < 4; ++k) {
+            o.uv[k][0] = ((k & 1) != 0) != hf ? (float)o.sw : 0.0f;
+            o.uv[k][1] = ((k & 2) != 0) != vf ? (float)o.sh : 0.0f;
+        }
+    }
+    const bool b8 = (a0 & 0x2000) != 0;
+    o.tile = a2 & 0x3FF;
+    o.pal = a2 >> 12;
+    const Uint32 perRow = obj1d ? (Uint32)(o.sw / 8) * (b8 ? 2u : 1u) : 32u;
+    o.rowParam = perRow | (b8 ? 256u : 0u) | ((Uint32)(o.sw / 8 - 1) << 9) | ((Uint32)(o.sh / 8 - 1) << 12);
+    return true;
+}
+
+SDL_GPUShader* MakeShader(SDL_GPUDevice* dev, const unsigned char* code, size_t len, SDL_GPUShaderStage stage,
+                          Uint32 nSamp, Uint32 nUbo, const char* lbl) {
+    SDL_GPUShaderCreateInfo ci{};
+    ci.code = code;
+    ci.code_size = len;
+    ci.entrypoint = "main";
+    ci.format = SDL_GPU_SHADERFORMAT_SPIRV;
+    ci.stage = stage;
+    ci.num_samplers = nSamp;
+    ci.num_uniform_buffers = nUbo;
+    SDL_GPUShader* s = SDL_CreateGPUShader(dev, &ci);
+    if (!s) std::fprintf(stderr, "[hd2d-diorama] shader %s failed: %s\n", lbl, SDL_GetError());
+    return s;
+}
+
+SDL_GPUTexture* MakeTex(SDL_GPUDevice* dev, Uint32 w, Uint32 h, SDL_GPUTextureFormat fmt,
+                        SDL_GPUTextureUsageFlags usage) {
+    SDL_GPUTextureCreateInfo ci{};
+    ci.type = SDL_GPU_TEXTURETYPE_2D;
+    ci.format = fmt;
+    ci.usage = usage;
+    ci.width = w;
+    ci.height = h;
+    ci.layer_count_or_depth = 1;
+    ci.num_levels = 1;
+    return SDL_CreateGPUTexture(dev, &ci);
+}
+
+void RelTex(SDL_GPUDevice* dev, SDL_GPUTexture*& t) {
+    if (t && dev) SDL_ReleaseGPUTexture(dev, t);
+    t = nullptr;
+}
+
+void ReleaseSizedTargets(SDL_GPUDevice* dev) {
+    RelTex(dev, sD.shadow_tex);
+    RelTex(dev, sD.scene_tex);
+    RelTex(dev, sD.depth_tex);
+    RelTex(dev, sD.dof_tmp);
+    RelTex(dev, sD.dof_out);
+    for (int i = 0; i < kMaxBloomLevels; ++i) {
+        RelTex(dev, sD.bloom_down[i]);
+        sD.bloom_w[i] = 0; sD.bloom_h[i] = 0;
+    }
+    for (int i = 0; i < kMaxBloomLevels - 1; ++i) {
+        RelTex(dev, sD.bloom_up[i]);
+    }
+    sD.shadow_size = 0;
+    sD.scene_w = sD.scene_h = 0;
+    sD.dof_w = sD.dof_h = 0;
+}
+
+bool EnsureInit(const Hd2dDioramaSharedGpu& sh) {
+    if (sD.ready) return true;
+    if (sD.init_tried) return false;
+    sD.init_tried = true;
+    SDL_GPUDevice* dev = sh.dev;
+    sD.dev = dev;
+
+    const SDL_GPUTextureUsageFlags samp = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    if (!SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R8_UINT, SDL_GPU_TEXTURETYPE_2D, samp) ||
+        !SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R16_UINT, SDL_GPU_TEXTURETYPE_2D, samp)) {
+        std::fprintf(stderr, "[hd2d-diorama] device lacks R8_UINT/R16_UINT sampling\n");
+        return false;
+    }
+
+    /* Depth format for scene (D32_FLOAT preferred) & shadow map (depth + sampler). */
+    const SDL_GPUTextureUsageFlags depUse = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    const SDL_GPUTextureUsageFlags shUse = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+
+    sD.depth_fmt = SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTURETYPE_2D, depUse)
+                       ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT
+                       : SDL_GPU_TEXTUREFORMAT_D16_UNORM;
+    sD.shadow_fmt = SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTURETYPE_2D, shUse)
+                        ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT
+                        : SDL_GPU_TEXTUREFORMAT_D16_UNORM;
+
+    sD.vs_shadow = MakeShader(dev, kDioramaShadowVertSpv, sizeof(kDioramaShadowVertSpv), SDL_GPU_SHADERSTAGE_VERTEX, 0,
+                              1, "diorama_shadow.vert");
+    sD.fs_shadow = MakeShader(dev, kDioramaShadowFragSpv, sizeof(kDioramaShadowFragSpv), SDL_GPU_SHADERSTAGE_FRAGMENT,
+                              3, 0, "diorama_shadow.frag");
+    sD.vs_scene = MakeShader(dev, kDioramaSceneVertSpv, sizeof(kDioramaSceneVertSpv), SDL_GPU_SHADERSTAGE_VERTEX, 0, 1,
+                             "diorama_scene.vert");
+    sD.fs_scene = MakeShader(dev, kDioramaSceneFragSpv, sizeof(kDioramaSceneFragSpv), SDL_GPU_SHADERSTAGE_FRAGMENT, 7,
+                             2, "diorama_scene.frag");
+    sD.fs_bloom_pre = MakeShader(dev, kDioramaBloomPreFragSpv, sizeof(kDioramaBloomPreFragSpv),
+                                 SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1, "diorama_bloom_pre.frag");
+    sD.fs_dof = MakeShader(dev, kDioramaDofFragSpv, sizeof(kDioramaDofFragSpv), SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1,
+                           "diorama_dof.frag");
+    sD.fs_comp = MakeShader(dev, kDioramaCompFragSpv, sizeof(kDioramaCompFragSpv), SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 1,
+                            "diorama_comp.frag");
+
+    if (!sD.vs_shadow || !sD.fs_shadow || !sD.vs_scene || !sD.fs_scene || !sD.fs_bloom_pre || !sD.fs_dof ||
+        !sD.fs_comp) {
+        Hd2d_Diorama_Shutdown(dev);
+        sD.init_tried = true;
+        return false;
+    }
+
+    SDL_GPUVertexBufferDescription vbd{};
+    vbd.slot = 0;
+    vbd.pitch = sizeof(DioramaVert);
+    vbd.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+
+    SDL_GPUVertexAttribute attrs[4]{};
+    attrs[0] = { 0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, (Uint32)offsetof(DioramaVert, pos) };
+    attrs[1] = { 1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, (Uint32)offsetof(DioramaVert, norm) };
+    attrs[2] = { 2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, (Uint32)offsetof(DioramaVert, uv) };
+    attrs[3] = { 3, 0, SDL_GPU_VERTEXELEMENTFORMAT_UINT4, (Uint32)offsetof(DioramaVert, p) };
+
+    /* 1. Depth-only Shadow Map pipeline (with hardware slope depth bias -> zero acne!). */
+    {
+        SDL_GPUGraphicsPipelineCreateInfo pci{};
+        pci.vertex_shader = sD.vs_shadow;
+        pci.fragment_shader = sD.fs_shadow;
+        pci.vertex_input_state.vertex_buffer_descriptions = &vbd;
+        pci.vertex_input_state.num_vertex_buffers = 1;
+        pci.vertex_input_state.vertex_attributes = attrs;
+        pci.vertex_input_state.num_vertex_attributes = 4;
+        pci.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pci.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        pci.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pci.rasterizer_state.enable_depth_bias = true;
+        pci.rasterizer_state.depth_bias_constant_factor = 1.5f;
+        pci.rasterizer_state.depth_bias_slope_factor = 2.0f;
+        pci.depth_stencil_state.enable_depth_test = true;
+        pci.depth_stencil_state.enable_depth_write = true;
+        pci.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+        pci.target_info.num_color_targets = 0;
+        pci.target_info.has_depth_stencil_target = true;
+        pci.target_info.depth_stencil_format = sD.shadow_fmt;
+        sD.pipe_shadow = SDL_CreateGPUGraphicsPipeline(dev, &pci);
+    }
+
+    /* 2. Main 3D Diorama Scene pipelines (room: depth write ON; sprites: depth test ON, write OFF). */
+    {
+        SDL_GPUColorTargetDescription ctd{};
+        ctd.format = sh.hdr_fmt;
+        SDL_GPUGraphicsPipelineCreateInfo pci{};
+        pci.vertex_shader = sD.vs_scene;
+        pci.fragment_shader = sD.fs_scene;
+        pci.vertex_input_state.vertex_buffer_descriptions = &vbd;
+        pci.vertex_input_state.num_vertex_buffers = 1;
+        pci.vertex_input_state.vertex_attributes = attrs;
+        pci.vertex_input_state.num_vertex_attributes = 4;
+        pci.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        pci.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        pci.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        pci.depth_stencil_state.enable_depth_test = true;
+        pci.depth_stencil_state.enable_depth_write = true;
+        pci.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+        pci.target_info.num_color_targets = 1;
+        pci.target_info.color_target_descriptions = &ctd;
+        pci.target_info.has_depth_stencil_target = true;
+        pci.target_info.depth_stencil_format = sD.depth_fmt;
+        sD.pipe_scene = SDL_CreateGPUGraphicsPipeline(dev, &pci);
+
+        pci.depth_stencil_state.enable_depth_write = false;
+        sD.pipe_sprite = SDL_CreateGPUGraphicsPipeline(dev, &pci);
+    }
+
+    /* 3. Fullscreen post-processing pipelines (Bloom prefilter, DoF, Final Composite). */
+    auto makeQuad = [&](SDL_GPUShader* fs, SDL_GPUTextureFormat fmt) -> SDL_GPUGraphicsPipeline* {
+        SDL_GPUColorTargetDescription ctd{};
+        ctd.format = fmt;
+        SDL_GPUGraphicsPipelineCreateInfo pci{};
+        pci.vertex_shader = sh.vert_quad;
+        pci.fragment_shader = fs;
+        pci.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP;
+        pci.target_info.num_color_targets = 1;
+        pci.target_info.color_target_descriptions = &ctd;
+        return SDL_CreateGPUGraphicsPipeline(dev, &pci);
+    };
+    sD.pipe_bloom_pre = makeQuad(sD.fs_bloom_pre, sh.hdr_fmt);
+    sD.pipe_dof = makeQuad(sD.fs_dof, sh.hdr_fmt);
+    sD.pipe_comp = makeQuad(sD.fs_comp, sh.swap_fmt);
+
+    /* Shadow sampler (nearest clamp-to-edge for manual PCF comparisons). */
+    {
+        SDL_GPUSamplerCreateInfo sci{};
+        sci.min_filter = SDL_GPU_FILTER_NEAREST;
+        sci.mag_filter = SDL_GPU_FILTER_NEAREST;
+        sci.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        sci.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        sci.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        sci.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        sD.sampler_shadow = SDL_CreateGPUSampler(dev, &sci);
+    }
+
+    /* Live GBA decode textures. */
+    sD.vram_tex = MakeTex(dev, 256, 384, SDL_GPU_TEXTUREFORMAT_R8_UINT, samp);
+    sD.map_tex = MakeTex(dev, 128, 256, SDL_GPU_TEXTUREFORMAT_R16_UINT, samp);
+    sD.pal_tex = MakeTex(dev, 512, 1, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, samp);
+    sD.bgaux_tex = MakeTex(dev, MODE1_GBA_WIDTH, 480, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, samp);
+    sD.mask_tex = MakeTex(dev, 256, 256, SDL_GPU_TEXTUREFORMAT_R8_UNORM, samp);
+
+    {
+        SDL_GPUBufferCreateInfo bci{};
+        bci.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+        bci.size = (Uint32)((kMaxMapVerts + kMaxDynVerts) * sizeof(DioramaVert));
+        sD.vert_buf = SDL_CreateGPUBuffer(dev, &bci);
+
+        SDL_GPUTransferBufferCreateInfo tci{};
+        tci.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+        tci.size = kVramBytes + 2 * kMapBytes + kPalBytes + kBgAuxBytes + (Uint32)(kMaxDynVerts * sizeof(DioramaVert));
+        sD.xfer_dyn = SDL_CreateGPUTransferBuffer(dev, &tci);
+
+        tci.size = (Uint32)(sizeof(sD.map_verts) + sizeof(sD.mask_pixels));
+        sD.xfer_map = SDL_CreateGPUTransferBuffer(dev, &tci);
+    }
+
+    if (!sD.pipe_shadow || !sD.pipe_scene || !sD.pipe_sprite || !sD.pipe_bloom_pre || !sD.pipe_dof || !sD.pipe_comp ||
+        !sD.sampler_shadow || !sD.vram_tex || !sD.map_tex || !sD.pal_tex || !sD.bgaux_tex || !sD.mask_tex ||
+        !sD.vert_buf || !sD.xfer_dyn || !sD.xfer_map) {
+        Hd2d_Diorama_Shutdown(dev);
+        sD.init_tried = true;
+        return false;
+    }
+
+    sD.ready = true;
+    std::fprintf(stderr, "[hd2d-diorama] 5-pass 2.5D Diorama pipeline ready (SPIR-V Vulkan 1.1, shadow_fmt=%d)\n",
+                 (int)sD.shadow_fmt);
+    return true;
+}
+
+bool EnsureTargets(const Hd2dDioramaSharedGpu& sh, int swapW, int swapH, int preset) {
+    const int wantShadow = (preset >= HD2D_PRESET_HIGH) ? 2048 : 1024;
+    const float sceneScale = (preset <= HD2D_PRESET_LOW) ? 0.75f : (preset == HD2D_PRESET_MEDIUM ? 0.85f : 1.0f);
+    const float dofScale = (preset >= HD2D_PRESET_HIGH) ? 0.75f : 0.50f;
+    const int wantSceneW = std::max(64, (int)(swapW * sceneScale));
+    const int wantSceneH = std::max(64, (int)(swapH * sceneScale));
+    const int wantDofW = std::max(32, (int)(swapW * dofScale));
+    const int wantDofH = std::max(32, (int)(swapH * dofScale));
+
+    if (sD.shadow_size == wantShadow && sD.scene_w == wantSceneW && sD.scene_h == wantSceneH &&
+        sD.dof_w == wantDofW && sD.dof_h == wantDofH && sD.scene_tex && sD.shadow_tex && sD.dof_out) {
+        return true;
+    }
+
+    ReleaseSizedTargets(sh.dev);
+    const SDL_GPUTextureUsageFlags rtUse = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    const SDL_GPUTextureUsageFlags depUse = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    const SDL_GPUTextureUsageFlags shUse = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+
+    sD.shadow_tex = MakeTex(sh.dev, (Uint32)wantShadow, (Uint32)wantShadow, sD.shadow_fmt, shUse);
+    sD.scene_tex = MakeTex(sh.dev, (Uint32)wantSceneW, (Uint32)wantSceneH, sh.hdr_fmt, rtUse);
+    sD.depth_tex = MakeTex(sh.dev, (Uint32)wantSceneW, (Uint32)wantSceneH, sD.depth_fmt, depUse);
+    sD.dof_tmp = MakeTex(sh.dev, (Uint32)wantDofW, (Uint32)wantDofH, sh.hdr_fmt, rtUse);
+    sD.dof_out = MakeTex(sh.dev, (Uint32)wantDofW, (Uint32)wantDofH, sh.hdr_fmt, rtUse);
+
+    int bw = std::max(16, wantSceneW / 4);
+    int bh = std::max(16, wantSceneH / 4);
+    for (int i = 0; i < kMaxBloomLevels; ++i) {
+        sD.bloom_w[i] = bw;
+        sD.bloom_h[i] = bh;
+        sD.bloom_down[i] = MakeTex(sh.dev, (Uint32)bw, (Uint32)bh, sh.hdr_fmt, rtUse);
+        if (i < kMaxBloomLevels - 1) {
+            sD.bloom_up[i] = MakeTex(sh.dev, (Uint32)bw, (Uint32)bh, sh.hdr_fmt, rtUse);
+        }
+        bw = std::max(8, bw / 2);
+        bh = std::max(8, bh / 2);
+    }
+
+    if (!sD.shadow_tex || !sD.scene_tex || !sD.depth_tex || !sD.dof_tmp || !sD.dof_out || !sD.bloom_down[0] ||
+        !sD.bloom_up[0]) {
+        ReleaseSizedTargets(sh.dev);
+        return false;
+    }
+
+    sD.shadow_size = wantShadow;
+    sD.scene_w = wantSceneW;
+    sD.scene_h = wantSceneH;
+    sD.dof_w = wantDofW;
+    sD.dof_h = wantDofH;
+    return true;
+}
+
+void GatherFadeActors(DioramaSceneUbo& u, float heightScale) {
+    int n = 0;
+    const float lift = kBaseTopLayerLift * heightScale;
+    auto add = [&](const Entity& e) {
+        if (n >= 16) return;
+        u.actors[n][0] = (float)(e.x.HALF.HI - gRoomControls.origin_x);
+        u.actors[n][1] = (e.collisionLayer == 2 ? lift : 0.0f) + std::max(0.0f, -(float)e.z.HALF.HI);
+        u.actors[n][2] = (float)(e.y.HALF.HI - gRoomControls.origin_y);
+        u.actors[n][3] = 0.0f;
+        ++n;
+    };
+    add(gPlayerEntity.base);
+    for (int l = 0; l < 9; ++l) {
+        LinkedList* list = &gEntityLists[l];
+        int guard = 0;
+        for (Entity* e = list->first; e && e != (Entity*)list && guard < 128; e = e->next, ++guard) {
+            if (e->kind == ENEMY) add(*e);
+        }
+    }
+    u.extraFlags[3] = (float)n;
+}
+
+} // namespace
+
+bool Hd2d_Diorama_IsApplicable(void) {
+    return gMain.task == TASK_GAME && gMain.state == GAMETASK_MAIN && gMain.substate != GAMEMAIN_SUBTASK &&
+           gMain.substate != GAMEMAIN_BARRELUPDATE && gMapBottom.bgSettings != nullptr && gRoomControls.width != 0 &&
+           gRoomControls.width <= 1024 && gRoomControls.height <= 1024 &&
+           !(gRoomControls.area == AREA_BEANSTALKS && (gRoomControls.scroll_flags & 1)) && BottomMapShown();
+}
+
+void Hd2d_Diorama_Shutdown(SDL_GPUDevice* dev) {
+    if (!dev) dev = sD.dev;
+    if (dev) {
+        ReleaseSizedTargets(dev);
+        RelTex(dev, sD.vram_tex);
+        RelTex(dev, sD.map_tex);
+        RelTex(dev, sD.pal_tex);
+        RelTex(dev, sD.bgaux_tex);
+        RelTex(dev, sD.mask_tex);
+        if (sD.vert_buf) { SDL_ReleaseGPUBuffer(dev, sD.vert_buf); sD.vert_buf = nullptr; }
+        if (sD.xfer_dyn) { SDL_ReleaseGPUTransferBuffer(dev, sD.xfer_dyn); sD.xfer_dyn = nullptr; }
+        if (sD.xfer_map) { SDL_ReleaseGPUTransferBuffer(dev, sD.xfer_map); sD.xfer_map = nullptr; }
+        if (sD.sampler_shadow) { SDL_ReleaseGPUSampler(dev, sD.sampler_shadow); sD.sampler_shadow = nullptr; }
+        auto relP = [dev](SDL_GPUGraphicsPipeline*& p) {
+            if (p) { SDL_ReleaseGPUGraphicsPipeline(dev, p); p = nullptr; }
+        };
+        auto relS = [dev](SDL_GPUShader*& s) {
+            if (s) { SDL_ReleaseGPUShader(dev, s); s = nullptr; }
+        };
+        relP(sD.pipe_shadow); relP(sD.pipe_scene); relP(sD.pipe_sprite);
+        relP(sD.pipe_bloom_pre); relP(sD.pipe_dof); relP(sD.pipe_comp);
+        relS(sD.vs_shadow); relS(sD.fs_shadow); relS(sD.vs_scene); relS(sD.fs_scene);
+        relS(sD.fs_bloom_pre); relS(sD.fs_dof); relS(sD.fs_comp);
+    }
+    sD.dev = nullptr;
+    sD.ready = false;
+    sD.init_tried = false;
+    sD.map_key = 0;
+    sD.map_vert_count = 0;
+}
+
+bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& sh, SDL_GPUTexture* swap_tex,
+                         int swap_w, int swap_h, SDL_GPUTexture* original_tex, SDL_GPUTexture* hud_color,
+                         SDL_GPUTexture* occ_tex, SDL_GPUBuffer* particle_vb, int particle_verts, int log_w, int log_h,
+                         const Hd2dWorldSnapshot* world, const Hd2dConfig* cfg) {
+    if (!EnsureInit(sh) || !EnsureTargets(sh, swap_w, swap_h, cfg->preset)) {
+        return false;
+    }
+
+    const int viewW = Port_Widescreen_EffectiveViewWidth();
+    const float scrollX = (float)(gRoomControls.scroll_x - gRoomControls.origin_x);
+    const float scrollY = (float)(gRoomControls.scroll_y - gRoomControls.origin_y);
+    const bool obj1d = (gIoMem[0] & 0x40) != 0;
+    const float hScale = cfg->diorama_height_scale;
+    const float topLift = kBaseTopLayerLift * hScale;
+
+    /* 1. Rebuild static room mesh when room or extrusion height scale changes. */
+    const Uint64 key = ComputeMapKey();
+    bool mapDirty = (key != sD.map_key) || (std::fabs(hScale - sD.last_height_scale) > 0.005f);
+    if (key != sD.map_key) {
+        sD.settle_frames = 18;
+    } else if (sD.settle_frames > 0 && --sD.settle_frames == 0) {
+        mapDirty = true;
+    }
+    if (mapDirty) {
+        BuildDioramaMap(hScale);
+        sD.map_key = key;
+        sD.last_height_scale = hScale;
+    }
+
+    /* 2. Build dynamic OBJ billboards (high -> low OAM order for authentic GBA layering). */
+    const float pitchRad = cfg->diorama_pitch_deg * kPi / 180.0f;
+    const float upY = std::cos(pitchRad);
+    const float upZ = -std::sin(pitchRad);
+    const float entNorm[3] = { 0.0f, 0.55f, 0.835f };
+    const float flatNorm[3] = { 0.0f, 1.0f, 0.0f };
+
+    int dynN = 0;
+    for (int i = 127; i >= 0; --i) {
+        const PortVoxelOamTag tag = gPortVoxelOamTags[i];
+        if (tag.kind == PORT_VOXEL_OAM_HUD) continue;
+        ObjRect o;
+        if (!DecodeObj(i, obj1d, o)) continue;
+        if (tag.parked) {
+            o.x = tag.trueX;
+            o.y = tag.trueY;
+        }
+        const float x0 = o.x + scrollX, x1 = x0 + o.w;
+        const int sy0 = o.y, sy1 = sy0 + o.h;
+        const float elev = (tag.layer == 2) ? topLift : 0.0f;
+        const bool isEmissive = ((world->emissive_oam_mask[i >> 5] >> (i & 31)) & 1u) != 0u;
+        Uint32 mflags = isEmissive ? 16u : 0u;
+
+        float c[4][3];
+        const float* norm = entNorm;
+        if (tag.kind == PORT_VOXEL_OAM_DECAL) {
+            mflags |= 32u;
+            const float y = elev + 0.25f, z0 = sy0 + scrollY, z1 = sy1 + scrollY;
+            const float d[4][3] = { { x0, y, z0 }, { x1, y, z0 }, { x0, y, z1 }, { x1, y, z1 } };
+            std::memcpy(c, d, sizeof(c));
+            norm = flatNorm;
+        } else {
+            const int foot = std::max<int>(tag.groundY, sy1);
+            const float footZ = foot + scrollY, footY = elev + 0.45f;
+            const float h0 = (float)(foot - sy0), h1 = (float)(foot - sy1);
+            const float d[4][3] = { { x0, footY + upY * h0, footZ + upZ * h0 },
+                                    { x1, footY + upY * h0, footZ + upZ * h0 },
+                                    { x0, footY + upY * h1, footZ + upZ * h1 },
+                                    { x1, footY + upY * h1, footZ + upZ * h1 } };
+            std::memcpy(c, d, sizeof(c));
+        }
+        EmitQuadUv(sD.dyn_verts, kMaxDynVerts, dynN, c, norm, o.uv, 1u | (mflags << 4), o.tile, o.pal, o.rowParam);
+    }
+    const int spriteVerts = dynN;
+
+    /* Backdrop BG3 (skies / clouds / far mountains behind outdoor horizon). */
+    bool hasBack = false;
+    {
+        const void* bgs[4] = { nullptr, &gScreen.bg1, &gScreen.bg2, nullptr };
+        auto pkey = [](int i) { return (gIoMem[8 + i * 2] & 3) * 4 + i; };
+        const int bottomBg = LayerBg(gMapBottom.bgSettings);
+        const int kb = bottomBg < 0 ? 0 : pkey(bottomBg);
+        const int bld = gIoMem[0x50], eva = gIoMem[0x52] & 31;
+        static uint32_t lineBuf[MODE1_GBA_WIDTH];
+        for (int i = 1; i <= 3; ++i) {
+            const bool on = (gIoMem[1] & (1 << i)) != 0 && ((gIoMem[0] & 7) == 0 || i == 1);
+            const bool veil = ((bld >> 6) & 3) == 1 && (bld & (1 << i)) && eva < 16 && pkey(i) < kb;
+            const bool bound = gMapBottom.bgSettings == bgs[i] || (gMapTop.bgSettings == bgs[i] && TopMapShown());
+            if (on && !veil && (i == 3 || !bound) && pkey(i) >= kb) {
+                if (!hasBack) {
+                    std::memset(&sD.bgaux_pixels[160 * MODE1_GBA_WIDTH], 0, sizeof(uint32_t) * MODE1_GBA_WIDTH * 160);
+                    hasBack = true;
+                }
+                for (int y = 0; y < 160; ++y) {
+                    std::memset(lineBuf, 0, sizeof(lineBuf));
+                    virtuappu_mode1_render_text_bg_line(i, y, lineBuf, nullptr);
+                    uint32_t* dstRow = &sD.bgaux_pixels[(160 + y) * MODE1_GBA_WIDTH];
+                    for (int x = 0; x < MODE1_GBA_WIDTH; ++x)
+                        if (!(dstRow[x] >> 24) && (lineBuf[x] >> 24)) dstRow[x] = lineBuf[x];
+                }
+            }
+        }
+    }
+    if (hasBack) {
+        const float w = (float)viewW;
+        const float c[4][3] = { { 0, 0, 0 }, { w, 0, 0 }, { 0, 160, 0 }, { w, 160, 0 } };
+        EmitQuad(sD.dyn_verts, kMaxDynVerts, dynN, c, flatNorm, 0, 0, w, 160, 2u, 160u, 0u, 0u);
+    }
+
+    /* 3. Coalesced GPU Upload (VRAM + Maps + Palette + BG3 + DynVerts + MapVerts when dirty). */
+    auto* dst = static_cast<Uint8*>(SDL_MapGPUTransferBuffer(sh.dev, sD.xfer_dyn, true));
+    if (!dst) return false;
+    std::memcpy(dst, gVram, kVramBytes);
+    std::memcpy(dst + kVramBytes, gMapDataBottomSpecial, kMapBytes);
+    std::memcpy(dst + kVramBytes + kMapBytes, gMapDataTopSpecial, kMapBytes);
+
+    static Uint32 pal[512];
+    for (int i = 0; i < 512; ++i) {
+        const u16 c = (i < 256) ? gBgPltt[i] : gObjPltt[i - 256];
+        const Uint32 r = (c & 31u) << 3, g = ((c >> 5) & 31u) << 3, b = ((c >> 10) & 31u) << 3;
+        pal[i] = r | (g << 8) | (b << 16) | 0xFF000000u;
+    }
+    Port_PPU_ColorCorrectBuffer(pal, 512);
+    std::memcpy(dst + kVramBytes + 2 * kMapBytes, pal, sizeof(pal));
+
+    const Uint32 bgOff = kVramBytes + 2 * kMapBytes + kPalBytes;
+    if (hasBack) {
+        Port_PPU_ColorCorrectBuffer(&sD.bgaux_pixels[160 * MODE1_GBA_WIDTH], MODE1_GBA_WIDTH * 160);
+        std::memcpy(dst + bgOff, sD.bgaux_pixels, sizeof(sD.bgaux_pixels));
+    }
+    const Uint32 vertOff = bgOff + kBgAuxBytes;
+    if (dynN > 0) std::memcpy(dst + vertOff, sD.dyn_verts, (size_t)dynN * sizeof(DioramaVert));
+    SDL_UnmapGPUTransferBuffer(sh.dev, sD.xfer_dyn);
+
+    SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
+    auto upTex = [&](SDL_GPUTexture* t, Uint32 off, Uint32 w, Uint32 h) {
+        SDL_GPUTextureTransferInfo src{};
+        src.transfer_buffer = sD.xfer_dyn;
+        src.offset = off;
+        src.pixels_per_row = w;
+        src.rows_per_layer = h;
+        SDL_GPUTextureRegion r{};
+        r.texture = t; r.w = w; r.h = h; r.d = 1;
+        SDL_UploadToGPUTexture(cp, &src, &r, false);
+    };
+    upTex(sD.vram_tex, 0, 256, 384);
+    upTex(sD.map_tex, kVramBytes, 128, 256);
+    upTex(sD.pal_tex, kVramBytes + 2 * kMapBytes, 512, 1);
+    if (hasBack) upTex(sD.bgaux_tex, bgOff, MODE1_GBA_WIDTH, 480);
+
+    const Uint32 dynFirst = (Uint32)kMaxMapVerts;
+    if (dynN > 0) {
+        SDL_GPUTransferBufferLocation vsrc{ sD.xfer_dyn, vertOff };
+        SDL_GPUBufferRegion vdst{ sD.vert_buf, dynFirst * (Uint32)sizeof(DioramaVert),
+                                  (Uint32)(dynN * sizeof(DioramaVert)) };
+        SDL_UploadToGPUBuffer(cp, &vsrc, &vdst, false);
+    }
+    if (mapDirty) {
+        auto* m = static_cast<Uint8*>(SDL_MapGPUTransferBuffer(sh.dev, sD.xfer_map, true));
+        if (m) {
+            std::memcpy(m, sD.map_verts, (size_t)sD.map_vert_count * sizeof(DioramaVert));
+            std::memcpy(m + sizeof(sD.map_verts), sD.mask_pixels, sizeof(sD.mask_pixels));
+            SDL_UnmapGPUTransferBuffer(sh.dev, sD.xfer_map);
+            if (sD.map_vert_count > 0) {
+                SDL_GPUTransferBufferLocation msrc{ sD.xfer_map, 0 };
+                SDL_GPUBufferRegion mdst{ sD.vert_buf, 0, (Uint32)(sD.map_vert_count * sizeof(DioramaVert)) };
+                SDL_UploadToGPUBuffer(cp, &msrc, &mdst, false);
+            }
+            SDL_GPUTextureTransferInfo ksrc{};
+            ksrc.transfer_buffer = sD.xfer_map;
+            ksrc.offset = (Uint32)sizeof(sD.map_verts);
+            ksrc.pixels_per_row = 256; ksrc.rows_per_layer = 256;
+            SDL_GPUTextureRegion kdst{};
+            kdst.texture = sD.mask_tex; kdst.w = 256; kdst.h = 256; kdst.d = 1;
+            SDL_UploadToGPUTexture(cp, &ksrc, &kdst, false);
+        }
+    }
+    SDL_EndGPUCopyPass(cp);
+
+    /* 4. Camera & Texel-Snapped Orthographic Sun Shadow Matrix. */
+    const float target3[3] = { scrollX + viewW * 0.5f, 0.0f, scrollY + 80.0f };
+    const float camDist = kBaseDistance / std::max(0.5f, cfg->diorama_zoom);
+    const float eye[3] = { target3[0], camDist * std::sin(pitchRad), target3[2] + camDist * std::cos(pitchRad) };
+    const float upYAxis[3] = { 0.0f, 1.0f, 0.0f };
+
+    const Mat4 camMvp = Mul(Perspective(cfg->diorama_fov_deg * kPi / 180.0f,
+                                        (float)sD.scene_w / (float)std::max(1, sD.scene_h), 24.0f, 4000.0f),
+                            LookAt(eye, target3, upYAxis));
+
+    const float azRad = cfg->diorama_sun_azimuth * kPi / 180.0f;
+    const float elRad = cfg->diorama_sun_elevation * kPi / 180.0f;
+    const float sunDir[3] = {
+        std::cos(elRad) * std::cos(azRad),
+        std::sin(elRad),
+        std::cos(elRad) * std::sin(azRad),
+    };
+
+    /* Snap light frustum center to shadow-map texel grid to eliminate shadow edge shimmer! */
+    constexpr float kShadowHalfExtent = 256.0f;
+    const float lightEyeRaw[3] = {
+        target3[0] + sunDir[0] * 380.0f,
+        target3[1] + sunDir[1] * 380.0f,
+        target3[2] + sunDir[2] * 380.0f,
+    };
+    const Mat4 lightViewRaw = LookAt(lightEyeRaw, target3, upYAxis);
+    const float texelWorld = (2.0f * kShadowHalfExtent) / (float)sD.shadow_size;
+    float lx = lightViewRaw.m[0] * target3[0] + lightViewRaw.m[4] * target3[1] + lightViewRaw.m[8] * target3[2] +
+               lightViewRaw.m[12];
+    float ly = lightViewRaw.m[1] * target3[0] + lightViewRaw.m[5] * target3[1] + lightViewRaw.m[9] * target3[2] +
+               lightViewRaw.m[13];
+    const float snapDx = std::floor(lx / texelWorld) * texelWorld - lx;
+    const float snapDy = std::floor(ly / texelWorld) * texelWorld - ly;
+    Mat4 lightView = lightViewRaw;
+    lightView.m[12] += snapDx;
+    lightView.m[13] += snapDy;
+
+    const Mat4 lightMvp = Mul(OrthoLight(-kShadowHalfExtent, kShadowHalfExtent, -kShadowHalfExtent, kShadowHalfExtent,
+                                         20.0f, 900.0f),
+                              lightView);
+
+    /* =========================================================================
+     * PASS A: 3D Directional Shadow Map (Depth-Only with Alpha Cutout)
+     * ========================================================================= */
+    {
+        SDL_GPUDepthStencilTargetInfo dep{};
+        dep.texture = sD.shadow_tex;
+        dep.clear_depth = 1.0f;
+        dep.load_op = SDL_GPU_LOADOP_CLEAR;
+        dep.store_op = SDL_GPU_STOREOP_STORE;
+        dep.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+        dep.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+
+        SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, nullptr, 0, &dep);
+        SDL_GPUViewport svp{ 0, 0, (float)sD.shadow_size, (float)sD.shadow_size, 0, 1 };
+        SDL_SetGPUViewport(rp, &svp);
+        SDL_BindGPUGraphicsPipeline(rp, sD.pipe_shadow);
+
+        SDL_GPUTextureSamplerBinding sbinds[3] = {
+            { sD.vram_tex, sh.sampler_nearest },
+            { sD.map_tex, sh.sampler_nearest },
+            { sD.mask_tex, sh.sampler_nearest },
+        };
+        SDL_BindGPUFragmentSamplers(rp, 0, sbinds, 3);
+        SDL_GPUBufferBinding vb{ sD.vert_buf, 0 };
+        SDL_BindGPUVertexBuffers(rp, 0, &vb, 1);
+
+        ShadowCamUbo scu;
+        std::memcpy(scu.lightMvp, lightMvp.m, sizeof(scu.lightMvp));
+        SDL_PushGPUVertexUniformData(cmd, 0, &scu, sizeof(scu));
+
+        if (sD.map_vert_count > 0) {
+            SDL_DrawGPUPrimitives(rp, (Uint32)sD.map_vert_count, 1, 0, 0);
+        }
+        if (spriteVerts > 0) {
+            SDL_DrawGPUPrimitives(rp, (Uint32)spriteVerts, 1, dynFirst, 0);
+        }
+        SDL_EndGPURenderPass(rp);
+    }
+
+    /* =========================================================================
+     * PASS B: 3D Diorama Lit Scene (RGBA16F + Depth; Tilt-Shift CoC in .a)
+     * ========================================================================= */
+    {
+        const u16 bd = gBgPltt[0];
+        uint32_t bdc = ((bd & 31u) << 3) | (((bd >> 5) & 31u) << 11) | (((bd >> 10) & 31u) << 19);
+        Port_PPU_ColorCorrectBuffer(&bdc, 1);
+
+        SDL_GPUColorTargetInfo ct{};
+        ct.texture = sD.scene_tex;
+        ct.clear_color = { (bdc & 255) / 255.0f, ((bdc >> 8) & 255) / 255.0f, ((bdc >> 16) & 255) / 255.0f, 0.85f };
+        ct.load_op = SDL_GPU_LOADOP_CLEAR;
+        ct.store_op = SDL_GPU_STOREOP_STORE;
+
+        SDL_GPUDepthStencilTargetInfo dep{};
+        dep.texture = sD.depth_tex;
+        dep.clear_depth = 1.0f;
+        dep.load_op = SDL_GPU_LOADOP_CLEAR;
+        dep.store_op = SDL_GPU_STOREOP_DONT_CARE;
+        dep.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+        dep.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+
+        DioramaSceneUbo su{};
+        su.camAndFade[0] = eye[0]; su.camAndFade[1] = eye[1]; su.camAndFade[2] = eye[2];
+        su.camAndFade[3] = cfg->diorama_wall_fade ? 1.0f : 0.0f;
+        su.fadeParams[0] = 0.22f; su.fadeParams[1] = 20.0f; su.fadeParams[2] = 14.0f; su.fadeParams[3] = 12.0f;
+
+        /* Directional sun + shadow strength calibrated per biome (bold sunny in
+         * Overworld/Forest, atmospheric directional + dynamic torches in Dungeons). */
+        const bool isOutdoor = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
+        const float biomeShadowMul = isOutdoor ? 1.0f : (world->biome == HD2D_BIOME_INTERIOR ? 0.65f : 0.45f);
+        su.sunDirAndElev[0] = sunDir[0]; su.sunDirAndElev[1] = sunDir[1]; su.sunDirAndElev[2] = sunDir[2];
+        su.sunDirAndElev[3] = cfg->diorama_shadow_strength * biomeShadowMul;
+
+        /* Balanced sunny miniature daylight in Overworld/Forest (preserves Capcom
+         * emerald greens without neon clipping while keeping bold sun-vs-shadow contrast). */
+        const float ambMul = cfg->ambient_intensity;
+        if (isOutdoor && !world->is_twilight_area) {
+            su.sunColorAndShadow[0] = 0.45f * ambMul;
+            su.sunColorAndShadow[1] = 0.42f * ambMul;
+            su.sunColorAndShadow[2] = 0.34f * ambMul;
+            su.ambientAndBiome[0] = world->ambient_rgb[0] * 0.88f * ambMul;
+            su.ambientAndBiome[1] = world->ambient_rgb[1] * 0.90f * ambMul;
+            su.ambientAndBiome[2] = world->ambient_rgb[2] * 0.94f * ambMul;
+            su.shadowTintAndAO[0] = 0.44f;
+            su.shadowTintAndAO[1] = 0.54f;
+            su.shadowTintAndAO[2] = 0.78f;
+        } else {
+            su.sunColorAndShadow[0] = world->sun_rgb[0] * 1.25f * ambMul;
+            su.sunColorAndShadow[1] = world->sun_rgb[1] * 1.25f * ambMul;
+            su.sunColorAndShadow[2] = world->sun_rgb[2] * 1.25f * ambMul;
+            su.ambientAndBiome[0] = world->ambient_rgb[0] * ambMul;
+            su.ambientAndBiome[1] = world->ambient_rgb[1] * ambMul;
+            su.ambientAndBiome[2] = world->ambient_rgb[2] * ambMul;
+            su.shadowTintAndAO[0] = world->shadow_tint[0];
+            su.shadowTintAndAO[1] = world->shadow_tint[1];
+            su.shadowTintAndAO[2] = world->shadow_tint[2];
+        }
+        su.sunColorAndShadow[3] = cfg->diorama_shadow_softness;
+        su.ambientAndBiome[3] = (float)world->biome;
+        su.shadowTintAndAO[3] = cfg->surface_renewal_enabled ? cfg->contact_ao_strength : 0.0f;
+
+        /* Focus plane tracks Link smoothly while staying anchored near camera
+         * center during cutscenes/room edges so center gameplay is always crisp! */
+        float focusZ = target3[2];
+        if (world->player_valid) {
+            const float linkRoomZ = (float)(gPlayerEntity.base.y.HALF.HI - gRoomControls.origin_y);
+            focusZ = std::clamp(linkRoomZ, target3[2] - 32.0f, target3[2] + 32.0f);
+        }
+        su.focusAndDof[0] = focusZ;
+        su.focusAndDof[1] = cfg->diorama_focus_band * 160.0f; /* crisp focal band half-width in px */
+        su.focusAndDof[2] = 78.0f;                            /* smooth bokeh transition distance */
+        su.focusAndDof[3] = (float)cfg->preset;
+
+        su.scrollAndTime[0] = scrollX;
+        su.scrollAndTime[1] = scrollY;
+        su.scrollAndTime[2] = world->time_sec;
+        su.scrollAndTime[3] = (float)world->light_count;
+
+        su.occInfoAndWater[0] = world->occ_offset_x;
+        su.occInfoAndWater[1] = world->occ_offset_y;
+        su.occInfoAndWater[2] = (float)HD2D_OCC_W;
+        su.occInfoAndWater[3] = (float)HD2D_OCC_H;
+
+        su.extraFlags[0] = cfg->water_shader_enabled ? cfg->water_intensity : 0.0f;
+        su.extraFlags[1] = 1.0f / (float)sD.shadow_size;
+        su.extraFlags[2] = cfg->lighting_enabled ? cfg->dynamic_light_intensity : 0.0f;
+        GatherFadeActors(su, hScale);
+
+        /* Convert dynamic screen-space lights to room-local 3D world X/Z. */
+        LightArrayUbo la{};
+        for (int i = 0; i < world->light_count && i < HD2D_MAX_LIGHTS; ++i) {
+            la.lights[i] = world->lights[i];
+            la.lights[i].pos_x += scrollX;
+            la.lights[i].pos_y += scrollY;
+        }
+
+        SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &ct, 1, &dep);
+        SDL_GPUViewport vp{ 0, 0, (float)sD.scene_w, (float)sD.scene_h, 0, 1 };
+        SDL_SetGPUViewport(rp, &vp);
+
+        SDL_GPUTextureSamplerBinding binds[7] = {
+            { sD.vram_tex, sh.sampler_nearest },
+            { sD.map_tex, sh.sampler_nearest },
+            { sD.pal_tex, sh.sampler_nearest },
+            { sD.bgaux_tex, sh.sampler_nearest },
+            { sD.mask_tex, sh.sampler_nearest },
+            { sD.shadow_tex, sD.sampler_shadow },
+            { occ_tex, sh.sampler_linear },
+        };
+        SDL_GPUBufferBinding vb{ sD.vert_buf, 0 };
+
+        SDL_BindGPUGraphicsPipeline(rp, sD.pipe_scene);
+        SDL_BindGPUFragmentSamplers(rp, 0, binds, 7);
+        SDL_BindGPUVertexBuffers(rp, 0, &vb, 1);
+        SDL_PushGPUFragmentUniformData(cmd, 0, &su, sizeof(su));
+        SDL_PushGPUFragmentUniformData(cmd, 1, &la, sizeof(la));
+
+        /* Optional BG3 sky/backdrop at far depth */
+        if (dynN > spriteVerts) {
+            DioramaCamUbo bcu{};
+            Mat4 back = OrthoScreen((float)viewW, 160.0f);
+            back.m[14] = 0.99999f;
+            std::memcpy(bcu.camMvp, back.m, sizeof(bcu.camMvp));
+            std::memcpy(bcu.lightMvp, lightMvp.m, sizeof(bcu.lightMvp));
+            SDL_PushGPUVertexUniformData(cmd, 0, &bcu, sizeof(bcu));
+            SDL_DrawGPUPrimitives(rp, (Uint32)(dynN - spriteVerts), 1, dynFirst + (Uint32)spriteVerts, 0);
+        }
+
+        DioramaCamUbo dcu{};
+        std::memcpy(dcu.camMvp, camMvp.m, sizeof(dcu.camMvp));
+        std::memcpy(dcu.lightMvp, lightMvp.m, sizeof(dcu.lightMvp));
+        SDL_PushGPUVertexUniformData(cmd, 0, &dcu, sizeof(dcu));
+
+        if (sD.map_vert_count > 0) {
+            SDL_DrawGPUPrimitives(rp, (Uint32)sD.map_vert_count, 1, 0, 0);
+        }
+        if (spriteVerts > 0) {
+            SDL_BindGPUGraphicsPipeline(rp, sD.pipe_sprite);
+            SDL_BindGPUFragmentSamplers(rp, 0, binds, 7);
+            SDL_BindGPUVertexBuffers(rp, 0, &vb, 1);
+            SDL_PushGPUVertexUniformData(cmd, 0, &dcu, sizeof(dcu));
+            SDL_DrawGPUPrimitives(rp, (Uint32)spriteVerts, 1, dynFirst, 0);
+        }
+        SDL_EndGPURenderPass(rp);
+    }
+
+    /* =========================================================================
+     * PASS C: Selective Sun Bloom & Emissive Glow (Dual-Kawase, 3-4 mips)
+     * ========================================================================= */
+    const int bloomLevels = (cfg->preset >= HD2D_PRESET_HIGH) ? 4 : 3;
+    {
+        const bool sunnyBiome = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
+        BloomPreUbo bp{};
+        bp.threshKneeTexel[0] = sunnyBiome ? 0.95f : world->bloom_threshold;
+        bp.threshKneeTexel[1] = sunnyBiome ? 0.28f : world->bloom_knee;
+        bp.threshKneeTexel[2] = 1.0f / (float)sD.scene_w;
+        bp.threshKneeTexel[3] = 1.0f / (float)sD.scene_h;
+
+        SDL_GPUColorTargetInfo ct{};
+        ct.texture = sD.bloom_down[0];
+        ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        ct.store_op = SDL_GPU_STOREOP_STORE;
+
+        SDL_GPUTextureSamplerBinding sb{ sD.scene_tex, sh.sampler_linear };
+        SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(rp, sD.pipe_bloom_pre);
+        SDL_BindGPUFragmentSamplers(rp, 0, &sb, 1);
+        SDL_PushGPUFragmentUniformData(cmd, 0, &bp, sizeof(bp));
+        SDL_DrawGPUPrimitives(rp, 4, 1, 0, 0);
+        SDL_EndGPURenderPass(rp);
+
+        for (int i = 1; i < bloomLevels; ++i) {
+            KawaseUbo ku{};
+            ku.halfPixelAndParam[0] = 0.5f / (float)sD.bloom_w[i - 1];
+            ku.halfPixelAndParam[1] = 0.5f / (float)sD.bloom_h[i - 1];
+            ku.halfPixelAndParam[2] = 1.35f;
+            ct.texture = sD.bloom_down[i];
+            SDL_GPUTextureSamplerBinding db{ sD.bloom_down[i - 1], sh.sampler_linear };
+            rp = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+            SDL_BindGPUGraphicsPipeline(rp, sh.pipe_bloom_down);
+            SDL_BindGPUFragmentSamplers(rp, 0, &db, 1);
+            SDL_PushGPUFragmentUniformData(cmd, 0, &ku, sizeof(ku));
+            SDL_DrawGPUPrimitives(rp, 4, 1, 0, 0);
+            SDL_EndGPURenderPass(rp);
+        }
+
+        for (int i = bloomLevels - 2; i >= 0; --i) {
+            SDL_GPUTexture* lo = (i == bloomLevels - 2) ? sD.bloom_down[i + 1] : sD.bloom_up[i + 1];
+            KawaseUbo ku{};
+            ku.halfPixelAndParam[0] = 0.5f / (float)sD.bloom_w[i + 1];
+            ku.halfPixelAndParam[1] = 0.5f / (float)sD.bloom_h[i + 1];
+            ku.halfPixelAndParam[2] = 1.25f;
+            ku.halfPixelAndParam[3] = 0.68f;
+            ct.texture = sD.bloom_up[i];
+            SDL_GPUTextureSamplerBinding ub[2] = { { lo, sh.sampler_linear }, { sD.bloom_down[i], sh.sampler_linear } };
+            rp = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+            SDL_BindGPUGraphicsPipeline(rp, sh.pipe_bloom_up);
+            SDL_BindGPUFragmentSamplers(rp, 0, ub, 2);
+            SDL_PushGPUFragmentUniformData(cmd, 0, &ku, sizeof(ku));
+            SDL_DrawGPUPrimitives(rp, 4, 1, 0, 0);
+            SDL_EndGPURenderPass(rp);
+        }
+    }
+
+    /* =========================================================================
+     * PASS D: 2-Pass Separable Tilt-Shift Bokeh DoF (Horizontal -> Vertical)
+     * ========================================================================= */
+    {
+        const float maxRad = (cfg->preset >= HD2D_PRESET_HIGH) ? 11.5f : 7.5f;
+        /* Pass D1: Horizontal blur scene_tex -> dof_tmp */
+        {
+            DofParamsUbo dp{};
+            dp.dirAndRadius[0] = 1.0f / (float)sD.dof_w;
+            dp.dirAndRadius[1] = 0.0f;
+            dp.dirAndRadius[2] = maxRad;
+            dp.dirAndRadius[3] = cfg->diorama_dof_strength;
+
+            SDL_GPUColorTargetInfo ct{};
+            ct.texture = sD.dof_tmp;
+            ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
+            ct.store_op = SDL_GPU_STOREOP_STORE;
+            SDL_GPUTextureSamplerBinding b{ sD.scene_tex, sh.sampler_linear };
+            SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+            SDL_BindGPUGraphicsPipeline(rp, sD.pipe_dof);
+            SDL_BindGPUFragmentSamplers(rp, 0, &b, 1);
+            SDL_PushGPUFragmentUniformData(cmd, 0, &dp, sizeof(dp));
+            SDL_DrawGPUPrimitives(rp, 4, 1, 0, 0);
+            SDL_EndGPURenderPass(rp);
+        }
+        /* Pass D2: Vertical blur dof_tmp -> dof_out */
+        {
+            DofParamsUbo dp{};
+            dp.dirAndRadius[0] = 0.0f;
+            dp.dirAndRadius[1] = 1.0f / (float)sD.dof_h;
+            dp.dirAndRadius[2] = maxRad;
+            dp.dirAndRadius[3] = cfg->diorama_dof_strength;
+
+            SDL_GPUColorTargetInfo ct{};
+            ct.texture = sD.dof_out;
+            ct.load_op = SDL_GPU_LOADOP_DONT_CARE;
+            ct.store_op = SDL_GPU_STOREOP_STORE;
+            SDL_GPUTextureSamplerBinding b{ sD.dof_tmp, sh.sampler_linear };
+            SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+            SDL_BindGPUGraphicsPipeline(rp, sD.pipe_dof);
+            SDL_BindGPUFragmentSamplers(rp, 0, &b, 1);
+            SDL_PushGPUFragmentUniformData(cmd, 0, &dp, sizeof(dp));
+            SDL_DrawGPUPrimitives(rp, 4, 1, 0, 0);
+            SDL_EndGPURenderPass(rp);
+        }
+    }
+
+    /* =========================================================================
+     * PASS E: Final Composite -> swap_tex + Pure 2D HudColor + Native HD Particles
+     * ========================================================================= */
+    {
+        /* Compute centered GBA rect inside swapchain for 100% pure 2D HUD & Original split. */
+        float hw = (float)swap_w, hh = hw * (float)log_h / (float)std::max(1, log_w);
+        if (hh > (float)swap_h) {
+            hh = (float)swap_h;
+            hw = hh * (float)log_w / (float)std::max(1, log_h);
+        }
+        const float hx = ((float)swap_w - hw) * 0.5f;
+        const float hy = ((float)swap_h - hh) * 0.5f;
+
+        DioramaCompUbo cu{};
+        cu.hudRect[0] = hx / (float)swap_w;
+        cu.hudRect[1] = hy / (float)swap_h;
+        cu.hudRect[2] = hw / (float)swap_w;
+        cu.hudRect[3] = hh / (float)swap_h;
+        cu.logicalAndSwap[0] = (float)log_w;
+        cu.logicalAndSwap[1] = (float)log_h;
+        cu.logicalAndSwap[2] = (float)swap_w;
+        cu.logicalAndSwap[3] = (float)swap_h;
+        cu.postParams[0] = cfg->diorama_dof_strength;
+        cu.postParams[1] = cfg->bloom_enabled ? cfg->diorama_sun_bloom : 0.0f;
+        cu.postParams[2] = cfg->color_grading;
+        cu.postParams[3] = world->vignette_strength * cfg->vignette_intensity * 0.75f;
+        cu.splitAndState[0] = cfg->split_screen ? 1.0f : 0.0f;
+        cu.splitAndState[1] = cfg->split_pos;
+        cu.splitAndState[2] = world->effect_weight;
+        cu.splitAndState[3] = (float)world->biome;
+
+        SDL_GPUColorTargetInfo ct{};
+        ct.texture = swap_tex;
+        ct.clear_color = { 0.0f, 0.0f, 0.0f, 1.0f };
+        ct.load_op = SDL_GPU_LOADOP_CLEAR;
+        ct.store_op = SDL_GPU_STOREOP_STORE;
+
+        SDL_GPUTextureSamplerBinding binds[5] = {
+            { sD.scene_tex, sh.sampler_linear },
+            { sD.dof_out, sh.sampler_linear },
+            { sD.bloom_up[0], sh.sampler_linear },
+            { hud_color, sh.sampler_linear },
+            { original_tex, sh.sampler_linear },
+        };
+
+        SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+        SDL_GPUViewport vp{ 0, 0, (float)swap_w, (float)swap_h, 0, 1 };
+        SDL_SetGPUViewport(rp, &vp);
+
+        SDL_BindGPUGraphicsPipeline(rp, sD.pipe_comp);
+        SDL_BindGPUFragmentSamplers(rp, 0, binds, 5);
+        SDL_PushGPUFragmentUniformData(cmd, 0, &cu, sizeof(cu));
+        SDL_DrawGPUPrimitives(rp, 4, 1, 0, 0);
+
+        /* Native-resolution HD Particles in the centered GBA viewport (masked by HUD & split). */
+        if (particle_verts > 0 && world->effect_weight > 0.01f && sh.pipe_particle && particle_vb) {
+            SDL_GPUViewport pvp{ hx, hy, hw, hh, 0, 1 };
+            SDL_SetGPUViewport(rp, &pvp);
+
+            ParticleParamsUbo pu{};
+            pu.logicalAndViewport[0] = (float)log_w;
+            pu.logicalAndViewport[1] = (float)log_h;
+            pu.logicalAndViewport[2] = hw;
+            pu.logicalAndViewport[3] = hh;
+            pu.splitAndEffect[0] = cfg->split_screen ? 1.0f : 0.0f;
+            pu.splitAndEffect[1] = cfg->split_pos;
+            pu.splitAndEffect[2] = world->effect_weight;
+
+            SDL_GPUBufferBinding pvb{ particle_vb, 0 };
+            SDL_GPUTextureSamplerBinding pbind{ hud_color, sh.sampler_linear };
+            SDL_BindGPUGraphicsPipeline(rp, sh.pipe_particle);
+            SDL_BindGPUVertexBuffers(rp, 0, &pvb, 1);
+            SDL_BindGPUFragmentSamplers(rp, 0, &pbind, 1);
+            SDL_PushGPUFragmentUniformData(cmd, 0, &pu, sizeof(pu));
+            SDL_DrawGPUPrimitives(rp, (Uint32)particle_verts, 1, 0, 0);
+        }
+
+        SDL_EndGPURenderPass(rp);
+    }
+
+    return true;
+}
+
+#endif /* TMC_GPU_RENDERER */

@@ -1,7 +1,7 @@
 #pragma once
 /*
- * hd2d_config.h — Configuration, presets, debug views, and persistence for
- * the HD-2D Remaster renderer (Full Visual Suite + Surface Renewal).
+ * hd2d_config.h — Configuration, render modes, presets, debug views, and
+ * persistence for the HD-2D Remaster renderer (2.5D Diorama + 2D Flat HD-2D).
  *
  * Vulkan 1.1 / SDL3 GPU portable (Linux desktop + future Android arm64-v8a).
  */
@@ -13,10 +13,17 @@
 extern "C" {
 #endif
 
+typedef enum Hd2dRenderMode {
+    HD2D_MODE_DIORAMA = 0,  /* 2.5D Diorama (3D perspective, shadow map, sun bloom, tilt-shift DoF) */
+    HD2D_MODE_FLAT_2D = 1,  /* 2D Flat HD-2D (top-down 6-pass lighting, water, surface renewal) */
+    HD2D_MODE_ORIGINAL = 2, /* Original 2D zero-cost stock renderer */
+    HD2D_MODE_COUNT
+} Hd2dRenderMode;
+
 typedef enum Hd2dPreset {
-    HD2D_PRESET_LOW = 0,    /* Mobile (16 shadow steps, 1x lightmap, 3 bloom mips, <=48 particles) */
-    HD2D_PRESET_MEDIUM = 1, /* Balanced (28 shadow steps, 1x lightmap, 3 bloom mips, <=96 particles) */
-    HD2D_PRESET_HIGH = 2,   /* PC (44 shadow steps, 2x lightmap 768x320, 4 bloom mips, <=160 particles) */
+    HD2D_PRESET_LOW = 0,    /* Mobile (1024 shadow, 0.75x 3D, half-res DoF, 3 bloom mips, <=48 particles) */
+    HD2D_PRESET_MEDIUM = 1, /* Balanced (1024 shadow, 0.85x 3D, half-res DoF, 3 bloom mips, <=96 particles) */
+    HD2D_PRESET_HIGH = 2,   /* PC (2048 shadow, 1.0x 3D, 0.75x DoF, 4 bloom mips, <=160 particles) */
     HD2D_PRESET_COUNT
 } Hd2dPreset;
 
@@ -37,10 +44,25 @@ typedef enum Hd2dDebugView {
 typedef struct Hd2dConfig {
     /* Master & Comparison */
     bool enabled;
+    int render_mode; /* Hd2dRenderMode */
     bool split_screen;
     float split_pos;
     int preset;
     int debug_view;
+
+    /* 2.5D Diorama Camera, Geometry, 3D Shadows, Sun Bloom & Tilt-Shift DoF */
+    float diorama_pitch_deg;       /* 15..60 deg (default 40 deg) */
+    float diorama_fov_deg;         /* 28..60 deg (default 42 deg) */
+    float diorama_zoom;            /* 0.70..1.45 (default 1.00) */
+    float diorama_height_scale;    /* 0.50..1.80 (default 1.05) */
+    float diorama_sun_azimuth;     /* 0..360 deg (default 228 deg: upper-right -> cast left-up shadows) */
+    float diorama_sun_elevation;   /* 18..75 deg (default 40 deg: long iconic diorama shadows) */
+    float diorama_shadow_strength; /* 0..1.0 (default 0.76) */
+    float diorama_shadow_softness; /* 0.4..2.5 (default 1.15) */
+    float diorama_dof_strength;    /* 0..1.5 (default 0.92: strong miniature tilt-shift bokeh) */
+    float diorama_focus_band;      /* 0.08..0.45 (default 0.20: crisp center band around Link) */
+    float diorama_sun_bloom;       /* 0..1.8 (default 0.72: bright sunny miniature glow) */
+    bool diorama_wall_fade;        /* dither walls between camera and Link/enemies (default true) */
 
     /* Surface Renewal & PBR-Lite Materials */
     bool surface_renewal_enabled;
@@ -50,7 +72,7 @@ typedef struct Hd2dConfig {
     float normal_strength_obj;
     float specular_strength;
 
-    /* Dynamic Lighting & Shadows */
+    /* Dynamic Lighting & Shadows (2D Flat + Dungeon 3D Lights) */
     bool lighting_enabled;
     float ambient_intensity;
     float dynamic_light_intensity;
@@ -87,6 +109,7 @@ void Hd2d_Config_ResetDefaults(void);
 const Hd2dConfig* Hd2d_Config_Get(void);
 Hd2dConfig* Hd2d_Config_GetMutable(void);
 
+const char* Hd2d_RenderMode_Name(int mode);
 const char* Hd2d_Preset_Name(int preset);
 const char* Hd2d_DebugView_Name(int view);
 

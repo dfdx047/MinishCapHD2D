@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -27,8 +28,6 @@ std::filesystem::path ResolveConfigPath(void) {
         return p;
     }
 #endif
-    /* Desktop port_main.c sets CWD to the runtime data dir (same folder as
-     * config.json). Fall back to SDL_GetPrefPath if CWD isn't writable. */
     std::filesystem::path localPath("hd2d_config.json");
     std::error_code ec;
     if (std::filesystem::exists(localPath, ec)) {
@@ -66,6 +65,9 @@ T ReadOr(const nlohmann::json& j, const char* key, T defVal) {
 }
 
 void SanitizeConfig(Hd2dConfig* cfg) {
+    if (cfg->render_mode < 0 || cfg->render_mode >= HD2D_MODE_COUNT) {
+        cfg->render_mode = HD2D_MODE_DIORAMA;
+    }
     cfg->split_pos = ClampF(cfg->split_pos, 0.05f, 0.95f);
     if (cfg->preset < 0 || cfg->preset >= HD2D_PRESET_COUNT) {
 #if defined(__ANDROID__)
@@ -77,6 +79,18 @@ void SanitizeConfig(Hd2dConfig* cfg) {
     if (cfg->debug_view < 0 || cfg->debug_view >= HD2D_DEBUG_COUNT) {
         cfg->debug_view = HD2D_DEBUG_FINAL;
     }
+
+    cfg->diorama_pitch_deg = ClampF(cfg->diorama_pitch_deg, 15.0f, 60.0f);
+    cfg->diorama_fov_deg = ClampF(cfg->diorama_fov_deg, 28.0f, 60.0f);
+    cfg->diorama_zoom = ClampF(cfg->diorama_zoom, 0.70f, 1.45f);
+    cfg->diorama_height_scale = ClampF(cfg->diorama_height_scale, 0.50f, 1.80f);
+    cfg->diorama_sun_azimuth = ClampF(cfg->diorama_sun_azimuth, 0.0f, 360.0f);
+    cfg->diorama_sun_elevation = ClampF(cfg->diorama_sun_elevation, 18.0f, 75.0f);
+    cfg->diorama_shadow_strength = ClampF(cfg->diorama_shadow_strength, 0.00f, 1.00f);
+    cfg->diorama_shadow_softness = ClampF(cfg->diorama_shadow_softness, 0.40f, 2.50f);
+    cfg->diorama_dof_strength = ClampF(cfg->diorama_dof_strength, 0.00f, 1.50f);
+    cfg->diorama_focus_band = ClampF(cfg->diorama_focus_band, 0.08f, 0.45f);
+    cfg->diorama_sun_bloom = ClampF(cfg->diorama_sun_bloom, 0.00f, 1.80f);
 
     cfg->micro_texture_strength = ClampF(cfg->micro_texture_strength, 0.00f, 2.00f);
     cfg->contact_ao_strength = ClampF(cfg->contact_ao_strength, 0.00f, 2.00f);
@@ -109,6 +123,7 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
         return;
     }
     cfg->enabled = false;
+    cfg->render_mode = HD2D_MODE_DIORAMA;
     cfg->split_screen = false;
     cfg->split_pos = 0.50f;
 #if defined(__ANDROID__)
@@ -118,7 +133,21 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
 #endif
     cfg->debug_view = HD2D_DEBUG_FINAL;
 
-    /* Calibrated to DOCS/HD2D_STYLE_BIBLE.md */
+    /* 2.5D Diorama defaults calibrated to DOCS/refs/diorama/ */
+    cfg->diorama_pitch_deg = 40.0f;
+    cfg->diorama_fov_deg = 42.0f;
+    cfg->diorama_zoom = 1.00f;
+    cfg->diorama_height_scale = 1.05f;
+    cfg->diorama_sun_azimuth = 28.0f;
+    cfg->diorama_sun_elevation = 38.0f;
+    cfg->diorama_shadow_strength = 0.78f;
+    cfg->diorama_shadow_softness = 1.15f;
+    cfg->diorama_dof_strength = 0.88f;
+    cfg->diorama_focus_band = 0.26f;
+    cfg->diorama_sun_bloom = 0.58f;
+    cfg->diorama_wall_fade = true;
+
+    /* Surface Renewal & 2D Flat defaults */
     cfg->surface_renewal_enabled = true;
     cfg->micro_texture_strength = 0.85f;
     cfg->contact_ao_strength = 0.85f;
@@ -165,10 +194,24 @@ extern "C" void Hd2d_Config_Load(void) {
                 in >> j;
                 if (j.is_object()) {
                     sCfg.enabled = ReadOr(j, "enabled", sCfg.enabled);
+                    sCfg.render_mode = ReadOr(j, "render_mode", sCfg.render_mode);
                     sCfg.split_screen = ReadOr(j, "split_screen", sCfg.split_screen);
                     sCfg.split_pos = ReadOr(j, "split_pos", sCfg.split_pos);
                     sCfg.preset = ReadOr(j, "preset", sCfg.preset);
                     sCfg.debug_view = ReadOr(j, "debug_view", sCfg.debug_view);
+
+                    sCfg.diorama_pitch_deg = ReadOr(j, "diorama_pitch_deg", sCfg.diorama_pitch_deg);
+                    sCfg.diorama_fov_deg = ReadOr(j, "diorama_fov_deg", sCfg.diorama_fov_deg);
+                    sCfg.diorama_zoom = ReadOr(j, "diorama_zoom", sCfg.diorama_zoom);
+                    sCfg.diorama_height_scale = ReadOr(j, "diorama_height_scale", sCfg.diorama_height_scale);
+                    sCfg.diorama_sun_azimuth = ReadOr(j, "diorama_sun_azimuth", sCfg.diorama_sun_azimuth);
+                    sCfg.diorama_sun_elevation = ReadOr(j, "diorama_sun_elevation", sCfg.diorama_sun_elevation);
+                    sCfg.diorama_shadow_strength = ReadOr(j, "diorama_shadow_strength", sCfg.diorama_shadow_strength);
+                    sCfg.diorama_shadow_softness = ReadOr(j, "diorama_shadow_softness", sCfg.diorama_shadow_softness);
+                    sCfg.diorama_dof_strength = ReadOr(j, "diorama_dof_strength", sCfg.diorama_dof_strength);
+                    sCfg.diorama_focus_band = ReadOr(j, "diorama_focus_band", sCfg.diorama_focus_band);
+                    sCfg.diorama_sun_bloom = ReadOr(j, "diorama_sun_bloom", sCfg.diorama_sun_bloom);
+                    sCfg.diorama_wall_fade = ReadOr(j, "diorama_wall_fade", sCfg.diorama_wall_fade);
 
                     sCfg.surface_renewal_enabled = ReadOr(j, "surface_renewal_enabled", sCfg.surface_renewal_enabled);
                     sCfg.micro_texture_strength = ReadOr(j, "micro_texture_strength", sCfg.micro_texture_strength);
@@ -210,10 +253,19 @@ extern "C" void Hd2d_Config_Load(void) {
         }
     }
 
-    /* Optional env overrides for automated QA / CI verification (do not overwrite file). */
     const char* envEnable = std::getenv("TMC_HD2D");
     if (envEnable && envEnable[0]) {
         sCfg.enabled = (envEnable[0] != '0');
+    }
+    const char* envMode = std::getenv("TMC_HD2D_MODE");
+    if (envMode && envMode[0]) {
+        if (std::strcmp(envMode, "diorama") == 0) {
+            sCfg.render_mode = HD2D_MODE_DIORAMA;
+        } else if (std::strcmp(envMode, "flat") == 0) {
+            sCfg.render_mode = HD2D_MODE_FLAT_2D;
+        } else if (std::strcmp(envMode, "orig") == 0 || std::strcmp(envMode, "original") == 0) {
+            sCfg.render_mode = HD2D_MODE_ORIGINAL;
+        }
     }
     const char* envSplit = std::getenv("TMC_HD2D_SPLIT");
     if (envSplit && envSplit[0]) {
@@ -236,10 +288,23 @@ extern "C" void Hd2d_Config_Save(void) {
 
     nlohmann::json j = {
         { "enabled", sCfg.enabled },
+        { "render_mode", sCfg.render_mode },
         { "split_screen", sCfg.split_screen },
         { "split_pos", sCfg.split_pos },
         { "preset", sCfg.preset },
         { "debug_view", sCfg.debug_view },
+        { "diorama_pitch_deg", sCfg.diorama_pitch_deg },
+        { "diorama_fov_deg", sCfg.diorama_fov_deg },
+        { "diorama_zoom", sCfg.diorama_zoom },
+        { "diorama_height_scale", sCfg.diorama_height_scale },
+        { "diorama_sun_azimuth", sCfg.diorama_sun_azimuth },
+        { "diorama_sun_elevation", sCfg.diorama_sun_elevation },
+        { "diorama_shadow_strength", sCfg.diorama_shadow_strength },
+        { "diorama_shadow_softness", sCfg.diorama_shadow_softness },
+        { "diorama_dof_strength", sCfg.diorama_dof_strength },
+        { "diorama_focus_band", sCfg.diorama_focus_band },
+        { "diorama_sun_bloom", sCfg.diorama_sun_bloom },
+        { "diorama_wall_fade", sCfg.diorama_wall_fade },
         { "surface_renewal_enabled", sCfg.surface_renewal_enabled },
         { "micro_texture_strength", sCfg.micro_texture_strength },
         { "contact_ao_strength", sCfg.contact_ao_strength },
@@ -299,6 +364,19 @@ extern "C" Hd2dConfig* Hd2d_Config_GetMutable(void) {
         Hd2d_Config_Load();
     }
     return &sCfg;
+}
+
+extern "C" const char* Hd2d_RenderMode_Name(int mode) {
+    switch (mode) {
+        case HD2D_MODE_DIORAMA:
+            return "2.5D Diorama (Default)";
+        case HD2D_MODE_FLAT_2D:
+            return "2D Flat HD-2D";
+        case HD2D_MODE_ORIGINAL:
+            return "Original";
+        default:
+            return "2.5D Diorama (Default)";
+    }
 }
 
 extern "C" const char* Hd2d_Preset_Name(int preset) {

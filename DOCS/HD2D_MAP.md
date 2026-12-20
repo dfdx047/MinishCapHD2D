@@ -357,3 +357,24 @@ Pipeline evoluído para **6 passes GPU (`SDL_GPU` Vulkan 1.1 / SPIR-V)** + **Pas
   - Todos os passes intermediários usam `SDL_GPU_LOADOP_DONT_CARE` (zero tile load da RAM) e upload coalescido em 1 `SDL_GPUCopyPass` (~140 KB/frame de SSBO + 6,2 KB de `OccluderTex`/`MaterialMapTex` + ≤38 KB de partículas).
   - No preset default Android (`HD2D_PRESET_LOW`): raymarch de 16 steps (1 raio), AO 4-tap, cast sprite shadow 2-tap, 3 níveis de bloom e teto de 48 partículas nativas — projetado para manter **60 FPS constantes** em SoCs intermediários `arm64-v8a` (Snapdragon 7xx/8xx, Dimensity 8xxx).
 - **Portabilidade de I/O:** `hd2d_config.cpp` usa `SDL_GetPrefPath("picori", "tmc")` em `#if defined(__ANDROID__)` e `hd2d_pack.cpp` carrega manifestos e PNGs exclusivamente via `SDL_IOFromFile` + `libpng` em memória (compatível direto com `APK assets/hd2d_packs/`).
+
+---
+
+## Fase 5 — Modo `2.5D Diorama` (Novo Padrão HD-2D: Câmera 3D + Shadow Map + Sun Bloom + Tilt-Shift DoF)
+
+Inspirado diretamente nas 3 referências em [`DOCS/refs/diorama/`](refs/diorama/) e planejado em [`DOCS/HD2D_DIORAMA_PLAN.md`](HD2D_DIORAMA_PLAN.md), o modo **`2.5D Diorama`** passou a ser o padrão do HD-2D Remaster (alternável ao vivo no `F8 → HD-2D → Render Mode` entre `2.5D Diorama (Default)`, `2D Flat HD-2D` e `Original`, além de Split-Screen 50/50).
+
+### Novos Arquivos & Shaders Vulkan 1.1 SPIR-V (`port/hd2d/`)
+- **`port/hd2d/hd2d_diorama.{h,cpp}`** — Construtor de malha 2.5D fechada (projeção oblíqua inversa com normais 3D por face, paredes traseiras norte em blocos arquiteturais para sombras sem vazamento, altura escalável `diorama_height_scale`, copas elevadas `gMapTop`, água/buracos rebaixados, máscaras *flood-fill* de props e billboards verticais de entidades com depth test) + pipeline **5-pass SDL_GPU**.
+- **7 novos shaders SPIR-V (total: 18 shaders validados com `spirv-val --target-env vulkan1.1`):**
+  1. `hd2d_diorama_shadow.vert` + `hd2d_diorama_shadow.frag` (**Pass A**): Shadow Map 3D ortográfico direcional *texel-snapped* (`1024×1024` Low/Med, `2048×2048` High, `D32_FLOAT`/`D16_UNORM`) com *alpha-cutout* pixel-perfect para casas, cercas, árvores, props e sprites (Link/NPCs/inimigos).
+  2. `hd2d_diorama_scene.vert` + `hd2d_diorama_scene.frag` (**Pass B**, `RGBA16F` + Depth): decodificação GPU ao vivo de VRAM/Mapas/Paletas (*nearest* nítido), PCF 3×3 (5 taps Low / 9 taps Med+High), sol quente × sombras frias azul-ardósia, Contact AO de base/chão, até 64 luzes pontuais 3D, Água Viva/Gelo/Pântano/Lava no chão 3D, dither de desobstrução `PortVoxelFade`, e empacotamento do *Tilt-Shift CoC* diretamente no canal `A` (zero leitura de depth buffer em mobile!).
+  3. `hd2d_diorama_bloom_pre.frag` (**Pass C**): prefilter seletivo de *Sun Bloom* + emissivos reutilizando `hd2d_bloom_down.frag` e `hd2d_bloom_up.frag`.
+  4. `hd2d_diorama_dof.frag` (**Pass D**): *Tilt-Shift Depth of Field* real separável em 2 passes (H → V, half-res Low/Med, 0.75× High) com faixa focal nítida centrada no Link/ação e proteção contra vazamento de bokeh.
+  5. `hd2d_diorama_composite.frag` (**Pass E**, `swap_w × swap_h`): combina cena 3D nítida + bokeh + *Sun Bloom* + *color grading* + Split-Screen 50/50 e sobrepõe o **`HudColor` 100% 2D puro** (corações, rupias, botões A/B/R, diálogos) + partículas HD nativas recortadas pelo alpha do HUD.
+- **Hook mínimo adicional:** 2 linhas em `port/port_draw.c` (`Port_Voxel_IsDrawing() || Port_HD2D_IsDioramaActive()`) para manter entidades no topo/laterais do frustum 3D sem quebrar o modo Voxel original.
+
+### Orçamento Android (`arm64-v8a` / Vulkan 1.1) — Modo `2.5D Diorama`
+- `Low (Mobile)`: Shadow Map `1024×1024` (PCF 5-tap), cena 3D a `0.75×`, DoF `0.50×`, 3 mips de Sun Bloom, ≤48 partículas nativas.
+- `Medium`: Shadow Map `1024×1024` (PCF 9-tap), cena 3D a `0.85×`, DoF `0.50×`, 3 mips de Sun Bloom, ≤96 partículas.
+- `High (PC)`: Shadow Map `2048×2048` (PCF 9-tap), cena 3D a `1.00×`, DoF `0.75×`, 4 mips de Sun Bloom, ≤160 partículas (~132–150 FPS na RTX 4080 SUPER em Wayland/Vulkan).
