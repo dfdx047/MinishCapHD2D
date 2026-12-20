@@ -22,6 +22,10 @@ bool sLoaded = false;
 
 std::filesystem::path ResolveConfigPath(void) {
 #if defined(__ANDROID__)
+    const char* dataDir = std::getenv("TMC_ANDROID_DATA_DIR");
+    if (dataDir && dataDir[0]) {
+        return std::filesystem::path(dataDir) / "hd2d_config.json";
+    }
     if (char* pref = SDL_GetPrefPath("picori", "tmc")) {
         std::filesystem::path p = std::filesystem::path(pref) / "hd2d_config.json";
         SDL_free(pref);

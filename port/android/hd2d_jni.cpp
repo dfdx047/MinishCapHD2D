@@ -82,12 +82,9 @@ TelemetrySnapshot sTel;
 
 void EnsureStagedLocked(void) {
     if (!sMail.stagedInit) {
-        const Hd2dConfig* cur = Hd2d_Config_Get();
-        if (cur) {
-            sMail.staged = *cur;
-        } else {
-            Hd2d_Config_SetDefaults(&sMail.staged);
-        }
+        /* Pure in-memory defaults — NEVER call Hd2d_Config_Get()/SDL_GetPrefPath
+         * from Java UI thread before SDLActivity.onCreate() initializes SDL JNI. */
+        Hd2d_Config_SetDefaults(&sMail.staged);
         sMail.stagedInit = true;
     }
 }
