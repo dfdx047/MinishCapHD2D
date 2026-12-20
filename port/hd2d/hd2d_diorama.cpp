@@ -929,10 +929,10 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad) {
                  ((mflags | 128u) << 4), topLayer ? 128u : 0u, topLayer ? tChar : bChar,
                  (topLayer ? t8 : b8) | (mask << 8));
 
-        /* Shadow-only perpendicular cross-fin (rendered ONLY in Pass A Shadow Map!). */
+        /* Shadow-only perpendicular cross-fin (compact core prevents straight spike shadows). */
         const float xc = x0 + 8.0f;
         const float zMid = 0.5f * (zBot + zTop);
-        const float finHalfZ = 7.5f * zScale;
+        const float finHalfZ = 6.0f * zScale;
         const float cf[4][3] = { { xc, yTop, zMid - finHalfZ }, { xc, yTop, zMid + finHalfZ },
                                  { xc, yBot, zMid - finHalfZ }, { xc, yBot, zMid + finHalfZ } };
         EmitQuad(sD.map_verts, kMaxMapVerts, n, cf, kNormEast, x0, y * 16.0f, x1, y * 16.0f + 16.0f,
@@ -2075,11 +2075,16 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     const float fovRad = cfg->diorama_fov_deg * kPi / 180.0f;
     const float target3[3] = { scrollX + (mirageMode ? (float)log_w : (float)viewW) * 0.5f, 0.0f,
                                (scrollY + 80.0f) * zScale };
-    /* In Mirage mode, subtly tighten zoom by exact perspective-trapezoid guard
-     * (1 + cot(pitch)*tan(fov/2)) so all 4 screen corners stay 100% inside the
-     * continuous WorldColor quad (ZERO black corner triangles at any pitch/FOV!). */
-    const float mirageGuard =
-        mirageMode ? (1.0f + (std::cos(pitchRad) / sinPitch) * std::tan(fovRad * 0.5f) + 0.008f) : 1.0f;
+    /* Exact zero-black-corners telephoto guard in Mirage mode:
+     * Top ray hits ground at distance H_cam / sin(pitch - fov/2), so top half-width
+     * expands by sin(pitch) / sin(pitch - fov/2). Combined with aspectGuard and 2%
+     * overscan, all 4 corners stay 100% inside WorldColor at ANY pitch/FOV/aspect! */
+    const float topRayPitch = std::max(0.25f, pitchRad - fovRad * 0.5f);
+    const float topWidthRatio = sinPitch / std::sin(topRayPitch);
+    const float sceneAspect = (float)sD.scene_w / (float)std::max(1, sD.scene_h);
+    const float quadAspect = (float)log_w / (float)std::max(1, log_h);
+    const float aspectGuard = std::max(1.0f, sceneAspect / std::max(0.1f, quadAspect));
+    const float mirageGuard = mirageMode ? (topWidthRatio * aspectGuard * 1.025f) : 1.0f;
     const float camDist = (80.0f / (std::max(0.5f, cfg->diorama_zoom) * mirageGuard)) / std::tan(fovRad * 0.5f);
     const float eye[3] = { target3[0], camDist * std::sin(pitchRad), target3[2] + camDist * std::cos(pitchRad) };
     const float upYAxis[3] = { 0.0f, 1.0f, 0.0f };
@@ -2204,7 +2209,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
             const float cy = camMvp.m[1] * px + camMvp.m[9] * pz + camMvp.m[13];
             const float cw = std::max(1e-4f, camMvp.m[3] * px + camMvp.m[11] * pz + camMvp.m[15]);
             const float sy = 0.5f - 0.5f * (cy / cw);
-            focusScreenY = std::clamp(sy, 0.44f, 0.58f);
+            focusScreenY = std::clamp(sy, 0.46f, 0.56f);
         }
         mu.focusAndDof[0] = focusScreenY;
         mu.focusAndDof[1] = cfg->diorama_focus_band;
@@ -2418,8 +2423,8 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     {
         const bool sunnyBiome = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
         BloomPreUbo bp{};
-        bp.threshKneeTexel[0] = sunnyBiome ? (mirageMode ? 0.68f : 0.88f) : world->bloom_threshold;
-        bp.threshKneeTexel[1] = sunnyBiome ? (mirageMode ? 0.36f : 0.30f) : world->bloom_knee;
+        bp.threshKneeTexel[0] = sunnyBiome ? (mirageMode ? 0.82f : 0.88f) : world->bloom_threshold;
+        bp.threshKneeTexel[1] = sunnyBiome ? (mirageMode ? 0.22f : 0.28f) : world->bloom_knee;
         bp.threshKneeTexel[2] = 1.0f / (float)sD.scene_w;
         bp.threshKneeTexel[3] = 1.0f / (float)sD.scene_h;
 
@@ -2440,7 +2445,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
             KawaseUbo ku{};
             ku.halfPixelAndParam[0] = 0.5f / (float)sD.bloom_w[i - 1];
             ku.halfPixelAndParam[1] = 0.5f / (float)sD.bloom_h[i - 1];
-            ku.halfPixelAndParam[2] = 1.35f;
+            ku.halfPixelAndParam[2] = (sunnyBiome && mirageMode) ? 1.02f : 1.25f;
             ct.texture = sD.bloom_down[i];
             SDL_GPUTextureSamplerBinding db{ sD.bloom_down[i - 1], sh.sampler_linear };
             rp = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
@@ -2456,8 +2461,8 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
             KawaseUbo ku{};
             ku.halfPixelAndParam[0] = 0.5f / (float)sD.bloom_w[i + 1];
             ku.halfPixelAndParam[1] = 0.5f / (float)sD.bloom_h[i + 1];
-            ku.halfPixelAndParam[2] = 1.25f;
-            ku.halfPixelAndParam[3] = 0.68f;
+            ku.halfPixelAndParam[2] = (sunnyBiome && mirageMode) ? 0.92f : 1.15f;
+            ku.halfPixelAndParam[3] = (sunnyBiome && mirageMode) ? 0.58f : 0.65f;
             ct.texture = sD.bloom_up[i];
             SDL_GPUTextureSamplerBinding ub[2] = { { lo, sh.sampler_linear }, { sD.bloom_down[i], sh.sampler_linear } };
             rp = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);

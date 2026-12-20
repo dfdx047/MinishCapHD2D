@@ -85,14 +85,17 @@ float vNoise(vec2 p) {
                mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), s.x), s.y);
 }
 
-/* Sharp-bilinear UV: keeps pixel art razor crisp at any telephoto zoom without shimmer. */
-vec2 sharpPixelUv(vec2 uv, vec2 texSize, vec2 viewPx) {
-    vec2 texel = uv * texSize;
-    vec2 fl = floor(texel);
-    vec2 frac = texel - fl;
-    vec2 scale = max(viewPx / texSize, vec2(1.0));
-    vec2 sharpness = clamp((frac - 0.5) * scale + 0.5, 0.0, 1.0);
-    return (fl + sharpness) / texSize;
+/* True texel-center sharp-bilinear AA using fwidth(p):
+ * Keeps every GBA pixel 100% crisp, square & centered in the focal band while
+ * anti-aliasing strictly across a 1-screen-pixel boundary (zero shimmer!). */
+vec2 sharpPixelUv(vec2 uv, vec2 texSize) {
+    vec2 p = uv * texSize;
+    vec2 fw = max(fwidth(p), vec2(1e-4));
+    vec2 q = p - 0.5;
+    vec2 i = floor(q);
+    vec2 f = q - i;
+    vec2 t = clamp((f - 0.5) / fw + 0.5, 0.0, 1.0);
+    return (i + t + 0.5) / texSize;
 }
 
 float sampleShadowMirage(vec3 samplePos, int preset) {
@@ -108,7 +111,8 @@ float sampleShadowMirage(vec3 samplePos, int preset) {
 
     float bias = 0.0014;
     float refDepth = ndc.z - bias;
-    float radius = u.roomAndMaxH.w * u.sunColorAndSoft.w * 2.15;
+    /* Wide smooth penumbra radius eliminates diagonal sawtooth on pine/bush shadows! */
+    float radius = u.roomAndMaxH.w * u.sunColorAndSoft.w * 3.60;
 
     /* Subtle interleaved gradient rotation eliminates banding without grainy noise. */
     float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
@@ -139,8 +143,7 @@ float sampleShadowMirage(vec3 samplePos, int preset) {
 
 void main() {
     vec2 logicalSize = u.screenAndScene.xy;
-    vec2 sceneSize = 1.0 / max(u.screenAndScene.zw, vec2(1e-5));
-    vec2 sharpUv = sharpPixelUv(clamp(vUv, 0.0, 1.0), logicalSize, sceneSize);
+    vec2 sharpUv = sharpPixelUv(clamp(vUv, 0.0, 1.0), logicalSize);
 
     vec3 albedo = texture(uWorldColor, sharpUv).rgb;
     vec4 meta   = texture(uWorldMeta, clamp(vUv, 0.0, 1.0));
@@ -223,7 +226,14 @@ void main() {
     }
     vec3 shadowSamplePos = vec3(vWorld.x, recvY, vWorld.z);
     float rawShadow = sampleShadowMirage(shadowSamplePos, preset);
-    float effShadowStr = isEntity ? (u.sunDirAndShadow.w * 0.55) : u.sunDirAndShadow.w;
+    /* Attenuate cast shadows on translucent water (Lake Hylia) & entities so
+     * swimming Link casts a soft, natural shadow instead of a dark blob. */
+    float effShadowStr = u.sunDirAndShadow.w;
+    if (isWater) {
+        effShadowStr *= 0.42;
+    } else if (isEntity) {
+        effShadowStr *= 0.50;
+    }
     float shadowVis = mix(1.0, rawShadow, effShadowStr);
 
     /* === Organic Ground Contact AO (Smooth VirtualHeightTex Halo — ZERO 16px Grid!) === */
@@ -247,19 +257,34 @@ void main() {
 
     /* Cool slate-blue cast shadows (like PokéMart shadow on sunlit ground in ref #1). */
     vec3 shadowFill = ambRgb * mix(vec3(1.0), u.shadowTintAndAO.rgb, 0.65) * ((biome <= 1) ? 0.68 : 0.78);
+    if (isWater) {
+        shadowFill = mix(shadowFill, ambRgb * vec3(0.72, 0.82, 0.96), 0.45);
+    }
     vec3 totalLight = mix(shadowFill, sunlit, shadowVis);
 
     /* Subtle sunny elevation lift on sunlit paths, roofs & tree tops for airy daylight glow. */
     if ((biome == 0 || biome == 1) && shadowVis > 0.50 && !isWater) {
         float luma = dot(albedo, vec3(0.299, 0.587, 0.114));
-        float pathSunLift = smoothstep(0.46, 0.88, luma) * 0.22 * shadowVis;
-        float topSunLift  = smoothstep(0.20, 0.65, hNorm) * 0.08 * shadowVis;
-        totalLight += vec3(1.06, 1.03, 0.96) * (pathSunLift + topSunLift);
+        float pathSunLift = smoothstep(0.50, 0.90, luma) * 0.18 * shadowVis;
+        float topSunLift  = smoothstep(0.20, 0.65, hNorm) * 0.07 * shadowVis;
+        totalLight += vec3(1.05, 1.02, 0.96) * (pathSunLift + topSunLift);
+    }
+
+    /* Subtle tactile relief contrast on carved stone tiles in Dungeons (Deepwood Shrine). */
+    if (biome == 3 && !isEntity && !isWater && !isLava) {
+        float lumaC = dot(albedo, vec3(0.299, 0.587, 0.114));
+        vec2 texStep = 1.0 / logicalSize;
+        float lumaUp = dot(texture(uWorldColor, clamp(sharpUv - vec2(0.0, texStep.y), 0.0, 1.0)).rgb,
+                           vec3(0.299, 0.587, 0.114));
+        float lumaLt = dot(texture(uWorldColor, clamp(sharpUv - vec2(texStep.x, 0.0), 0.0, 1.0)).rgb,
+                           vec3(0.299, 0.587, 0.114));
+        float relief = clamp((lumaC - 0.5 * (lumaUp + lumaLt)) * 1.45, -0.14, 0.16);
+        totalLight *= (1.0 + relief);
     }
 
     /* === Dynamic 3D Point Lights (Torches, Lantern, Lava, Portals) === */
     int lcount = int(u.scrollAndTime.w + 0.5);
-    float dynInt = u.extraFlags.y;
+    float dynInt = u.extraFlags.y * ((biome == 3) ? 1.28 : 1.0);
     if (lcount > 0 && dynInt > 0.005) {
         vec3 litPos = vec3(vWorld.x, recvY * 0.35, vWorld.z);
         for (int i = 0; i < 64; ++i) {
@@ -302,20 +327,23 @@ void main() {
     }
 
     /* === Miniature Tilt-Shift Circle of Confusion (CoC in oScene.a) ===
-     * Center focal band (~44-48% around Link) = 0.0 (100% razor-sharp pixel art).
-     * Upper ~28% and lower ~22% = progressive smooth ramp to 1.0 (creamy lens bokeh!). */
+     * Wide 55-60% razor-sharp central focal band (CoC == 0.0 strictly!) so every
+     * pixel of Link, Zelda, houses, ice rings & lava stays 100% crisp. Creamy
+     * miniature bokeh concentrates cleanly on the extreme top (~22-24%) & bottom (~15-18%). */
     float screenY = gl_FragCoord.y * u.screenAndScene.w;
     float focusY  = u.focusAndDof.x;
-    float band    = max(u.focusAndDof.y, 0.08);
+    float band    = max(u.focusAndDof.y, 0.10);
+    float topEdge = max(0.06, focusY - band);
+    float botEdge = min(0.94, focusY + band);
     float coc = 0.0;
-    if (screenY < focusY - band) {
-        coc = smoothstep(0.0, 0.25, (focusY - band) - screenY);
-    } else if (screenY > focusY + band) {
-        coc = smoothstep(0.0, 0.21, screenY - (focusY + band));
+    if (screenY < topEdge) {
+        coc = smoothstep(0.0, max(topEdge, 0.16), topEdge - screenY);
+    } else if (screenY > botEdge) {
+        coc = smoothstep(0.0, max(1.0 - botEdge, 0.14), screenY - botEdge);
     }
-    /* Keep Link / nearby interactive entities in the focal zone extra crisp. */
-    if (isEntity && abs(screenY - focusY) < band * 1.20) {
-        coc = 0.0;
+    /* Protect key entities (Link, Zelda, NPCs) in the main action frame from DoF haze. */
+    if (isEntity && screenY > 0.10 && screenY < 0.86) {
+        coc = (abs(screenY - focusY) < band * 1.15) ? 0.0 : (coc * 0.20);
     }
 
     oScene = vec4(lit, clamp(coc, 0.0, 1.0));

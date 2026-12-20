@@ -143,11 +143,11 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
     cfg->diorama_height_scale = 1.05f;
     cfg->diorama_sun_azimuth = 340.0f;
     cfg->diorama_sun_elevation = 34.0f;
-    cfg->diorama_shadow_strength = 0.80f;
-    cfg->diorama_shadow_softness = 1.65f;
-    cfg->diorama_dof_strength = 1.10f;
-    cfg->diorama_focus_band = 0.22f;
-    cfg->diorama_sun_bloom = 0.72f;
+    cfg->diorama_shadow_strength = 0.78f;
+    cfg->diorama_shadow_softness = 2.05f;
+    cfg->diorama_dof_strength = 1.05f;
+    cfg->diorama_focus_band = 0.28f;
+    cfg->diorama_sun_bloom = 0.44f;
     cfg->diorama_wall_fade = false;
 
     /* Surface Renewal & 2D Flat defaults */

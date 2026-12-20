@@ -28,12 +28,13 @@ layout(location = 0) in vec2 vTexCoord;
 layout(location = 0) out vec4 oColor;
 
 vec2 sharpPixelUv(vec2 uv, vec2 texSize, vec2 viewPx) {
-    vec2 texel = uv * texSize;
-    vec2 fl = floor(texel);
-    vec2 frac = texel - fl;
-    vec2 scale = max(viewPx / texSize, vec2(1.0));
-    vec2 sharpness = clamp((frac - 0.5) * scale + 0.5, 0.0, 1.0);
-    return (fl + sharpness) / texSize;
+    vec2 p = uv * texSize;
+    vec2 fw = max(texSize / max(viewPx, vec2(1.0)), vec2(1e-4));
+    vec2 q = p - 0.5;
+    vec2 i = floor(q);
+    vec2 f = q - i;
+    vec2 t = clamp((f - 0.5) / fw + 0.5, 0.0, 1.0);
+    return (i + t + 0.5) / texSize;
 }
 
 vec3 softHighlightRolloff(vec3 c) {
@@ -109,10 +110,13 @@ void main() {
     float effW     = clamp(params.splitAndState.z, 0.0, 1.0);
     int biome      = int(params.splitAndState.w + 0.5);
 
-    /* 1. Blend sharp 2.5D Diorama with 2-pass Tilt-Shift Bokeh DoF */
+    /* 1. Blend sharp 2.5D Diorama with 2-pass Tilt-Shift Bokeh DoF (STRICT 0.0 bypass in focal band!) */
     float coc = sceneRgba.a;
-    float dofMix = clamp(smoothstep(0.02, 0.85, coc) * dofStr, 0.0, 1.0);
-    vec3 dioramaRgb = mix(sceneRgba.rgb, dofRgba.rgb, dofMix);
+    vec3 dioramaRgb = sceneRgba.rgb;
+    if (coc > 0.002 && dofStr > 0.001) {
+        float dofMix = clamp(smoothstep(0.002, 0.78, coc) * dofStr, 0.0, 1.0);
+        dioramaRgb = mix(dioramaRgb, dofRgba.rgb, dofMix);
+    }
 
     /* 2. Add Selective Sun Bloom + Emissive Glow */
     dioramaRgb += bloomRgb * bloomInt;
