@@ -164,31 +164,21 @@ float bg2StructContour(vec3 rgb) {
 void main() {
     vec2 logicalSize = u.screenAndScene.xy;
     vec2 baseClampedUv = clamp(vUv, 0.0, 1.0);
-
-    /* Subtle 3-layer 2.5D parallax (BG1 canopies/roofs > OBJ sprites > BG2 ground):
-     * Reinforces genuine diorama depth even at a high 1:1 original camera pitch
-     * without flattening trees/houses or creating edge holes! */
-    float parScale = clamp(u.extraFlags.w, 0.50, 1.60);
-    vec2 parDir = baseClampedUv - vec2(0.50, 0.52);
-    vec2 bg1ParUv = clamp(baseClampedUv - parDir * (0.015 * parScale), vec2(0.001), vec2(0.999));
-    vec2 objParUv = clamp(baseClampedUv - parDir * (0.007 * parScale), vec2(0.001), vec2(0.999));
-
-    vec2 sampleUv = baseClampedUv;
-    vec4 metaBase = texture(uWorldMeta, baseClampedUv);
-    vec4 metaBg1  = texture(uWorldMeta, bg1ParUv);
-    vec4 metaObj  = texture(uWorldMeta, objParUv);
-    if (metaBg1.a > 0.5) {
-        sampleUv = bg1ParUv;
-    } else if (metaBase.a <= 0.5 && metaObj.b > 0.5) {
-        sampleUv = objParUv;
-    }
-
-    vec2 sharpUv = sharpPixelUv(sampleUv, logicalSize);
+    vec2 sharpUv = sharpPixelUv(baseClampedUv, logicalSize);
 
     vec3 albedo = texture(uWorldColor, sharpUv).rgb;
-    vec4 meta   = texture(uWorldMeta, sampleUv);
+    vec4 meta   = texture(uWorldMeta, baseClampedUv);
     bool isEntity   = (meta.b > 0.5);
     float emMask    = meta.g;
+
+    /* Continuous per-pixel bright-foliage mask (tall grass blades & sunlit meadow):
+     * 100% independent of 16x16 uMatTex grid & isEntity -> mathematically ZERO
+     * 16x16 matte squares when Link steps on tall grass! */
+    float brightFoliage = (!isEntity)
+        ? (smoothstep(0.54, 0.82, albedo.g)
+         * smoothstep(0.26, 0.60, albedo.r)
+         * (1.0 - smoothstep(0.32, 0.52, albedo.b)))
+        : 0.0;
 
     /* Room-local unscaled pixel coordinates (rx, ry) and screen-local pixel coordinates. */
     float invZScale = max(u.focusAndDof.z, 0.25);
@@ -287,7 +277,7 @@ void main() {
         float hScale = clamp(u.extraFlags.w, 0.45, 1.80);
         float elevTan = clamp(u.sunDirAndShadow.y / max(sqrt(max(1.0 - u.sunDirAndShadow.y * u.sunDirAndShadow.y, 0.05)), 0.25), 0.30, 2.2);
         float maxReachPx = clamp((24.0 / elevTan) * hScale, 13.0, 38.0);
-        float objReachPx = clamp((14.5 / elevTan) * hScale, 8.0, 23.0);
+        float objReachPx = clamp((5.2 / elevTan) * hScale, 3.0, 7.0);
         float bg2ReachPx = clamp((13.5 / elevTan) * hScale, 7.0, 21.0);
 
         float selfStruct = (!isEntity && !isBg1Canopy && !isTallGrass && !isWater && !isIce && !isSwamp && !isLava && occVal > 0.5)
@@ -309,7 +299,14 @@ void main() {
                 float distPx = frac * maxReachPx;
                 vec2 basePx = screenPx + sun2d * distPx;
                 vec2 baseUv = basePx * invLog;
-                if (baseUv.x <= 0.004 || baseUv.x >= 0.996 || baseUv.y <= 0.004 || baseUv.y >= 0.996) {
+                float stepW = 1.20 - 0.52 * frac;
+                /* Always accumulate wTotal unconditionally so screen borders NEVER
+                 * amplify shadows by 10x or pop in/out during vertical/horizontal scroll! */
+                wTotal += stepW;
+
+                vec2 bEdge = min(baseUv, 1.0 - baseUv);
+                float edgeFade = smoothstep(0.000, 0.028, bEdge.x) * smoothstep(0.000, 0.072, bEdge.y);
+                if (edgeFade <= 0.001) {
                     continue;
                 }
 
@@ -332,23 +329,23 @@ void main() {
                     sampleOcc = max(sampleOcc, bg1Cov * distFade);
                 }
 
-                /* 2. Grounded OBJ character shadow (Link, Zelda, NPCs, signs, pots — doors excluded!):
-                 * Samples lower sprite half (no OBJ pixel 8px further south) so Zelda's head NEVER gets
-                 * a dark halo while Link/Zelda cast a clear, smooth directional shadow on the ground! */
+                /* 2. Tight foot-anchored OBJ character shadow (Link, Zelda, NPCs, signs, pots):
+                 * Samples ONLY the true bottom 3.5px base (boots) with short reach & clean tight
+                 * penumbra -> NEVER floats behind Link's head and NEVER causes a 16x16 tall-grass jump! */
                 if (!isEntity && distPx <= objReachPx) {
-                    vec2 footOff = vec2(0.0, 8.0 * invLog.y);
+                    vec2 footOff = vec2(0.0, 3.5 * invLog.y);
+                    vec2 oObjP = perp2d * (min(softPx, 1.35) * 0.42) * invLog;
                     float e0 = step(0.5, texture(uWorldMeta, baseUv).b)
                              * (1.0 - step(0.5, texture(uWorldMeta, clamp(baseUv + footOff, vec2(0.002), vec2(0.998))).b));
-                    float e1 = step(0.5, texture(uWorldMeta, clamp(baseUv + oP, vec2(0.002), vec2(0.998))).b)
-                             * (1.0 - step(0.5, texture(uWorldMeta, clamp(baseUv + oP + footOff, vec2(0.002), vec2(0.998))).b));
-                    float e2 = step(0.5, texture(uWorldMeta, clamp(baseUv - oP, vec2(0.002), vec2(0.998))).b)
-                             * (1.0 - step(0.5, texture(uWorldMeta, clamp(baseUv - oP + footOff, vec2(0.002), vec2(0.998))).b));
-                    float entCov = e0 * 0.48 + (e1 + e2) * 0.26;
+                    float e1 = step(0.5, texture(uWorldMeta, clamp(baseUv + oObjP, vec2(0.002), vec2(0.998))).b)
+                             * (1.0 - step(0.5, texture(uWorldMeta, clamp(baseUv + oObjP + footOff, vec2(0.002), vec2(0.998))).b));
+                    float e2 = step(0.5, texture(uWorldMeta, clamp(baseUv - oObjP, vec2(0.002), vec2(0.998))).b)
+                             * (1.0 - step(0.5, texture(uWorldMeta, clamp(baseUv - oObjP + footOff, vec2(0.002), vec2(0.998))).b));
+                    float entCov = e0 * 0.52 + (e1 + e2) * 0.24;
                     if (entCov > 0.01) {
-                        float entFade = 1.0 - smoothstep(objReachPx * 0.35, objReachPx, distPx);
-                        float grassAtten = isTallGrass ? 0.25 : 0.90;
+                        float entFade = 1.0 - smoothstep(objReachPx * 0.25, objReachPx, distPx);
                         float wallGuard = (selfStruct > 0.55) ? 0.10 : 1.0;
-                        sampleOcc = max(sampleOcc, entCov * entFade * grassAtten * wallGuard);
+                        sampleOcc = max(sampleOcc, entCov * entFade * 0.52 * wallGuard);
                     }
                 }
 
@@ -375,12 +372,33 @@ void main() {
                     }
                 }
 
-                float stepW = 1.20 - 0.52 * frac;
-                occAccum += sampleOcc * stepW;
-                wTotal += stepW;
+                occAccum += (sampleOcc * edgeFade) * stepW;
+            }
+            /* Crisp-soft grounded 3-tap foot contact shadow anchored right at Link/NPC boots
+             * (dist 1.5px & 3.0px along sun2d) -> clean directional silhouette, zero gap, zero floating blob! */
+            float objContact = 0.0;
+            if (!isEntity && selfStruct < 0.55) {
+                vec2 footOff = vec2(0.0, 3.5 * invLog.y);
+                vec2 cPerp = perp2d * (0.95 * invLog);
+                for (int c = 0; c < 2; ++c) {
+                    float dpx = (c == 0) ? 1.5 : 3.0;
+                    vec2 cUv = (screenPx + sun2d * dpx) * invLog;
+                    vec2 cEdge = min(cUv, 1.0 - cUv);
+                    float cFade = smoothstep(0.000, 0.020, cEdge.x) * smoothstep(0.000, 0.050, cEdge.y);
+                    if (cFade > 0.001) {
+                        float h0 = step(0.5, texture(uWorldMeta, cUv).b)
+                                 * (1.0 - step(0.5, texture(uWorldMeta, clamp(cUv + footOff, vec2(0.002), vec2(0.998))).b));
+                        float h1 = step(0.5, texture(uWorldMeta, clamp(cUv + cPerp, vec2(0.002), vec2(0.998))).b)
+                                 * (1.0 - step(0.5, texture(uWorldMeta, clamp(cUv + cPerp + footOff, vec2(0.002), vec2(0.998))).b));
+                        float h2 = step(0.5, texture(uWorldMeta, clamp(cUv - cPerp, vec2(0.002), vec2(0.998))).b)
+                                 * (1.0 - step(0.5, texture(uWorldMeta, clamp(cUv - cPerp + footOff, vec2(0.002), vec2(0.998))).b));
+                        float hit = h0 * 0.50 + (h1 + h2) * 0.25;
+                        objContact = max(objContact, hit * cFade * ((c == 0) ? 0.36 : 0.22));
+                    }
+                }
             }
             float avgOcc = (wTotal > 1e-4) ? (occAccum / wTotal) : 0.0;
-            float shFactor = smoothstep(0.04, 0.42, avgOcc);
+            float shFactor = max(smoothstep(0.04, 0.42, avgOcc), objContact);
             rawShadow = 1.0 - shFactor;
         }
     } else {
@@ -423,7 +441,7 @@ void main() {
     float normalStr = u.reliefAndWind.x;
     vec3 reliefSunMod = vec3(1.0);
     if (normalStr > 0.01 && !isEntity && !isWater && !isLava) {
-        vec2 texCenter = (floor(clamp(sampleUv, 0.0, 0.9999) * logicalSize) + 0.5) / logicalSize;
+        vec2 texCenter = (floor(clamp(baseClampedUv, 0.0, 0.9999) * logicalSize) + 0.5) / logicalSize;
         vec2 ts = 1.0 / logicalSize;
         float lL = dot(texture(uWorldColor, clamp(texCenter - vec2(ts.x, 0.0), vec2(0.0), vec2(1.0))).rgb, vec3(0.299, 0.587, 0.114));
         float lR = dot(texture(uWorldColor, clamp(texCenter + vec2(ts.x, 0.0), vec2(0.0), vec2(1.0))).rgb, vec3(0.299, 0.587, 0.114));
@@ -436,10 +454,7 @@ void main() {
         float ndl = clamp(dot(pNorm, sunN) - dot(vec3(0.0, 1.0, 0.0), sunN), -0.42, 0.42) * edgeGate;
         /* Sun-facing slopes get warm golden bevel highlight; opposite slopes deepen cleanly */
         vec3 bevelCol = (ndl >= 0.0) ? vec3(1.06, 1.02, 0.92) : vec3(0.86, 0.93, 1.06);
-        float bevelAmt = clamp(ndl * 0.48 * shadowVis, -0.16, 0.20);
-        if (isTallGrass) {
-            bevelAmt *= 0.28;
-        }
+        float bevelAmt = clamp(ndl * 0.48 * shadowVis, -0.16, 0.20) * mix(1.0, 0.28, brightFoliage);
         reliefSunMod = vec3(1.0) + bevelCol * bevelAmt;
     }
 
@@ -482,10 +497,7 @@ void main() {
         float darkAmt = clamp(cloudStr * ((biome == 1) ? 1.38 : 1.28) * stack, 0.0, 0.50);
 
         float gap = max(0.0, cut - max(cA, cB)) / max(cut, 0.15);
-        float poolGlow = (gap * gap) * clamp(cloudStr * 0.95, 0.0, 0.28) * shadowVis;
-        if (isTallGrass) {
-            poolGlow *= 0.32;
-        }
+        float poolGlow = (gap * gap) * clamp(cloudStr * 0.95, 0.0, 0.28) * shadowVis * mix(1.0, 0.38, brightFoliage);
 
         vec3 shadeRgb  = (biome == 1) ? vec3(0.32, 0.50, 0.64) : vec3(0.42, 0.58, 0.78);
         vec3 cloudTint = mix(vec3(1.0), shadeRgb, darkAmt);
@@ -624,16 +636,16 @@ void main() {
     if (rayStr > 0.001) {
         float peak = max(lit.r, max(lit.g, lit.b));
         float hiGuard = 1.0 - smoothstep(0.68, 1.12, peak);
-        float entGuard = isEntity ? 0.30 : (isTallGrass ? 0.34 : 1.0);
+        float entGuard = isEntity ? 0.30 : mix(1.0, 0.40, brightFoliage);
         lit += sunShaftAdd * (0.32 + 0.68 * hiGuard) * entGuard;
     }
 
-    /* Soft highlight roll-off on Tall Grass (ACT_TILE_47) so Capcom's lush spring green
-     * NEVER washes out or turns chalky-white under direct sunlight + sun shafts! */
-    if (isTallGrass) {
-        vec3 tgFaithful = albedo * clamp(clampedLight, vec3(0.42), vec3(1.00));
-        lit = mix(lit, tgFaithful, 0.68);
-        lit = lit / (vec3(1.0) + max(lit - vec3(0.86), vec3(0.0)) * 0.72);
+    /* Continuous per-pixel highlight roll-off on bright sunlit foliage (zero 16x16 tile steps!):
+     * Keeps tall grass & sunlit blades rich faithful Capcom green without white blowout! */
+    if (brightFoliage > 0.01) {
+        vec3 tgFaithful = albedo * clamp(clampedLight, vec3(0.42), vec3(0.98));
+        vec3 rolled = lit / (vec3(1.0) + max(lit - vec3(0.82), vec3(0.0)) * 0.85);
+        lit = mix(lit, mix(rolled, tgFaithful, 0.58), brightFoliage * 0.72);
     }
 
     /* Preserve crisp HDR glow on lava, torches, fire, fairies, charged sword & Minish portals. */
