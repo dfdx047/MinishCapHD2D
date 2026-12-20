@@ -18,7 +18,6 @@ import java.io.IOException
 
 /**
  * Top-level DataStore singleton delegate on Context — guaranteed single instance per process.
- * Never instantiate DataStore inside an Activity or ViewModelFactory.
  */
 private val Context.minishSettingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "minish_hd2d_settings"
@@ -61,6 +60,8 @@ class SettingsRepository private constructor(private val dataStore: DataStore<Pr
             focusBandWidth = (p[KEY_FOCUS_BAND] ?: d.focusBandWidth).coerceIn(0.14f, 0.44f),
             shadowStrength = (p[KEY_SHADOW_STRENGTH] ?: d.shadowStrength).coerceIn(0f, 1.2f),
             shadowSoftness = (p[KEY_SHADOW_SOFTNESS] ?: d.shadowSoftness).coerceIn(0.6f, 3.2f),
+            sunAzimuthDeg = (p[KEY_SUN_AZIMUTH] ?: d.sunAzimuthDeg).coerceIn(0f, 360f),
+            sunElevationDeg = (p[KEY_SUN_ELEVATION] ?: d.sunElevationDeg).coerceIn(20f, 70f),
             mirageHeightScale = (p[KEY_MIRAGE_HEIGHT] ?: d.mirageHeightScale).coerceIn(0.5f, 1.6f),
             contactAoStrength = (p[KEY_CONTACT_AO] ?: d.contactAoStrength).coerceIn(0f, 1.5f),
             sunBloomIntensity = (p[KEY_SUN_BLOOM] ?: d.sunBloomIntensity).coerceIn(0f, 1.2f),
@@ -85,6 +86,24 @@ class SettingsRepository private constructor(private val dataStore: DataStore<Pr
             hapticsEnabled = p[KEY_HAPTICS] ?: d.hapticsEnabled,
             buttonLayout = p[KEY_BUTTON_LAYOUT] ?: d.buttonLayout,
             showFpsPill = p[KEY_SHOW_FPS] ?: d.showFpsPill,
+            dpadOffsetX = (p[KEY_DPAD_OX] ?: d.dpadOffsetX).coerceIn(-220f, 260f),
+            dpadOffsetY = (p[KEY_DPAD_OY] ?: d.dpadOffsetY).coerceIn(-220f, 120f),
+            actionOffsetX = (p[KEY_ACT_OX] ?: d.actionOffsetX).coerceIn(-260f, 220f),
+            actionOffsetY = (p[KEY_ACT_OY] ?: d.actionOffsetY).coerceIn(-220f, 120f),
+            menuOffsetX = (p[KEY_MENU_OX] ?: d.menuOffsetX).coerceIn(-300f, 120f),
+            menuOffsetY = (p[KEY_MENU_OY] ?: d.menuOffsetY).coerceIn(-40f, 260f),
+            shortcutsOffsetX = (p[KEY_SHORT_OX] ?: d.shortcutsOffsetX).coerceIn(-260f, 260f),
+            shortcutsOffsetY = (p[KEY_SHORT_OY] ?: d.shortcutsOffsetY).coerceIn(-220f, 220f),
+            fastForwardMultiplier = (p[KEY_FF_MUL] ?: d.fastForwardMultiplier).coerceIn(2, 3),
+            fastForwardHoldMode = p[KEY_FF_HOLD] ?: d.fastForwardHoldMode,
+            showTouchFastForward = p[KEY_SHOW_TOUCH_FF] ?: d.showTouchFastForward,
+            showTouchQuickSaveLoad = p[KEY_SHOW_TOUCH_SAVE] ?: d.showTouchQuickSaveLoad,
+            quickStateSlot = (p[KEY_QUICK_SLOT] ?: d.quickStateSlot).coerceIn(1, 3),
+            hotkeyFastForward = p[KEY_HK_FF] ?: d.hotkeyFastForward,
+            hotkeyQuickSave = p[KEY_HK_SAVE] ?: d.hotkeyQuickSave,
+            hotkeyQuickLoad = p[KEY_HK_LOAD] ?: d.hotkeyQuickLoad,
+            hotkeyOverlay = p[KEY_HK_OVL] ?: d.hotkeyOverlay,
+            hotkeyToggleHd2d = p[KEY_HK_HD2D] ?: d.hotkeyToggleHd2d,
             languageTag = p[KEY_LANGUAGE_TAG] ?: d.languageTag,
             useTranslatedRom = p[KEY_USE_TRANSLATED_ROM] ?: d.useTranslatedRom
         )
@@ -102,6 +121,8 @@ class SettingsRepository private constructor(private val dataStore: DataStore<Pr
         p[KEY_FOCUS_BAND] = s.focusBandWidth
         p[KEY_SHADOW_STRENGTH] = s.shadowStrength
         p[KEY_SHADOW_SOFTNESS] = s.shadowSoftness
+        p[KEY_SUN_AZIMUTH] = s.sunAzimuthDeg
+        p[KEY_SUN_ELEVATION] = s.sunElevationDeg
         p[KEY_MIRAGE_HEIGHT] = s.mirageHeightScale
         p[KEY_CONTACT_AO] = s.contactAoStrength
         p[KEY_SUN_BLOOM] = s.sunBloomIntensity
@@ -126,6 +147,24 @@ class SettingsRepository private constructor(private val dataStore: DataStore<Pr
         p[KEY_HAPTICS] = s.hapticsEnabled
         p[KEY_BUTTON_LAYOUT] = s.buttonLayout
         p[KEY_SHOW_FPS] = s.showFpsPill
+        p[KEY_DPAD_OX] = s.dpadOffsetX
+        p[KEY_DPAD_OY] = s.dpadOffsetY
+        p[KEY_ACT_OX] = s.actionOffsetX
+        p[KEY_ACT_OY] = s.actionOffsetY
+        p[KEY_MENU_OX] = s.menuOffsetX
+        p[KEY_MENU_OY] = s.menuOffsetY
+        p[KEY_SHORT_OX] = s.shortcutsOffsetX
+        p[KEY_SHORT_OY] = s.shortcutsOffsetY
+        p[KEY_FF_MUL] = s.fastForwardMultiplier
+        p[KEY_FF_HOLD] = s.fastForwardHoldMode
+        p[KEY_SHOW_TOUCH_FF] = s.showTouchFastForward
+        p[KEY_SHOW_TOUCH_SAVE] = s.showTouchQuickSaveLoad
+        p[KEY_QUICK_SLOT] = s.quickStateSlot
+        p[KEY_HK_FF] = s.hotkeyFastForward
+        p[KEY_HK_SAVE] = s.hotkeyQuickSave
+        p[KEY_HK_LOAD] = s.hotkeyQuickLoad
+        p[KEY_HK_OVL] = s.hotkeyOverlay
+        p[KEY_HK_HD2D] = s.hotkeyToggleHd2d
         p[KEY_LANGUAGE_TAG] = s.languageTag
         p[KEY_USE_TRANSLATED_ROM] = s.useTranslatedRom
     }
@@ -152,6 +191,8 @@ class SettingsRepository private constructor(private val dataStore: DataStore<Pr
         private val KEY_FOCUS_BAND = floatPreferencesKey("hd2d_focus_band")
         private val KEY_SHADOW_STRENGTH = floatPreferencesKey("hd2d_shadow_strength")
         private val KEY_SHADOW_SOFTNESS = floatPreferencesKey("hd2d_shadow_softness")
+        private val KEY_SUN_AZIMUTH = floatPreferencesKey("hd2d_sun_azimuth")
+        private val KEY_SUN_ELEVATION = floatPreferencesKey("hd2d_sun_elevation")
         private val KEY_MIRAGE_HEIGHT = floatPreferencesKey("hd2d_mirage_height")
         private val KEY_CONTACT_AO = floatPreferencesKey("hd2d_contact_ao")
         private val KEY_SUN_BLOOM = floatPreferencesKey("hd2d_sun_bloom")
@@ -176,6 +217,24 @@ class SettingsRepository private constructor(private val dataStore: DataStore<Pr
         private val KEY_HAPTICS = booleanPreferencesKey("touch_haptics")
         private val KEY_BUTTON_LAYOUT = intPreferencesKey("touch_button_layout")
         private val KEY_SHOW_FPS = booleanPreferencesKey("hud_show_fps")
+        private val KEY_DPAD_OX = floatPreferencesKey("touch_dpad_ox")
+        private val KEY_DPAD_OY = floatPreferencesKey("touch_dpad_oy")
+        private val KEY_ACT_OX = floatPreferencesKey("touch_act_ox")
+        private val KEY_ACT_OY = floatPreferencesKey("touch_act_oy")
+        private val KEY_MENU_OX = floatPreferencesKey("touch_menu_ox")
+        private val KEY_MENU_OY = floatPreferencesKey("touch_menu_oy")
+        private val KEY_SHORT_OX = floatPreferencesKey("touch_short_ox")
+        private val KEY_SHORT_OY = floatPreferencesKey("touch_short_oy")
+        private val KEY_FF_MUL = intPreferencesKey("hotkey_ff_mul")
+        private val KEY_FF_HOLD = booleanPreferencesKey("hotkey_ff_hold")
+        private val KEY_SHOW_TOUCH_FF = booleanPreferencesKey("touch_show_ff")
+        private val KEY_SHOW_TOUCH_SAVE = booleanPreferencesKey("touch_show_save")
+        private val KEY_QUICK_SLOT = intPreferencesKey("hotkey_quick_slot")
+        private val KEY_HK_FF = intPreferencesKey("hotkey_btn_ff")
+        private val KEY_HK_SAVE = intPreferencesKey("hotkey_btn_save")
+        private val KEY_HK_LOAD = intPreferencesKey("hotkey_btn_load")
+        private val KEY_HK_OVL = intPreferencesKey("hotkey_btn_ovl")
+        private val KEY_HK_HD2D = intPreferencesKey("hotkey_btn_hd2d")
         private val KEY_LANGUAGE_TAG = stringPreferencesKey("app_language_tag")
         private val KEY_USE_TRANSLATED_ROM = booleanPreferencesKey("rom_use_translated")
     }

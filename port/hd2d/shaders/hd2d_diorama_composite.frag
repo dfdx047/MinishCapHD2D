@@ -141,6 +141,21 @@ void main() {
 
     vec3 origRgb = inGbaRect ? texture(uOriginalTex, sharpGbaUv).rgb : vec3(0.0);
     vec4 hudRgba = inGbaRect ? texture(uHudColor, sharpGbaUv) : vec4(0.0);
+    if (inGbaRect && hudRgba.a > 0.02) {
+        vec2 texel = 1.0 / max(params.logicalAndSwap.xy, vec2(1.0));
+        vec4 hN = texture(uHudColor, clamp(sharpGbaUv + vec2(0.0, -texel.y), vec2(0.0), vec2(1.0)));
+        vec4 hS = texture(uHudColor, clamp(sharpGbaUv + vec2(0.0,  texel.y), vec2(0.0), vec2(1.0)));
+        vec4 hE = texture(uHudColor, clamp(sharpGbaUv + vec2( texel.x, 0.0), vec2(0.0), vec2(1.0)));
+        vec4 hW = texture(uHudColor, clamp(sharpGbaUv + vec2(-texel.x, 0.0), vec2(0.0), vec2(1.0)));
+        float nW = hN.a + hS.a + hE.a + hW.a;
+        if (nW > 2.5) {
+            vec3 avgN = (hN.rgb * hN.a + hS.rgb * hS.a + hE.rgb * hE.a + hW.rgb * hW.a) / nW;
+            vec3 detail = clamp(hudRgba.rgb - avgN, vec3(-0.065), vec3(0.065));
+            hudRgba.rgb = clamp(hudRgba.rgb + detail * 0.24, 0.0, 1.0);
+            float lum = dot(hudRgba.rgb, vec3(0.299, 0.587, 0.114));
+            hudRgba.rgb = clamp(mix(vec3(lum), hudRgba.rgb, 1.05), 0.0, 1.0);
+        }
+    }
 
     /* 5. Smooth fade attenuation to Original 2D during fades/transitions */
     vec3 outRgb = mix(origRgb, dioramaRgb, effW);

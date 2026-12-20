@@ -112,6 +112,8 @@
     <string name="slider_focus_band">Faixa de Foco Nítido</string>
     <string name="slider_shadow_strength">Força das Sombras</string>
     <string name="slider_shadow_softness">Suavidade das Sombras (PCF)</string>
+    <string name="slider_sun_azimuth">Ângulo do Sol (Direção da Sombra)</string>
+    <string name="slider_sun_elevation">Altura do Sol (Tamanho da Sombra)</string>
     <string name="slider_mirage_height">Altura do Relevo 3D</string>
     <string name="slider_contact_ao">Oclusão de Contato (AO)</string>
     <string name="slider_sun_bloom">Brilho Solar (Bloom)</string>
@@ -147,6 +149,28 @@
     <string name="button_layout_label">Disposição dos Botões</string>
     <string name="layout_nintendo">Nintendo (B / A)</string>
     <string name="layout_xbox">Xbox (A / B)</string>
+    <string name="action_edit_layout">Editar Posição dos Botões na Tela</string>
+    <string name="action_reset_touch_positions">Restaurar Posição dos Botões</string>
+    <string name="layout_editor_hint">Arraste os controles livremente pela tela</string>
+    <string name="layout_editor_reset">Resetar</string>
+    <string name="layout_editor_done">Salvar</string>
+    <string name="sec_fast_forward_shortcuts">Acelerar Tempo e Atalhos na Tela</string>
+    <string name="ff_speed_label">Velocidade de Aceleração</string>
+    <string name="ff_speed_2x">2× Rápido</string>
+    <string name="ff_speed_3x">3× Turbo</string>
+    <string name="ff_mode_label">Modo do Botão</string>
+    <string name="ff_mode_toggle">Alternar</string>
+    <string name="ff_mode_hold">Segurar</string>
+    <string name="toggle_touch_ff">Botão Acelerar Tempo na Tela</string>
+    <string name="toggle_touch_quick_states">Botões Save / Load Rápido na Tela</string>
+    <string name="quick_slot_label">Slot Padrão de Save / Load Rápido</string>
+    <string name="sec_gamepad_hotkeys">Mapeamento de Atalhos do Controle</string>
+    <string name="hotkey_opt_off">Desligado</string>
+    <string name="hotkey_fast_forward">Acelerar Tempo (2× / 3×)</string>
+    <string name="hotkey_quick_save">Save State Rápido</string>
+    <string name="hotkey_quick_load">Load State Rápido</string>
+    <string name="hotkey_overlay">Abrir Estúdio HD-2D ao Vivo</string>
+    <string name="hotkey_toggle_hd2d">Alternar Original ↔ HD-2D</string>
 
     <!-- Actions & Overlay -->
     <string name="action_reset_defaults">Restaurar Calibração de Lançamento</string>
@@ -163,6 +187,8 @@
     <string name="toast_state_saved">Salvo no Slot %1$d</string>
     <string name="toast_state_loaded">Carregado Slot %1$d</string>
     <string name="toast_defaults_restored">Calibração de lançamento restaurada</string>
+    <string name="toast_layout_saved">Posições dos botões salvas</string>
+    <string name="toast_hd2d_toggled">Modo gráfico alternado</string>
     <string name="gamepad_connected_badge">Gamepad Conectado</string>
 
     <!-- Touch Control Labels & Minish Cap Hints -->

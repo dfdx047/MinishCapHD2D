@@ -28,7 +28,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Gamepad
+import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Tune
@@ -67,10 +69,14 @@ fun InGameHudAndSideOverlay(
     settings: Hd2dSettings,
     telemetry: TelemetrySnapshot,
     overlayOpen: Boolean,
+    editLayoutMode: Boolean,
     isPaused: Boolean,
     toastMessage: String?,
     onToggleOverlay: () -> Unit,
     onTogglePause: () -> Unit,
+    onEnterEditLayout: () -> Unit,
+    onFinishEditLayout: () -> Unit,
+    onSetFastForward: (Int) -> Unit,
     onUpdateSettings: (Hd2dSettings) -> Unit,
     onResetVisualDefaults: () -> Unit,
     onSaveState: (Int) -> Unit,
@@ -78,25 +84,33 @@ fun InGameHudAndSideOverlay(
     onExitToLauncher: () -> Unit,
     onTouchMaskChanged: (Int) -> Unit
 ) {
-    val showTouch = !overlayOpen && when (settings.touchMode) {
+    val showTouch = editLayoutMode || (!overlayOpen && when (settings.touchMode) {
         Hd2dSettings.TOUCH_ALWAYS -> true
         Hd2dSettings.TOUCH_HIDDEN -> false
         else -> !telemetry.gamepad
-    }
+    })
 
     Box(modifier = Modifier.fillMaxSize()) {
         // 1. Touch controls layer (auto-hides when physical gamepad active or overlay open;
-        //    auto-morphs between Gameplay icons and compact Menu icons via telemetry.inMenu)
+        //    auto-morphs between Gameplay icons and compact Menu icons via telemetry.inMenu;
+        //    supports real-time drag repositioning when editLayoutMode == true)
         if (showTouch) {
             ZeldaTouchControls(
                 settings = settings,
                 inMenu = telemetry.inMenu,
-                onMaskChanged = onTouchMaskChanged
+                ffActiveSpeed = telemetry.ffSpeed,
+                editLayoutMode = editLayoutMode,
+                onMaskChanged = onTouchMaskChanged,
+                onSetFastForward = onSetFastForward,
+                onQuickSave = { onSaveState(settings.quickStateSlot.coerceIn(1, 3)) },
+                onQuickLoad = { onLoadState(settings.quickStateSlot.coerceIn(1, 3)) },
+                onUpdateLayout = onUpdateSettings,
+                onFinishEditLayout = onFinishEditLayout
             )
         }
 
-        // 2. Optional crisp corner FPS & Frametime telemetry pill
-        if (settings.showFpsPill) {
+        // 2. Optional crisp corner FPS, Frametime & Active Fast-Forward badge
+        if ((settings.showFpsPill || telemetry.ffSpeed > 1) && !editLayoutMode) {
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -104,25 +118,49 @@ fun InGameHudAndSideOverlay(
                     .padding(start = 10.dp, top = 8.dp),
                 shape = RoundedCornerShape(50),
                 color = ZeldaColors.ForestDeep.safeAlpha(0.68f),
-                border = BorderStroke(1.dp, ZeldaColors.PicoriGold.safeAlpha(0.38f))
+                border = BorderStroke(
+                    1.dp,
+                    if (telemetry.ffSpeed > 1) ZeldaColors.PicoriGoldBright.safeAlpha(0.85f)
+                    else ZeldaColors.PicoriGold.safeAlpha(0.38f)
+                )
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = String.format(
-                            Locale.US,
-                            "%.0f FPS • %.1f ms • %s",
-                            telemetry.fps,
-                            telemetry.frametimeMs,
-                            telemetry.hdr
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = ZeldaColors.HyruleEmerald
-                    )
-                    if (telemetry.gamepad) {
+                    if (settings.showFpsPill) {
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "%.0f FPS • %.1f ms • %s",
+                                telemetry.fps,
+                                telemetry.frametimeMs,
+                                telemetry.hdr
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ZeldaColors.HyruleEmerald
+                        )
+                    }
+                    if (telemetry.ffSpeed > 1) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FastForward,
+                                contentDescription = null,
+                                tint = ZeldaColors.PicoriGoldBright,
+                                modifier = Modifier.height(14.dp)
+                            )
+                            Text(
+                                text = "${telemetry.ffSpeed}×",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ZeldaColors.PicoriGoldBright
+                            )
+                        }
+                    }
+                    if (telemetry.gamepad && settings.showFpsPill) {
                         Icon(
                             imageVector = Icons.Rounded.Gamepad,
                             contentDescription = stringResource(R.string.gamepad_connected_badge),
@@ -135,7 +173,7 @@ fun InGameHudAndSideOverlay(
         }
 
         // 3. Subtle right-edge pull handle when overlay is closed (>= 48dp touch target)
-        if (!overlayOpen) {
+        if (!overlayOpen && !editLayoutMode) {
             val handleShape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp)
             Box(
                 modifier = Modifier
@@ -184,7 +222,7 @@ fun InGameHudAndSideOverlay(
 
         // 5. Live Translucent Right Side Overlay (~38% width, NO full-screen dark scrim!)
         AnimatedVisibility(
-            visible = overlayOpen,
+            visible = overlayOpen && !editLayoutMode,
             enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
             exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
             modifier = Modifier.align(Alignment.CenterEnd)
@@ -273,6 +311,25 @@ fun InGameHudAndSideOverlay(
                         }
                     }
 
+                    // Quick Action: Live On-Screen Touch Position Editor
+                    OutlinedButton(
+                        onClick = onEnterEditLayout,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 2.dp)
+                            .defaultMinSize(minHeight = 44.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, ZeldaColors.PicoriGold.safeAlpha(0.65f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ZeldaColors.PicoriGoldBright)
+                    ) {
+                        Icon(imageVector = Icons.Rounded.OpenWith, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_edit_layout),
+                            maxLines = 1
+                        )
+                    }
+
                     // Scrollable live sliders & save states
                     val scroll = rememberScrollState()
                     Column(
@@ -326,6 +383,7 @@ fun InGameHudAndSideOverlay(
                         Hd2dAllControlsList(
                             settings = settings,
                             compact = true,
+                            onEnterLayoutEditor = onEnterEditLayout,
                             onUpdate = onUpdateSettings,
                             onResetVisualDefaults = onResetVisualDefaults
                         )

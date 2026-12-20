@@ -290,6 +290,10 @@ static void Port_PumpEvents(void) {
             (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && abs(e.gaxis.value) > 8000)) {
             Port_Android_NotifyGamepadActivity(true);
         }
+        if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP ||
+            e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+            Port_Android_HandleGamepadEvent(&e);
+        }
 #endif
         if (Port_RandoFileMenu_IsOpen()) {
             /* The ImGui modal owns the randomizer-setup input (the event was
@@ -529,24 +533,16 @@ static void Port_PumpEvents(void) {
             const bool is_down = (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
             const bool is_up = (e.type == SDL_EVENT_GAMEPAD_BUTTON_UP);
             if (is_down || is_up) {
+#ifndef __ANDROID__
                 if (e.gbutton.button == SDL_GAMEPAD_BUTTON_LEFT_STICK)
                     s_l3_held = is_down;
                 if (e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK)
                     s_r3_held = is_down;
                 if (is_down && s_l3_held && s_r3_held) {
-#ifdef __ANDROID__
-                    Port_Android_NotifyOverlayToggleChord();
-#else
                     extern void Port_HD2D_Toggle(void);
                     Port_HD2D_Toggle();
-#endif
                     s_l3_held = false;
                     s_r3_held = false;
-                }
-#ifdef __ANDROID__
-                if (is_down && s_select_held && e.gbutton.button == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) {
-                    Port_Android_NotifyOverlayToggleChord();
-                    s_select_held = false;
                 }
 #endif
                 if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK)
@@ -928,6 +924,12 @@ void VBlankIntrWait(void) {
                     u64 base = frameTimeNs ? frameTimeNs : 16666667ULL;
                     frameTimeNs = (u64)((double)base / sm);
                 }
+#ifdef __ANDROID__
+                int ffMul = Port_Android_GetFastForwardMultiplier();
+                if (ffMul > 1 && frameTimeNs != 0) {
+                    frameTimeNs /= (u64)ffMul;
+                }
+#endif
             }
             if (frameTimeNs != 0) {
                 u64 deadline = lastFrameNs + frameTimeNs;
@@ -984,6 +986,12 @@ void VBlankIntrWait(void) {
             if (sm > 0.0f && sm < 0.999f) {
                 tickPeriodNs = (u64)((double)tickPeriodNs / sm);
             }
+#ifdef __ANDROID__
+            int ffMul = Port_Android_GetFastForwardMultiplier();
+            if (ffMul > 1) {
+                tickPeriodNs /= (u64)ffMul;
+            }
+#endif
         }
         /* Render cadence. During fast-forward / uncapped ticks the preset
          * has no meaningful relation to ticks, so present at a fixed 60 Hz

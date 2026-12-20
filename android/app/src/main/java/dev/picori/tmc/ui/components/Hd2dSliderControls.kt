@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -40,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import dev.picori.tmc.NativeBridge
 import dev.picori.tmc.R
 import dev.picori.tmc.data.Hd2dSettings
 import dev.picori.tmc.ui.theme.ZeldaColors
@@ -320,6 +322,20 @@ fun Hd2dGraphicsControlsList(
             onValueChange = { onUpdate(settings.copy(shadowSoftness = it)) }
         )
         ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_sun_azimuth),
+            value = settings.sunAzimuthDeg,
+            valueRange = 0f..360f,
+            valueFormat = "%.0f°",
+            onValueChange = { onUpdate(settings.copy(sunAzimuthDeg = it)) }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_sun_elevation),
+            value = settings.sunElevationDeg,
+            valueRange = 20f..70f,
+            valueFormat = "%.1f°",
+            onValueChange = { onUpdate(settings.copy(sunElevationDeg = it)) }
+        )
+        ZeldaLabeledSlider(
             label = stringResource(R.string.slider_mirage_height),
             value = settings.mirageHeightScale,
             valueRange = 0.5f..1.6f,
@@ -506,20 +522,55 @@ fun Hd2dGraphicsControlsList(
 }
 
 /**
- * Dedicated Liquid Glass touch & gamepad controls configuration section.
+ * Dedicated Liquid Glass touch, Fast-Forward, and physical gamepad shortcut configuration.
  */
 @Composable
 fun TouchAndGamepadControlsList(
     settings: Hd2dSettings,
     compact: Boolean,
     initiallyExpanded: Boolean = true,
+    onEnterLayoutEditor: (() -> Unit)? = null,
     onUpdate: (Hd2dSettings) -> Unit
 ) {
+    val hotkeyOptions = listOf(
+        NativeBridge.HOTKEY_NONE to stringResource(R.string.hotkey_opt_off),
+        NativeBridge.HOTKEY_R2 to "R2",
+        NativeBridge.HOTKEY_L2 to "L2",
+        NativeBridge.HOTKEY_R3 to "R3",
+        NativeBridge.HOTKEY_L3 to "L3",
+        NativeBridge.HOTKEY_X to "X",
+        NativeBridge.HOTKEY_Y to "Y",
+        NativeBridge.HOTKEY_SELECT_R1 to "Sel+R1",
+        NativeBridge.HOTKEY_SELECT_L1 to "Sel+L1",
+        NativeBridge.HOTKEY_L3_R3 to "L3+R3"
+    )
+
     ZeldaSectionCard(
         title = stringResource(R.string.sec_controls),
         initiallyExpanded = initiallyExpanded,
         compact = compact
     ) {
+        if (onEnterLayoutEditor != null) {
+            OutlinedButton(
+                onClick = onEnterLayoutEditor,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, ZeldaColors.HyruleEmerald.safeAlpha(0.75f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = ZeldaColors.HyruleEmerald)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.OpenWith,
+                    contentDescription = null,
+                    modifier = Modifier.padding(end = 8.dp)
+                )
+                Text(
+                    text = stringResource(R.string.action_edit_layout),
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
         Text(
             text = stringResource(R.string.touch_mode_label),
             style = MaterialTheme.typography.labelLarge,
@@ -577,6 +628,145 @@ fun TouchAndGamepadControlsList(
             selectedValue = settings.buttonLayout,
             onSelected = { onUpdate(settings.copy(buttonLayout = it)) }
         )
+        OutlinedButton(
+            onClick = { onUpdate(settings.resetTouchPositions()) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp),
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, ZeldaColors.PicoriGold.safeAlpha(0.55f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = ZeldaColors.PicoriGoldBright)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.RestartAlt,
+                contentDescription = null,
+                modifier = Modifier.padding(end = 8.dp)
+            )
+            Text(
+                text = stringResource(R.string.action_reset_touch_positions),
+                style = MaterialTheme.typography.labelLarge
+            )
+        }
+    }
+
+    // Fast-Forward (2x / 3x) & On-Screen Quick Shortcuts
+    ZeldaSectionCard(
+        title = stringResource(R.string.sec_fast_forward_shortcuts),
+        initiallyExpanded = !compact,
+        compact = compact
+    ) {
+        Text(
+            text = stringResource(R.string.ff_speed_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = ZeldaColors.TextSecondary
+        )
+        ZeldaChoiceRow(
+            options = listOf(
+                2 to stringResource(R.string.ff_speed_2x),
+                3 to stringResource(R.string.ff_speed_3x)
+            ),
+            selectedValue = settings.fastForwardMultiplier.coerceIn(2, 3),
+            onSelected = { onUpdate(settings.copy(fastForwardMultiplier = it)) }
+        )
+        Text(
+            text = stringResource(R.string.ff_mode_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = ZeldaColors.TextSecondary
+        )
+        ZeldaChoiceRow(
+            options = listOf(
+                0 to stringResource(R.string.ff_mode_toggle),
+                1 to stringResource(R.string.ff_mode_hold)
+            ),
+            selectedValue = if (settings.fastForwardHoldMode) 1 else 0,
+            onSelected = { onUpdate(settings.copy(fastForwardHoldMode = it == 1)) }
+        )
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.toggle_touch_ff),
+            checked = settings.showTouchFastForward,
+            onCheckedChange = { onUpdate(settings.copy(showTouchFastForward = it)) }
+        )
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.toggle_touch_quick_states),
+            checked = settings.showTouchQuickSaveLoad,
+            onCheckedChange = { onUpdate(settings.copy(showTouchQuickSaveLoad = it)) }
+        )
+        Text(
+            text = stringResource(R.string.quick_slot_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = ZeldaColors.TextSecondary
+        )
+        ZeldaChoiceRow(
+            options = listOf(
+                1 to stringResource(R.string.slot_label, 1),
+                2 to stringResource(R.string.slot_label, 2),
+                3 to stringResource(R.string.slot_label, 3)
+            ),
+            selectedValue = settings.quickStateSlot.coerceIn(1, 3),
+            onSelected = { onUpdate(settings.copy(quickStateSlot = it)) }
+        )
+    }
+
+    // Physical Gamepad Shortcut Mapping
+    ZeldaSectionCard(
+        title = stringResource(R.string.sec_gamepad_hotkeys),
+        initiallyExpanded = false,
+        compact = compact
+    ) {
+        Text(
+            text = stringResource(R.string.hotkey_fast_forward),
+            style = MaterialTheme.typography.labelLarge,
+            color = ZeldaColors.PicoriGoldBright
+        )
+        ZeldaChoiceRow(
+            options = hotkeyOptions,
+            selectedValue = settings.hotkeyFastForward,
+            onSelected = { onUpdate(settings.copy(hotkeyFastForward = it)) }
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = stringResource(R.string.hotkey_quick_save),
+            style = MaterialTheme.typography.labelLarge,
+            color = ZeldaColors.PicoriGoldBright
+        )
+        ZeldaChoiceRow(
+            options = hotkeyOptions,
+            selectedValue = settings.hotkeyQuickSave,
+            onSelected = { onUpdate(settings.copy(hotkeyQuickSave = it)) }
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = stringResource(R.string.hotkey_quick_load),
+            style = MaterialTheme.typography.labelLarge,
+            color = ZeldaColors.PicoriGoldBright
+        )
+        ZeldaChoiceRow(
+            options = hotkeyOptions,
+            selectedValue = settings.hotkeyQuickLoad,
+            onSelected = { onUpdate(settings.copy(hotkeyQuickLoad = it)) }
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = stringResource(R.string.hotkey_overlay),
+            style = MaterialTheme.typography.labelLarge,
+            color = ZeldaColors.PicoriGoldBright
+        )
+        ZeldaChoiceRow(
+            options = hotkeyOptions,
+            selectedValue = settings.hotkeyOverlay,
+            onSelected = { onUpdate(settings.copy(hotkeyOverlay = it)) }
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = stringResource(R.string.hotkey_toggle_hd2d),
+            style = MaterialTheme.typography.labelLarge,
+            color = ZeldaColors.PicoriGoldBright
+        )
+        ZeldaChoiceRow(
+            options = hotkeyOptions,
+            selectedValue = settings.hotkeyToggleHd2d,
+            onSelected = { onUpdate(settings.copy(hotkeyToggleHd2d = it)) }
+        )
     }
 }
 
@@ -587,6 +777,7 @@ fun TouchAndGamepadControlsList(
 fun Hd2dAllControlsList(
     settings: Hd2dSettings,
     compact: Boolean,
+    onEnterLayoutEditor: (() -> Unit)? = null,
     onUpdate: (Hd2dSettings) -> Unit,
     onResetVisualDefaults: () -> Unit
 ) {
@@ -600,6 +791,7 @@ fun Hd2dAllControlsList(
         settings = settings,
         compact = compact,
         initiallyExpanded = false,
+        onEnterLayoutEditor = onEnterLayoutEditor,
         onUpdate = onUpdate
     )
 }

@@ -111,10 +111,11 @@ float sampleShadowMirage(vec3 samplePos, int preset) {
         return 1.0;
     }
 
-    float bias = 0.0014;
+    /* Grounded DramaticVoxel-style depth bias + crisp-soft penumbra (eliminates
+     * both peter-panning/detached shadows and muddy washed-out blur). */
+    float bias = 0.00085;
     float refDepth = ndc.z - bias;
-    /* Wide smooth penumbra radius eliminates diagonal sawtooth on pine/bush shadows! */
-    float radius = u.roomAndMaxH.w * u.sunColorAndSoft.w * 3.60;
+    float radius = u.roomAndMaxH.w * u.sunColorAndSoft.w * 2.15;
 
     /* Subtle interleaved gradient rotation eliminates banding without grainy noise. */
     float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
@@ -257,8 +258,8 @@ void main() {
     vec3 keyRgb = isWater ? (u.sunColorAndSoft.rgb * vec3(0.78, 0.98, 1.18)) : u.sunColorAndSoft.rgb;
     vec3 sunlit = ambRgb + keyRgb;
 
-    /* Cool slate-blue cast shadows (like PokéMart shadow on sunlit ground in ref #1). */
-    vec3 shadowFill = ambRgb * mix(vec3(1.0), u.shadowTintAndAO.rgb, 0.65) * ((biome <= 1) ? 0.68 : 0.78);
+    /* Cool slate-blue cast shadows anchored cleanly to sunlit ground (DramaticVoxel style). */
+    vec3 shadowFill = ambRgb * mix(vec3(1.0), u.shadowTintAndAO.rgb, 0.72) * ((biome <= 1) ? 0.64 : 0.76);
     if (isWater) {
         shadowFill = mix(shadowFill, ambRgb * vec3(0.72, 0.82, 0.96), 0.45);
     }

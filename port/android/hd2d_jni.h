@@ -44,6 +44,13 @@ void Port_Android_UpdateTelemetry(float fps, float frametime_ms, int biome, int 
 /* Publish live game context (true = Title/FileSelect/Pause Menu, false = Active Gameplay). */
 void Port_Android_SetInMenu(bool in_menu);
 
+/* Active fast-forward speed multiplier (1 = normal, 2 = 2x, 3 = 3x). */
+int Port_Android_GetFastForwardMultiplier(void);
+
+/* Process customizable physical gamepad hotkeys (FF, Save/Load, Overlay, HD-2D toggle). */
+union SDL_Event;
+void Port_Android_HandleGamepadEvent(const union SDL_Event* e);
+
 /* Returns the configured Android working directory set by Kotlin before SDL_main,
  * or NULL if unset. */
 const char* Port_Android_GetDataDir(void);

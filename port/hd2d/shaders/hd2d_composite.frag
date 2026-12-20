@@ -49,15 +49,37 @@ float vNoise(vec2 p) {
                mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x), u.y);
 }
 
-/* Sharp bilinear UV (anti-shimmering crisp pixel-art scaling for non-integer
- * window ratios while staying razor sharp at integer scales). */
+/* True texel-center sharp-bilinear AA (fixes half-texel bilinear blur on menus,
+ * title screen, inventory icons, and text — razor sharp at any phone/handheld res!). */
 vec2 sharpPixelUv(vec2 uv, vec2 texSize) {
-    vec2 texel = uv * texSize;
-    vec2 fl = floor(texel);
-    vec2 frac = texel - fl;
-    vec2 scale = max(params.logicalAndViewport.zw / texSize, vec2(1.0));
-    vec2 sharpness = clamp((frac - 0.5) * scale + 0.5, 0.0, 1.0);
-    return (fl + sharpness) / texSize;
+    vec2 p = uv * texSize;
+    vec2 fw = max(texSize / max(params.logicalAndViewport.zw, vec2(1.0)), vec2(1e-4));
+    vec2 q = p - 0.5;
+    vec2 i = floor(q);
+    vec2 f = q - i;
+    vec2 t = clamp((f - 0.5) / fw + 0.5, 0.0, 1.0);
+    return (i + t + 0.5) / texSize;
+}
+
+/* Crisp HD Menu & UI Remaster pass: removes bilinear haze on title/file-select/
+ * inventory/map screens and restores jewel-like contrast & crisp glyph edges. */
+vec3 remasterMenuCrisp(vec2 uv, vec2 texSize) {
+    vec2 sharpUv = sharpPixelUv(uv, texSize);
+    vec3 c = texture(uOriginalTex, sharpUv).rgb;
+    vec2 tx = 1.0 / max(texSize, vec2(1.0));
+    vec3 n = texture(uOriginalTex, sharpPixelUv(clamp(uv + vec2(0.0, -tx.y), 0.0, 1.0), texSize)).rgb;
+    vec3 s = texture(uOriginalTex, sharpPixelUv(clamp(uv + vec2(0.0,  tx.y), 0.0, 1.0), texSize)).rgb;
+    vec3 e = texture(uOriginalTex, sharpPixelUv(clamp(uv + vec2( tx.x, 0.0), 0.0, 1.0), texSize)).rgb;
+    vec3 w = texture(uOriginalTex, sharpPixelUv(clamp(uv + vec2(-tx.x, 0.0), 0.0, 1.0), texSize)).rgb;
+    /* Clamped contrast-adaptive micro-clarity (enhances pixel detail with zero ringing). */
+    vec3 avg = 0.25 * (n + s + e + w);
+    vec3 detail = clamp(c - avg, vec3(-0.08), vec3(0.08));
+    vec3 crisp = clamp(c + detail * 0.28, 0.0, 1.0);
+    /* Subtle filmic vibrance for Capcom parchment, gold trims & emerald UI accents. */
+    float l = dot(crisp, vec3(0.299, 0.587, 0.114));
+    crisp = mix(vec3(l), crisp, 1.06);
+    vec3 sCurve = crisp * crisp * (3.0 - 2.0 * crisp);
+    return clamp(mix(crisp, sCurve, 0.08), 0.0, 1.0);
 }
 
 vec3 softHighlightRolloff(vec3 c) {
@@ -271,8 +293,9 @@ void main() {
     /* Composite 100% pure, unlit, unbloomed, unblurred HUD over the lit world. */
     vec3 hd2dFinal = mix(litWorld, hudRgba.rgb, hudRgba.a);
 
-    /* Smoothly attenuate to clean original during menus/fades (effectWeight -> 0). */
-    vec3 outRgb = mix(origRgb, hd2dFinal, effW);
+    /* Crisp remastered menu/title rendering when outside gameplay (effW -> 0). */
+    vec3 menuCrisp = (effW < 0.98) ? remasterMenuCrisp(vTexCoord, logicalSize) : origRgb;
+    vec3 outRgb = mix(menuCrisp, hd2dFinal, effW);
 
     /* Split-Screen 50/50 comparison mode: left = Original, right = HD-2D. */
     if (params.splitAndDebug.x > 0.5) {

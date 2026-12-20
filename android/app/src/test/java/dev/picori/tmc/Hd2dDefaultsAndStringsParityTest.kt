@@ -20,7 +20,9 @@ class Hd2dDefaultsAndStringsParityTest {
         assertEquals(1.05f, d.tiltShiftStrength, 0.001f)
         assertEquals(0.28f, d.focusBandWidth, 0.001f)
         assertEquals(0.78f, d.shadowStrength, 0.001f)
-        assertEquals(2.05f, d.shadowSoftness, 0.001f)
+        assertEquals(1.45f, d.shadowSoftness, 0.001f)
+        assertEquals(33.0f, d.sunAzimuthDeg, 0.001f)
+        assertEquals(44.5f, d.sunElevationDeg, 0.001f)
         assertEquals(1.05f, d.mirageHeightScale, 0.001f)
         assertEquals(0.85f, d.contactAoStrength, 0.001f)
         assertEquals(0.44f, d.sunBloomIntensity, 0.001f)
@@ -68,6 +70,33 @@ class Hd2dDefaultsAndStringsParityTest {
         assertEquals(Hd2dSettings.LANG_PT_BR, restored.languageTag)
         assertEquals(Hd2dSettings.LAYOUT_XBOX, restored.buttonLayout)
         assertEquals(false, restored.useTranslatedRom)
+    }
+
+    @Test
+    fun resetTouchPositionsZeroesOffsetsWithoutTouchingHotkeys() {
+        val dragged = Hd2dSettings(
+            dpadOffsetX = 42f,
+            dpadOffsetY = -18f,
+            actionOffsetX = -30f,
+            actionOffsetY = 12f,
+            menuOffsetX = 8f,
+            menuOffsetY = 20f,
+            shortcutsOffsetX = -14f,
+            shortcutsOffsetY = 9f,
+            fastForwardMultiplier = 3,
+            hotkeyFastForward = NativeBridge.HOTKEY_Y
+        )
+        val reset = dragged.resetTouchPositions()
+        assertEquals(0f, reset.dpadOffsetX, 0.001f)
+        assertEquals(0f, reset.dpadOffsetY, 0.001f)
+        assertEquals(0f, reset.actionOffsetX, 0.001f)
+        assertEquals(0f, reset.actionOffsetY, 0.001f)
+        assertEquals(0f, reset.menuOffsetX, 0.001f)
+        assertEquals(0f, reset.menuOffsetY, 0.001f)
+        assertEquals(0f, reset.shortcutsOffsetX, 0.001f)
+        assertEquals(0f, reset.shortcutsOffsetY, 0.001f)
+        assertEquals(3, reset.fastForwardMultiplier)
+        assertEquals(NativeBridge.HOTKEY_Y, reset.hotkeyFastForward)
     }
 
     @Test

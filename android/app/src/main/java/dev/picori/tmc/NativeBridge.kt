@@ -14,7 +14,10 @@ data class TelemetrySnapshot(
     val gpu: String = "Vulkan 1.1",
     val hdr: String = "RGBA16F",
     val gamepad: Boolean = false,
-    val inMenu: Boolean = true
+    val inMenu: Boolean = true,
+    val ffSpeed: Int = 1,
+    val toastSeq: Int = 0,
+    val toastCode: Int = 0
 )
 
 /**
@@ -46,6 +49,18 @@ object NativeBridge {
     const val GBA_MASK_DOWN = 1 shl GBA_BIT_DOWN
     const val GBA_MASK_R = 1 shl GBA_BIT_R
     const val GBA_MASK_L = 1 shl GBA_BIT_L
+
+    // Physical gamepad hotkey button codes matching hd2d_jni.cpp
+    const val HOTKEY_NONE = 0
+    const val HOTKEY_R2 = 1
+    const val HOTKEY_L2 = 2
+    const val HOTKEY_R3 = 3
+    const val HOTKEY_L3 = 4
+    const val HOTKEY_X = 5
+    const val HOTKEY_Y = 6
+    const val HOTKEY_SELECT_R1 = 7
+    const val HOTKEY_SELECT_L1 = 8
+    const val HOTKEY_L3_R3 = 9
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -80,6 +95,8 @@ object NativeBridge {
         focusBandWidth: Float,
         shadowStrength: Float,
         shadowSoftness: Float,
+        sunAzimuthDeg: Float,
+        sunElevationDeg: Float,
         mirageHeightScale: Float,
         contactAoStrength: Float,
         sunBloomIntensity: Float,
@@ -126,6 +143,21 @@ object NativeBridge {
     external fun nativeIsPhysicalGamepadActive(): Boolean
 
     @JvmStatic
+    external fun nativeSetFastForward(multiplier: Int)
+
+    @JvmStatic
+    external fun nativeSetHotkeyBindings(
+        ffButton: Int,
+        ffMultiplier: Int,
+        ffHoldMode: Boolean,
+        saveButton: Int,
+        loadButton: Int,
+        overlayButton: Int,
+        toggleHd2dButton: Int,
+        activeSlot: Int
+    )
+
+    @JvmStatic
     external fun nativeGetOverlayChordSeq(): Int
 
     @JvmStatic
@@ -146,6 +178,8 @@ object NativeBridge {
                 focusBandWidth = settings.focusBandWidth,
                 shadowStrength = settings.shadowStrength,
                 shadowSoftness = settings.shadowSoftness,
+                sunAzimuthDeg = settings.sunAzimuthDeg,
+                sunElevationDeg = settings.sunElevationDeg,
                 mirageHeightScale = settings.mirageHeightScale,
                 contactAoStrength = settings.contactAoStrength,
                 sunBloomIntensity = settings.sunBloomIntensity,
@@ -163,8 +197,26 @@ object NativeBridge {
                 widescreenMode = settings.widescreenMode,
                 audioMasterVolume = settings.audioMasterVolume
             )
+            nativeSetHotkeyBindings(
+                ffButton = settings.hotkeyFastForward,
+                ffMultiplier = settings.fastForwardMultiplier,
+                ffHoldMode = settings.fastForwardHoldMode,
+                saveButton = settings.hotkeyQuickSave,
+                loadButton = settings.hotkeyQuickLoad,
+                overlayButton = settings.hotkeyOverlay,
+                toggleHd2dButton = settings.hotkeyToggleHd2d,
+                activeSlot = settings.quickStateSlot
+            )
         } catch (t: Throwable) {
             Log.w(TAG, "applySettings ignored before native init", t)
+        }
+    }
+
+    fun setFastForward(multiplier: Int) {
+        if (!libraryLoaded) return
+        try {
+            nativeSetFastForward(multiplier)
+        } catch (_: Throwable) {
         }
     }
 

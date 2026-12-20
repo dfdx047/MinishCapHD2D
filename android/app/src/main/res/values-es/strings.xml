@@ -112,6 +112,8 @@
     <string name="slider_focus_band">Banda de Enfoque Nítido</string>
     <string name="slider_shadow_strength">Fuerza de Sombras</string>
     <string name="slider_shadow_softness">Suavidad de Sombras (PCF)</string>
+    <string name="slider_sun_azimuth">Ángulo del Sol (Dirección de Sombra)</string>
+    <string name="slider_sun_elevation">Altura del Sol (Largo de Sombra)</string>
     <string name="slider_mirage_height">Altura del Relieve 3D</string>
     <string name="slider_contact_ao">Oclusión de Contacto (AO)</string>
     <string name="slider_sun_bloom">Brillo Solar (Bloom)</string>
@@ -147,6 +149,28 @@
     <string name="button_layout_label">Distribución de Botones</string>
     <string name="layout_nintendo">Nintendo (B / A)</string>
     <string name="layout_xbox">Xbox (A / B)</string>
+    <string name="action_edit_layout">Editar Posición de Botones en Pantalla</string>
+    <string name="action_reset_touch_positions">Restaurar Posición de Botones</string>
+    <string name="layout_editor_hint">Arrastra los controles por la pantalla</string>
+    <string name="layout_editor_reset">Restaurar</string>
+    <string name="layout_editor_done">Guardar</string>
+    <string name="sec_fast_forward_shortcuts">Acelerar Tiempo y Atajos en Pantalla</string>
+    <string name="ff_speed_label">Velocidad de Aceleración</string>
+    <string name="ff_speed_2x">2× Rápido</string>
+    <string name="ff_speed_3x">3× Turbo</string>
+    <string name="ff_mode_label">Modo del Botón</string>
+    <string name="ff_mode_toggle">Alternar</string>
+    <string name="ff_mode_hold">Mantener</string>
+    <string name="toggle_touch_ff">Botón Acelerar Tiempo en Pantalla</string>
+    <string name="toggle_touch_quick_states">Botones Guardado / Carga Rápida</string>
+    <string name="quick_slot_label">Ranura Activa de Guardado Rápido</string>
+    <string name="sec_gamepad_hotkeys">Mapeo de Atajos del Mando</string>
+    <string name="hotkey_opt_off">Desactivado</string>
+    <string name="hotkey_fast_forward">Acelerar Tiempo (2× / 3×)</string>
+    <string name="hotkey_quick_save">Guardado Rápido</string>
+    <string name="hotkey_quick_load">Carga Rápida</string>
+    <string name="hotkey_overlay">Abrir Estudio HD-2D en Vivo</string>
+    <string name="hotkey_toggle_hd2d">Alternar Original ↔ HD-2D</string>
 
     <!-- Actions & Overlay -->
     <string name="action_reset_defaults">Restaurar Calibración de Lanzamiento</string>
@@ -163,6 +187,8 @@
     <string name="toast_state_saved">Guardado en Ranura %1$d</string>
     <string name="toast_state_loaded">Cargada Ranura %1$d</string>
     <string name="toast_defaults_restored">Calibración de lanzamiento restaurada</string>
+    <string name="toast_layout_saved">Posiciones de botones guardadas</string>
+    <string name="toast_hd2d_toggled">Modo gráfico alternado</string>
     <string name="gamepad_connected_badge">Mando Conectado</string>
 
     <!-- Touch Control Labels & Minish Cap Hints -->

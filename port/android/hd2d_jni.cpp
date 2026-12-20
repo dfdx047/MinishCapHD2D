@@ -17,6 +17,7 @@ extern "C" {
 
 #include <android/log.h>
 #include <jni.h>
+#include <SDL3/SDL.h>
 
 #include <atomic>
 #include <cmath>
@@ -67,6 +68,48 @@ std::atomic<bool> sExitRequested{ false };
 std::atomic<bool> sGamepadActive{ false };
 std::atomic<bool> sInMenu{ true };
 std::atomic<int> sOverlayChordSeq{ 0 };
+std::atomic<int> sTouchFastForwardMul{ 1 };
+std::atomic<int> sPadFastForwardMul{ 1 };
+std::atomic<int> sHotkeyToastSeq{ 0 };
+std::atomic<int> sHotkeyToastCode{ 0 }; /* 1=saved, 2=loaded, 3=hd2d_toggled */
+
+/* Customizable physical gamepad hotkey bindings (pushed from Compose Controls tab).
+ * Button IDs: 0=None, 1=R2, 2=L2, 3=R3, 4=L3, 5=X, 6=Y, 7=Select+R1, 8=Select+L1, 9=L3+R3. */
+struct HotkeyBindings {
+    std::mutex mu;
+    int ffButton = 1;           /* R2 */
+    int ffMultiplier = 2;       /* 2x or 3x */
+    bool ffHoldMode = false;    /* false = toggle, true = hold */
+    int saveButton = 7;         /* Select + R1 */
+    int loadButton = 8;         /* Select + L1 */
+    int overlayButton = 9;      /* L3 + R3 */
+    int toggleHd2dButton = 2;   /* L2 */
+    int activeSlot = 1;         /* 1..3 */
+};
+HotkeyBindings sHotkeys;
+
+struct PadHeldState {
+    bool l2 = false, r2 = false;
+    bool l3 = false, r3 = false;
+    bool x = false, y = false;
+    bool sel = false, l1 = false, r1 = false;
+};
+PadHeldState sPadHeld;
+
+bool EvalHotkeyActive(int binding, const PadHeldState& st) {
+    switch (binding) {
+        case 1: return st.r2;
+        case 2: return st.l2;
+        case 3: return st.r3;
+        case 4: return st.l3;
+        case 5: return st.x;
+        case 6: return st.y;
+        case 7: return st.sel && st.r1;
+        case 8: return st.sel && st.l1;
+        case 9: return st.l3 && st.r3;
+        default: return false;
+    }
+}
 
 /* Live telemetry snapshot (written on render thread, read from Compose UI). */
 struct TelemetrySnapshot {
@@ -221,6 +264,87 @@ extern "C" void Port_Android_SetInMenu(bool in_menu) {
     sInMenu.store(in_menu, std::memory_order_relaxed);
 }
 
+extern "C" int Port_Android_GetFastForwardMultiplier(void) {
+    const int t = sTouchFastForwardMul.load(std::memory_order_relaxed);
+    const int p = sPadFastForwardMul.load(std::memory_order_relaxed);
+    return (t > p) ? t : p;
+}
+
+extern "C" void Port_Android_HandleGamepadEvent(const union SDL_Event* ev) {
+    if (!ev) return;
+    const PadHeldState prev = sPadHeld;
+
+    if (ev->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || ev->type == SDL_EVENT_GAMEPAD_BUTTON_UP) {
+        const bool down = (ev->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
+        switch (ev->gbutton.button) {
+            case SDL_GAMEPAD_BUTTON_LEFT_STICK:     sPadHeld.l3 = down; break;
+            case SDL_GAMEPAD_BUTTON_RIGHT_STICK:    sPadHeld.r3 = down; break;
+            case SDL_GAMEPAD_BUTTON_WEST:           sPadHeld.x = down; break;
+            case SDL_GAMEPAD_BUTTON_NORTH:          sPadHeld.y = down; break;
+            case SDL_GAMEPAD_BUTTON_BACK:           sPadHeld.sel = down; break;
+            case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:  sPadHeld.l1 = down; break;
+            case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: sPadHeld.r1 = down; break;
+            default: break;
+        }
+    } else if (ev->type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+        const bool trig = (ev->gaxis.value > 16000);
+        if (ev->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER) {
+            sPadHeld.l2 = trig;
+        } else if (ev->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
+            sPadHeld.r2 = trig;
+        } else {
+            return;
+        }
+    } else {
+        return;
+    }
+
+    int ffBtn, ffMul, saveBtn, loadBtn, ovlBtn, hd2dBtn, slot;
+    bool ffHold;
+    {
+        std::lock_guard<std::mutex> lk(sHotkeys.mu);
+        ffBtn = sHotkeys.ffButton;
+        ffMul = sHotkeys.ffMultiplier;
+        ffHold = sHotkeys.ffHoldMode;
+        saveBtn = sHotkeys.saveButton;
+        loadBtn = sHotkeys.loadButton;
+        ovlBtn = sHotkeys.overlayButton;
+        hd2dBtn = sHotkeys.toggleHd2dButton;
+        slot = sHotkeys.activeSlot;
+    }
+
+    const bool ffNow = EvalHotkeyActive(ffBtn, sPadHeld);
+    const bool ffWas = EvalHotkeyActive(ffBtn, prev);
+    if (ffHold) {
+        sPadFastForwardMul.store(ffNow ? ffMul : 1, std::memory_order_relaxed);
+    } else if (ffNow && !ffWas) {
+        const int cur = sPadFastForwardMul.load(std::memory_order_relaxed);
+        sPadFastForwardMul.store((cur > 1) ? 1 : ffMul, std::memory_order_relaxed);
+    }
+
+    if (EvalHotkeyActive(saveBtn, sPadHeld) && !EvalHotkeyActive(saveBtn, prev)) {
+        std::lock_guard<std::mutex> lk(sMail.mu);
+        sMail.pendingSaveSlot = slot;
+        sHotkeyToastCode.store(1, std::memory_order_relaxed);
+        sHotkeyToastSeq.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (EvalHotkeyActive(loadBtn, sPadHeld) && !EvalHotkeyActive(loadBtn, prev)) {
+        std::lock_guard<std::mutex> lk(sMail.mu);
+        sMail.pendingLoadSlot = slot;
+        sHotkeyToastCode.store(2, std::memory_order_relaxed);
+        sHotkeyToastSeq.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (EvalHotkeyActive(ovlBtn, sPadHeld) && !EvalHotkeyActive(ovlBtn, prev)) {
+        Port_Android_NotifyOverlayToggleChord();
+    }
+    if (EvalHotkeyActive(hd2dBtn, sPadHeld) && !EvalHotkeyActive(hd2dBtn, prev)) {
+        extern void Port_HD2D_Toggle(void);
+        Port_HD2D_Toggle();
+        sHotkeyToastCode.store(3, std::memory_order_relaxed);
+        sHotkeyToastSeq.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
 extern "C" const char* Port_Android_GetDataDir(void) {
     std::lock_guard<std::mutex> lk(sMail.mu);
     return sMail.dataDir.empty() ? nullptr : sMail.dataDir.c_str();
@@ -262,7 +386,8 @@ JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeApplyAllSettings(
     jboolean splitEnabled, jfloat splitDivider,
     jfloat cameraPitch, jfloat cameraFov,
     jboolean tiltShiftEnabled, jfloat tiltShiftStrength, jfloat focusBandWidth,
-    jfloat shadowStrength, jfloat shadowSoftness, jfloat mirageHeightScale, jfloat contactAoStrength,
+    jfloat shadowStrength, jfloat shadowSoftness, jfloat sunAzimuthDeg, jfloat sunElevationDeg,
+    jfloat mirageHeightScale, jfloat contactAoStrength,
     jfloat sunBloomIntensity, jfloat daylightGradingStrength, jfloat ambientIntensity, jfloat dynamicLightIntensity,
     jfloat cloudShadowStrength, jfloat cloudDriftSpeed, jfloat sunRaysIntensity, jfloat lowFogIntensity,
     jboolean waterEffectEnabled, jboolean particlesEnabled, jfloat microTextureStrength, jfloat normalStrength,
@@ -288,6 +413,8 @@ JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeApplyAllSettings(
     c.diorama_shadow_strength = shadowStrength;
     c.shadow_strength = shadowStrength;
     c.diorama_shadow_softness = shadowSoftness;
+    c.diorama_sun_azimuth = sunAzimuthDeg;
+    c.diorama_sun_elevation = sunElevationDeg;
     c.diorama_height_scale = mirageHeightScale;
     c.contact_ao_strength = contactAoStrength;
 
@@ -365,6 +492,29 @@ JNIEXPORT jboolean JNICALL Java_dev_picori_tmc_NativeBridge_nativeIsPhysicalGame
     return sGamepadActive.load(std::memory_order_relaxed) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeSetFastForward(JNIEnv*, jclass, jint multiplier) {
+    const int clamped = (multiplier >= 3) ? 3 : (multiplier == 2 ? 2 : 1);
+    sTouchFastForwardMul.store(clamped, std::memory_order_relaxed);
+    if (clamped == 1) {
+        sPadFastForwardMul.store(1, std::memory_order_relaxed);
+    }
+}
+
+JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeSetHotkeyBindings(
+    JNIEnv*, jclass,
+    jint ffButton, jint ffMultiplier, jboolean ffHoldMode,
+    jint saveButton, jint loadButton, jint overlayButton, jint toggleHd2dButton, jint activeSlot) {
+    std::lock_guard<std::mutex> lk(sHotkeys.mu);
+    sHotkeys.ffButton = (int)ffButton;
+    sHotkeys.ffMultiplier = (ffMultiplier >= 3) ? 3 : 2;
+    sHotkeys.ffHoldMode = (ffHoldMode == JNI_TRUE);
+    sHotkeys.saveButton = (int)saveButton;
+    sHotkeys.loadButton = (int)loadButton;
+    sHotkeys.overlayButton = (int)overlayButton;
+    sHotkeys.toggleHd2dButton = (int)toggleHd2dButton;
+    sHotkeys.activeSlot = (activeSlot >= 1 && activeSlot <= 3) ? (int)activeSlot : 1;
+}
+
 JNIEXPORT jint JNICALL Java_dev_picori_tmc_NativeBridge_nativeGetOverlayChordSeq(JNIEnv*, jclass) {
     return (jint)sOverlayChordSeq.load(std::memory_order_relaxed);
 }
@@ -384,11 +534,15 @@ JNIEXPORT jstring JNICALL Java_dev_picori_tmc_NativeBridge_nativeGetTelemetryJso
     }
     const bool pad = sGamepadActive.load(std::memory_order_relaxed);
     const bool inMenu = sInMenu.load(std::memory_order_relaxed);
+    const int ffSpeed = Port_Android_GetFastForwardMultiplier();
+    const int toastSeq = sHotkeyToastSeq.load(std::memory_order_relaxed);
+    const int toastCode = sHotkeyToastCode.load(std::memory_order_relaxed);
     char buf[512];
     std::snprintf(buf, sizeof(buf),
                   "{\"fps\":%.1f,\"frametimeMs\":%.2f,\"biome\":%d,\"renderMode\":%d,\"gpu\":\"%s\",\"hdr\":\"%s\","
-                  "\"gamepad\":%s,\"inMenu\":%s}",
-                  fps, ft, biome, mode, gpu.c_str(), hdr.c_str(), pad ? "true" : "false", inMenu ? "true" : "false");
+                  "\"gamepad\":%s,\"inMenu\":%s,\"ffSpeed\":%d,\"toastSeq\":%d,\"toastCode\":%d}",
+                  fps, ft, biome, mode, gpu.c_str(), hdr.c_str(), pad ? "true" : "false", inMenu ? "true" : "false",
+                  ffSpeed, toastSeq, toastCode);
     return env->NewStringUTF(buf);
 }
 

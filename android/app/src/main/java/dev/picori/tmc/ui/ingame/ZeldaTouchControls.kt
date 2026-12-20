@@ -11,9 +11,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,9 +24,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,14 +52,17 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.picori.tmc.NativeBridge
 import dev.picori.tmc.R
@@ -61,6 +71,7 @@ import dev.picori.tmc.ui.theme.ZeldaColors
 import dev.picori.tmc.ui.theme.safeAlpha
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 private enum class MinishGlyph {
     SWORD_SLASH,
@@ -73,7 +84,10 @@ private enum class MinishGlyph {
     BACK_ARROW,
     TAB_PREV,
     TAB_NEXT,
-    MENU_CLOSE
+    MENU_CLOSE,
+    FAST_FORWARD,
+    QUICK_SAVE,
+    QUICK_LOAD
 }
 
 /**
@@ -82,17 +96,28 @@ private enum class MinishGlyph {
  *
  * - ZERO text labels under buttons: crisp game-styled custom vector icons inside Liquid Glass orbs.
  * - ZERO bulky top L/R shoulder bars: Roll (R) and Kinstone (L) sit ergonomics-first in the thumb arc!
- * - Automatically morphs between **Gameplay** (Sword Slash, Item, Roll Dash, Kinstone) and
- *   **Compact Menu** (Confirm ✓, Back ↩, Tab ‹ / ›, Close Menu ×) based on live engine state `inMenu`.
+ * - Automatically morphs between **Gameplay** and **Compact Menu** based on `inMenu`.
+ * - Supports **Live On-Screen Drag Repositioning** (`editLayoutMode == true`) right over the game,
+ *   plus Liquid Glass **Fast-Forward (2x/3x)** and optional **Quick Save / Load** shortcut orbs!
  */
 @Composable
 fun ZeldaTouchControls(
     settings: Hd2dSettings,
     inMenu: Boolean,
+    ffActiveSpeed: Int,
+    editLayoutMode: Boolean,
     onMaskChanged: (Int) -> Unit,
+    onSetFastForward: (Int) -> Unit,
+    onQuickSave: () -> Unit,
+    onQuickLoad: () -> Unit,
+    onUpdateLayout: (Hd2dSettings) -> Unit,
+    onFinishEditLayout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val density = LocalDensity.current
+    val currentSettings by rememberUpdatedState(settings)
+
     var dpadMask by remember { mutableIntStateOf(0) }
     var btnAMask by remember { mutableIntStateOf(0) }
     var btnBMask by remember { mutableIntStateOf(0) }
@@ -102,6 +127,10 @@ fun ZeldaTouchControls(
     var btnSelectMask by remember { mutableIntStateOf(0) }
 
     fun publishMask() {
+        if (editLayoutMode) {
+            onMaskChanged(0)
+            return
+        }
         val total = dpadMask or btnAMask or btnBMask or btnLMask or btnRMask or btnStartMask or btnSelectMask
         onMaskChanged(total)
     }
@@ -117,10 +146,10 @@ fun ZeldaTouchControls(
     }
 
     val scale = settings.touchScale.coerceIn(0.75f, 1.35f)
-    val opacity = settings.touchOpacity.coerceIn(0.25f, 1.0f)
+    val opacity = if (editLayoutMode) 0.96f else settings.touchOpacity.coerceIn(0.25f, 1.0f)
     val glassGlow = settings.touchGlassGlow.coerceIn(0.20f, 1.40f)
     val bottomOffset = settings.touchBottomOffsetDp.coerceIn(4f, 48f).dp
-    val dpadSize = ((if (inMenu) 124f else 146f) * scale).dp
+    val dpadSize = ((if (inMenu && !editLayoutMode) 124f else 146f) * scale).dp
     val isXbox = settings.buttonLayout == Hd2dSettings.LAYOUT_XBOX
 
     Box(
@@ -130,129 +159,432 @@ fun ZeldaTouchControls(
             .padding(horizontal = 16.dp, vertical = 10.dp)
             .alpha(opacity)
     ) {
-        // Top-Right Compact Utility Pair: Ezlo (SELECT) + Menu/Close (START)
-        // Small unobtrusive mobile buttons that never cover gameplay or menu cards.
-        Row(
+        // Live Layout Editor Floating Banner (when dragging controls in real time)
+        if (editLayoutMode) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 6.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = ZeldaColors.SurfaceElevated.safeAlpha(0.94f),
+                border = BorderStroke(1.2.dp, ZeldaColors.PicoriGoldBright)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.layout_editor_hint),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ZeldaColors.PicoriGoldBright
+                    )
+                    OutlinedButton(
+                        onClick = { onUpdateLayout(currentSettings.resetTouchPositions()) },
+                        modifier = Modifier.defaultMinSize(minHeight = 40.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, ZeldaColors.PicoriGold.safeAlpha(0.65f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ZeldaColors.PicoriGoldBright)
+                    ) {
+                        Text(stringResource(R.string.layout_editor_reset))
+                    }
+                    Button(
+                        onClick = onFinishEditLayout,
+                        modifier = Modifier.defaultMinSize(minHeight = 40.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ZeldaColors.HyruleEmerald,
+                            contentColor = ZeldaColors.ForestDeep
+                        )
+                    ) {
+                        Text(stringResource(R.string.layout_editor_done))
+                    }
+                }
+            }
+        }
+
+        // Top-Right Compact Utility Pair: Ezlo (SELECT) + Menu/Close (START) — Draggable!
+        DraggableControlGroup(
+            enabled = editLayoutMode,
+            offsetX = settings.menuOffsetX,
+            offsetY = settings.menuOffsetY,
+            density = density,
+            onDrag = { dx, dy ->
+                val s = currentSettings
+                onUpdateLayout(
+                    s.copy(
+                        menuOffsetX = (s.menuOffsetX + dx).coerceIn(-300f, 120f),
+                        menuOffsetY = (s.menuOffsetY + dy).coerceIn(-40f, 260f)
+                    )
+                )
+            },
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 6.dp, end = 48.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(top = 6.dp, end = 48.dp)
         ) {
-            LiquidGlassIconOrb(
-                glyph = MinishGlyph.EZLO_CAP,
-                size = (42f * scale).coerceIn(38f, 52f).dp,
-                pressed = btnSelectMask != 0,
-                accent = ZeldaColors.HyruleEmerald,
-                glassGlow = glassGlow,
-                onPressChange = { down ->
-                    if (down && btnSelectMask == 0) hapticTap()
-                    btnSelectMask = if (down) NativeBridge.GBA_MASK_SELECT else 0
-                    publishMask()
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LiquidGlassIconOrb(
+                    glyph = MinishGlyph.EZLO_CAP,
+                    size = (42f * scale).coerceIn(38f, 52f).dp,
+                    pressed = btnSelectMask != 0,
+                    accent = ZeldaColors.HyruleEmerald,
+                    glassGlow = glassGlow,
+                    interactive = !editLayoutMode,
+                    onPressChange = { down ->
+                        if (down && btnSelectMask == 0) hapticTap()
+                        btnSelectMask = if (down) NativeBridge.GBA_MASK_SELECT else 0
+                        publishMask()
+                    }
+                )
+                LiquidGlassIconOrb(
+                    glyph = if (inMenu && !editLayoutMode) MinishGlyph.MENU_CLOSE else MinishGlyph.MENU_PAUSE,
+                    size = (44f * scale).coerceIn(40f, 54f).dp,
+                    pressed = btnStartMask != 0,
+                    accent = if (inMenu) ZeldaColors.PicoriGoldBright else ZeldaColors.TextPrimary,
+                    glassGlow = glassGlow,
+                    interactive = !editLayoutMode,
+                    onPressChange = { down ->
+                        if (down && btnStartMask == 0) hapticTap()
+                        btnStartMask = if (down) NativeBridge.GBA_MASK_START else 0
+                        publishMask()
+                    }
+                )
+            }
+        }
+
+        // Top-Left / Center-Top Liquid Glass Quick Shortcuts Cluster (Fast-Forward 2x/3x + Optional Save/Load)
+        if (settings.showTouchFastForward || settings.showTouchQuickSaveLoad || editLayoutMode) {
+            DraggableControlGroup(
+                enabled = editLayoutMode,
+                offsetX = settings.shortcutsOffsetX,
+                offsetY = settings.shortcutsOffsetY,
+                density = density,
+                onDrag = { dx, dy ->
+                    val s = currentSettings
+                    onUpdateLayout(
+                        s.copy(
+                            shortcutsOffsetX = (s.shortcutsOffsetX + dx).coerceIn(-260f, 260f),
+                            shortcutsOffsetY = (s.shortcutsOffsetY + dy).coerceIn(-220f, 220f)
+                        )
+                    )
+                },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 38.dp, start = 4.dp)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (settings.showTouchFastForward || editLayoutMode) {
+                        val ffOn = ffActiveSpeed > 1
+                        val targetMul = settings.fastForwardMultiplier.coerceIn(2, 3)
+                        LiquidGlassShortcutPill(
+                            text = "» ${targetMul}x",
+                            active = ffOn,
+                            accent = ZeldaColors.PicoriGoldBright,
+                            glassGlow = glassGlow,
+                            interactive = !editLayoutMode,
+                            holdMode = settings.fastForwardHoldMode,
+                            onPressChange = { down ->
+                                if (settings.fastForwardHoldMode) {
+                                    if (down) hapticTap()
+                                    onSetFastForward(if (down) targetMul else 1)
+                                } else if (down) {
+                                    hapticTap()
+                                    onSetFastForward(if (ffActiveSpeed > 1) 1 else targetMul)
+                                }
+                            }
+                        )
+                    }
+                    if (settings.showTouchQuickSaveLoad || editLayoutMode) {
+                        LiquidGlassIconOrb(
+                            glyph = MinishGlyph.QUICK_SAVE,
+                            size = (40f * scale).coerceIn(36f, 48f).dp,
+                            pressed = false,
+                            accent = ZeldaColors.HyruleEmerald,
+                            glassGlow = glassGlow,
+                            interactive = !editLayoutMode,
+                            onPressChange = { down ->
+                                if (down) {
+                                    hapticTap()
+                                    onQuickSave()
+                                }
+                            }
+                        )
+                        LiquidGlassIconOrb(
+                            glyph = MinishGlyph.QUICK_LOAD,
+                            size = (40f * scale).coerceIn(36f, 48f).dp,
+                            pressed = false,
+                            accent = ZeldaColors.PicoriGoldBright,
+                            glassGlow = glassGlow,
+                            interactive = !editLayoutMode,
+                            onPressChange = { down ->
+                                if (down) {
+                                    hapticTap()
+                                    onQuickLoad()
+                                }
+                            }
+                        )
+                    }
                 }
-            )
-            LiquidGlassIconOrb(
-                glyph = if (inMenu) MinishGlyph.MENU_CLOSE else MinishGlyph.MENU_PAUSE,
-                size = (44f * scale).coerceIn(40f, 54f).dp,
-                pressed = btnStartMask != 0,
-                accent = if (inMenu) ZeldaColors.PicoriGoldBright else ZeldaColors.TextPrimary,
+            }
+        }
+
+        // Bottom-Left: Liquid Glass 8-way D-Pad — Draggable!
+        DraggableControlGroup(
+            enabled = editLayoutMode,
+            offsetX = settings.dpadOffsetX,
+            offsetY = settings.dpadOffsetY,
+            density = density,
+            onDrag = { dx, dy ->
+                val s = currentSettings
+                onUpdateLayout(
+                    s.copy(
+                        dpadOffsetX = (s.dpadOffsetX + dx).coerceIn(-220f, 260f),
+                        dpadOffsetY = (s.dpadOffsetY + dy).coerceIn(-220f, 120f)
+                    )
+                )
+            },
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(bottom = bottomOffset, start = 4.dp)
+        ) {
+            LiquidGlassDpad(
+                size = dpadSize,
+                activeMask = dpadMask,
                 glassGlow = glassGlow,
-                onPressChange = { down ->
-                    if (down && btnStartMask == 0) hapticTap()
-                    btnStartMask = if (down) NativeBridge.GBA_MASK_START else 0
-                    publishMask()
+                interactive = !editLayoutMode,
+                onMaskChange = { nextMask ->
+                    if (nextMask != dpadMask) {
+                        if (nextMask != 0 && dpadMask == 0) hapticTap()
+                        dpadMask = nextMask
+                        publishMask()
+                    }
                 }
             )
         }
 
-        // Bottom-Left: Liquid Glass 8-way D-Pad (compact in menus, full ergonomic size in gameplay)
-        LiquidGlassDpad(
-            size = dpadSize,
-            activeMask = dpadMask,
-            glassGlow = glassGlow,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(bottom = bottomOffset, start = 4.dp),
-            onMaskChange = { nextMask ->
-                if (nextMask != dpadMask) {
-                    if (nextMask != 0 && dpadMask == 0) hapticTap()
-                    dpadMask = nextMask
-                    publishMask()
-                }
-            }
-        )
-
-        // Bottom-Right: Context-Aware Action Cluster (smoothly crossfades Gameplay <-> Compact Menu)
-        AnimatedContent(
-            targetState = inMenu,
-            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
-            label = "touchContextMorph",
+        // Bottom-Right: Context-Aware Action Cluster — Draggable!
+        DraggableControlGroup(
+            enabled = editLayoutMode,
+            offsetX = settings.actionOffsetX,
+            offsetY = settings.actionOffsetY,
+            density = density,
+            onDrag = { dx, dy ->
+                val s = currentSettings
+                onUpdateLayout(
+                    s.copy(
+                        actionOffsetX = (s.actionOffsetX + dx).coerceIn(-260f, 220f),
+                        actionOffsetY = (s.actionOffsetY + dy).coerceIn(-220f, 120f)
+                    )
+                )
+            },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(bottom = bottomOffset, end = 6.dp)
-        ) { menuMode ->
-            if (!menuMode) {
-                GameplayActionCluster(
-                    scale = scale,
-                    glassGlow = glassGlow,
-                    isXbox = isXbox,
-                    aPressed = btnAMask != 0,
-                    bPressed = btnBMask != 0,
-                    rPressed = btnRMask != 0,
-                    lPressed = btnLMask != 0,
-                    onA = { down ->
-                        if (down && btnAMask == 0) hapticTap()
-                        btnAMask = if (down) NativeBridge.GBA_MASK_A else 0
-                        publishMask()
-                    },
-                    onB = { down ->
-                        if (down && btnBMask == 0) hapticTap()
-                        btnBMask = if (down) NativeBridge.GBA_MASK_B else 0
-                        publishMask()
-                    },
-                    onR = { down ->
-                        if (down && btnRMask == 0) hapticTap()
-                        btnRMask = if (down) NativeBridge.GBA_MASK_R else 0
-                        publishMask()
-                    },
-                    onL = { down ->
-                        if (down && btnLMask == 0) hapticTap()
-                        btnLMask = if (down) NativeBridge.GBA_MASK_L else 0
-                        publishMask()
-                    }
-                )
-            } else {
-                CompactMenuActionCluster(
-                    scale = scale,
-                    glassGlow = glassGlow,
-                    isXbox = isXbox,
-                    aPressed = btnAMask != 0,
-                    bPressed = btnBMask != 0,
-                    lPressed = btnLMask != 0,
-                    rPressed = btnRMask != 0,
-                    onA = { down ->
-                        if (down && btnAMask == 0) hapticTap()
-                        btnAMask = if (down) NativeBridge.GBA_MASK_A else 0
-                        publishMask()
-                    },
-                    onB = { down ->
-                        if (down && btnBMask == 0) hapticTap()
-                        btnBMask = if (down) NativeBridge.GBA_MASK_B else 0
-                        publishMask()
-                    },
-                    onL = { down ->
-                        if (down && btnLMask == 0) hapticTap()
-                        btnLMask = if (down) NativeBridge.GBA_MASK_L else 0
-                        publishMask()
-                    },
-                    onR = { down ->
-                        if (down && btnRMask == 0) hapticTap()
-                        btnRMask = if (down) NativeBridge.GBA_MASK_R else 0
-                        publishMask()
-                    }
-                )
+        ) {
+            AnimatedContent(
+                targetState = inMenu && !editLayoutMode,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(150)) },
+                label = "touchContextMorph"
+            ) { menuMode ->
+                if (!menuMode) {
+                    GameplayActionCluster(
+                        scale = scale,
+                        glassGlow = glassGlow,
+                        isXbox = isXbox,
+                        interactive = !editLayoutMode,
+                        aPressed = btnAMask != 0,
+                        bPressed = btnBMask != 0,
+                        rPressed = btnRMask != 0,
+                        lPressed = btnLMask != 0,
+                        onA = { down ->
+                            if (down && btnAMask == 0) hapticTap()
+                            btnAMask = if (down) NativeBridge.GBA_MASK_A else 0
+                            publishMask()
+                        },
+                        onB = { down ->
+                            if (down && btnBMask == 0) hapticTap()
+                            btnBMask = if (down) NativeBridge.GBA_MASK_B else 0
+                            publishMask()
+                        },
+                        onR = { down ->
+                            if (down && btnRMask == 0) hapticTap()
+                            btnRMask = if (down) NativeBridge.GBA_MASK_R else 0
+                            publishMask()
+                        },
+                        onL = { down ->
+                            if (down && btnLMask == 0) hapticTap()
+                            btnLMask = if (down) NativeBridge.GBA_MASK_L else 0
+                            publishMask()
+                        }
+                    )
+                } else {
+                    CompactMenuActionCluster(
+                        scale = scale,
+                        glassGlow = glassGlow,
+                        isXbox = isXbox,
+                        interactive = !editLayoutMode,
+                        aPressed = btnAMask != 0,
+                        bPressed = btnBMask != 0,
+                        lPressed = btnLMask != 0,
+                        rPressed = btnRMask != 0,
+                        onA = { down ->
+                            if (down && btnAMask == 0) hapticTap()
+                            btnAMask = if (down) NativeBridge.GBA_MASK_A else 0
+                            publishMask()
+                        },
+                        onB = { down ->
+                            if (down && btnBMask == 0) hapticTap()
+                            btnBMask = if (down) NativeBridge.GBA_MASK_B else 0
+                            publishMask()
+                        },
+                        onL = { down ->
+                            if (down && btnLMask == 0) hapticTap()
+                            btnLMask = if (down) NativeBridge.GBA_MASK_L else 0
+                            publishMask()
+                        },
+                        onR = { down ->
+                            if (down && btnRMask == 0) hapticTap()
+                            btnRMask = if (down) NativeBridge.GBA_MASK_R else 0
+                            publishMask()
+                        }
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun DraggableControlGroup(
+    enabled: Boolean,
+    offsetX: Float,
+    offsetY: Float,
+    density: androidx.compose.ui.unit.Density,
+    onDrag: (dxDp: Float, dyDp: Float) -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val dash = remember { PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f) }
+    val dragMod = if (enabled) {
+        Modifier
+            .drawBehind {
+                drawRoundRect(
+                    color = ZeldaColors.PicoriGoldBright.safeAlpha(0.14f),
+                    cornerRadius = CornerRadius(18.dp.toPx())
+                )
+                drawRoundRect(
+                    color = ZeldaColors.PicoriGoldBright.safeAlpha(0.85f),
+                    cornerRadius = CornerRadius(18.dp.toPx()),
+                    style = Stroke(width = 2.dp.toPx(), pathEffect = dash)
+                )
+            }
+            .pointerInput(enabled) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    with(density) {
+                        onDrag(dragAmount.x.toDp().value, dragAmount.y.toDp().value)
+                    }
+                }
+            }
+            .padding(6.dp)
+    } else {
+        Modifier
+    }
+
+    Box(
+        modifier = modifier
+            .offset {
+                with(density) {
+                    IntOffset(offsetX.dp.toPx().roundToInt(), offsetY.dp.toPx().roundToInt())
+                }
+            }
+            .then(dragMod)
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun LiquidGlassShortcutPill(
+    text: String,
+    active: Boolean,
+    accent: Color,
+    glassGlow: Float,
+    interactive: Boolean,
+    holdMode: Boolean,
+    onPressChange: (Boolean) -> Unit
+) {
+    val g = glassGlow.coerceIn(0.20f, 1.40f)
+    val shape = RoundedCornerShape(50)
+    val touchMod = if (interactive) {
+        Modifier.pointerInput(holdMode) {
+            awaitEachGesture {
+                var wasDown = false
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val anyDown = ev.changes.any { it.pressed }
+                    ev.changes.forEach { it.consume() }
+                    if (anyDown != wasDown) {
+                        wasDown = anyDown
+                        onPressChange(anyDown)
+                    }
+                    if (!anyDown) break
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
+
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minWidth = 64.dp, minHeight = 40.dp)
+            .clip(shape)
+            .drawBehind {
+                val r = CornerRadius(this.size.height * 0.5f, this.size.height * 0.5f)
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            if (active) accent.safeAlpha(0.54f) else Color(0xFF17382B).safeAlpha(0.62f),
+                            if (active) ZeldaColors.HyruleEmerald.safeAlpha(0.42f) else Color(0xFF071610).safeAlpha(0.76f)
+                        )
+                    ),
+                    cornerRadius = r
+                )
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color.White.safeAlpha((0.30f * g).coerceIn(0f, 0.50f)), Color.Transparent),
+                        startY = 0f,
+                        endY = this.size.height * 0.50f
+                    ),
+                    cornerRadius = r
+                )
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.safeAlpha((0.55f * g).coerceIn(0f, 0.85f)),
+                            accent.safeAlpha(if (active) 0.98f else (0.60f * g).coerceIn(0f, 0.85f))
+                        )
+                    ),
+                    cornerRadius = r,
+                    style = Stroke(width = if (active) 2.4f else 1.5f)
+                )
+            }
+            .then(touchMod)
+            .padding(horizontal = 13.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (active) Color.White else accent
+        )
     }
 }
 
@@ -268,6 +600,7 @@ private fun GameplayActionCluster(
     scale: Float,
     glassGlow: Float,
     isXbox: Boolean,
+    interactive: Boolean = true,
     aPressed: Boolean,
     bPressed: Boolean,
     rPressed: Boolean,
@@ -292,6 +625,7 @@ private fun GameplayActionCluster(
             pressed = lPressed,
             accent = Color(0xFFF3C969),
             glassGlow = glassGlow,
+            interactive = interactive,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .offset(x = (-4f * scale).dp, y = (4f * scale).dp),
@@ -305,6 +639,7 @@ private fun GameplayActionCluster(
             pressed = rPressed,
             accent = Color(0xFF56E3D0),
             glassGlow = glassGlow,
+            interactive = interactive,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .offset(x = (28f * scale).dp, y = (16f * scale).dp),
@@ -319,6 +654,7 @@ private fun GameplayActionCluster(
             pressed = if (leftIsSword) aPressed else bPressed,
             accent = if (leftIsSword) ZeldaColors.HyruleEmerald else ZeldaColors.PicoriGoldBright,
             glassGlow = glassGlow,
+            interactive = interactive,
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .offset(x = (2f * scale).dp, y = (-6f * scale).dp),
@@ -330,6 +666,7 @@ private fun GameplayActionCluster(
             pressed = if (leftIsSword) bPressed else aPressed,
             accent = if (leftIsSword) ZeldaColors.PicoriGoldBright else ZeldaColors.HyruleEmerald,
             glassGlow = glassGlow,
+            interactive = interactive,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .offset(x = (-2f * scale).dp, y = (-2f * scale).dp),
@@ -338,15 +675,12 @@ private fun GameplayActionCluster(
     }
 }
 
-/**
- * Compact, unobtrusive mobile controls shown automatically inside Title, File Select,
- * and Pause/Inventory/Map menus so menus stay clean and readable.
- */
 @Composable
 private fun CompactMenuActionCluster(
     scale: Float,
     glassGlow: Float,
     isXbox: Boolean,
+    interactive: Boolean = true,
     aPressed: Boolean,
     bPressed: Boolean,
     lPressed: Boolean,
@@ -374,6 +708,7 @@ private fun CompactMenuActionCluster(
                 pressed = lPressed,
                 accent = ZeldaColors.TextPrimary,
                 glassGlow = glassGlow,
+                interactive = interactive,
                 onPressChange = onL
             )
             LiquidGlassIconOrb(
@@ -382,6 +717,7 @@ private fun CompactMenuActionCluster(
                 pressed = rPressed,
                 accent = ZeldaColors.TextPrimary,
                 glassGlow = glassGlow,
+                interactive = interactive,
                 onPressChange = onR
             )
         }
@@ -399,6 +735,7 @@ private fun CompactMenuActionCluster(
                 pressed = if (leftIsConfirm) aPressed else bPressed,
                 accent = if (leftIsConfirm) ZeldaColors.HyruleEmerald else Color(0xFFF3A76A),
                 glassGlow = glassGlow,
+                interactive = interactive,
                 onPressChange = if (leftIsConfirm) onA else onB
             )
             LiquidGlassIconOrb(
@@ -407,6 +744,7 @@ private fun CompactMenuActionCluster(
                 pressed = if (leftIsConfirm) bPressed else aPressed,
                 accent = if (leftIsConfirm) Color(0xFFF3A76A) else ZeldaColors.HyruleEmerald,
                 glassGlow = glassGlow,
+                interactive = interactive,
                 onPressChange = if (leftIsConfirm) onB else onA
             )
         }
@@ -849,6 +1187,47 @@ private fun DrawScope.drawMinishGlyph(
             }
             drawPath(chev, color = fg, style = Stroke(width = strokeW * 1.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
+
+        MinishGlyph.FAST_FORWARD -> {
+            val t1 = Path().apply {
+                moveTo(cx - r * 0.48f, cy - r * 0.38f)
+                lineTo(cx - r * 0.02f, cy)
+                lineTo(cx - r * 0.48f, cy + r * 0.38f)
+                close()
+            }
+            val t2 = Path().apply {
+                moveTo(cx + r * 0.04f, cy - r * 0.38f)
+                lineTo(cx + r * 0.50f, cy)
+                lineTo(cx + r * 0.04f, cy + r * 0.38f)
+                close()
+            }
+            drawPath(t1, color = fg)
+            drawPath(t2, color = fg)
+        }
+
+        MinishGlyph.QUICK_SAVE -> {
+            // Downward save arrow into tray
+            drawLine(fg, Offset(cx, cy - r * 0.46f), Offset(cx, cy + r * 0.22f), strokeWidth = strokeW, cap = StrokeCap.Round)
+            val head = Path().apply {
+                moveTo(cx - r * 0.30f, cy - r * 0.04f)
+                lineTo(cx, cy + r * 0.26f)
+                lineTo(cx + r * 0.30f, cy - r * 0.04f)
+            }
+            drawPath(head, color = fg, style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawLine(fg, Offset(cx - r * 0.42f, cy + r * 0.46f), Offset(cx + r * 0.42f, cy + r * 0.46f), strokeWidth = strokeW, cap = StrokeCap.Round)
+        }
+
+        MinishGlyph.QUICK_LOAD -> {
+            // Upward load arrow out of tray
+            drawLine(fg, Offset(cx, cy + r * 0.22f), Offset(cx, cy - r * 0.46f), strokeWidth = strokeW, cap = StrokeCap.Round)
+            val head = Path().apply {
+                moveTo(cx - r * 0.30f, cy - r * 0.16f)
+                lineTo(cx, cy - r * 0.46f)
+                lineTo(cx + r * 0.30f, cy - r * 0.16f)
+            }
+            drawPath(head, color = fg, style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawLine(fg, Offset(cx - r * 0.42f, cy + r * 0.46f), Offset(cx + r * 0.42f, cy + r * 0.46f), strokeWidth = strokeW, cap = StrokeCap.Round)
+        }
     }
 }
 
@@ -859,9 +1238,25 @@ private fun LiquidGlassIconOrb(
     pressed: Boolean,
     accent: Color,
     glassGlow: Float,
+    interactive: Boolean = true,
     modifier: Modifier = Modifier,
     onPressChange: (Boolean) -> Unit
 ) {
+    val inputMod = if (interactive) {
+        Modifier.pointerInput(glyph) {
+            awaitEachGesture {
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val anyDown = ev.changes.any { it.pressed }
+                    ev.changes.forEach { it.consume() }
+                    onPressChange(anyDown)
+                    if (!anyDown) break
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
     Box(
         modifier = modifier
             .size(size)
@@ -872,17 +1267,7 @@ private fun LiquidGlassIconOrb(
                 drawLiquidGlassOrb(c, r, accent, pressed, glassGlow)
                 drawMinishGlyph(glyph, c, r * 0.62f, accent, pressed)
             }
-            .pointerInput(glyph) {
-                awaitEachGesture {
-                    while (true) {
-                        val ev = awaitPointerEvent()
-                        val anyDown = ev.changes.any { it.pressed }
-                        ev.changes.forEach { it.consume() }
-                        onPressChange(anyDown)
-                        if (!anyDown) break
-                    }
-                }
-            }
+            .then(inputMod)
     )
 }
 
@@ -891,44 +1276,50 @@ private fun LiquidGlassDpad(
     size: Dp,
     activeMask: Int,
     glassGlow: Float,
+    interactive: Boolean = true,
     modifier: Modifier = Modifier,
     onMaskChange: (Int) -> Unit
 ) {
     val g = glassGlow.coerceIn(0.20f, 1.40f)
+    val dpadTouchMod = if (interactive) {
+        Modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val pressed = event.changes.firstOrNull { it.pressed }
+                    if (pressed == null) {
+                        onMaskChange(0)
+                        break
+                    }
+                    pressed.consume()
+                    val cx = this.size.width * 0.5f
+                    val cy = this.size.height * 0.5f
+                    val dx = pressed.position.x - cx
+                    val dy = pressed.position.y - cy
+                    val dist = hypot(dx, dy)
+                    val deadzone = this.size.width * 0.13f
+                    if (dist < deadzone) {
+                        onMaskChange(0)
+                    } else {
+                        val deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble()))
+                        var mask = 0
+                        if (deg in -67.5..67.5) mask = mask or NativeBridge.GBA_MASK_RIGHT
+                        if (deg >= 112.5 || deg <= -112.5) mask = mask or NativeBridge.GBA_MASK_LEFT
+                        if (deg in 22.5..157.5) mask = mask or NativeBridge.GBA_MASK_DOWN
+                        if (deg in -157.5..-22.5) mask = mask or NativeBridge.GBA_MASK_UP
+                        onMaskChange(mask)
+                    }
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
     Box(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val pressed = event.changes.firstOrNull { it.pressed }
-                        if (pressed == null) {
-                            onMaskChange(0)
-                            break
-                        }
-                        pressed.consume()
-                        val cx = this.size.width * 0.5f
-                        val cy = this.size.height * 0.5f
-                        val dx = pressed.position.x - cx
-                        val dy = pressed.position.y - cy
-                        val dist = hypot(dx, dy)
-                        val deadzone = this.size.width * 0.13f
-                        if (dist < deadzone) {
-                            onMaskChange(0)
-                        } else {
-                            val deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble()))
-                            var mask = 0
-                            if (deg in -67.5..67.5) mask = mask or NativeBridge.GBA_MASK_RIGHT
-                            if (deg >= 112.5 || deg <= -112.5) mask = mask or NativeBridge.GBA_MASK_LEFT
-                            if (deg in 22.5..157.5) mask = mask or NativeBridge.GBA_MASK_DOWN
-                            if (deg in -157.5..-22.5) mask = mask or NativeBridge.GBA_MASK_UP
-                            onMaskChange(mask)
-                        }
-                    }
-                }
-            }
+            .then(dpadTouchMod)
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = this.size.width

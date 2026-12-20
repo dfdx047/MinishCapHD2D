@@ -112,6 +112,8 @@
     <string name="slider_focus_band">Crisp Focus Band</string>
     <string name="slider_shadow_strength">Shadow Strength</string>
     <string name="slider_shadow_softness">Shadow Softness (PCF)</string>
+    <string name="slider_sun_azimuth">Sun Angle (Shadow Direction)</string>
+    <string name="slider_sun_elevation">Sun Elevation (Shadow Length)</string>
     <string name="slider_mirage_height">3D Relief Height</string>
     <string name="slider_contact_ao">Contact AO</string>
     <string name="slider_sun_bloom">Sunlight Bloom</string>
@@ -147,6 +149,28 @@
     <string name="button_layout_label">Face Button Layout</string>
     <string name="layout_nintendo">Nintendo (B / A)</string>
     <string name="layout_xbox">Xbox (A / B)</string>
+    <string name="action_edit_layout">Edit On-Screen Button Positions</string>
+    <string name="action_reset_touch_positions">Reset Button Positions</string>
+    <string name="layout_editor_hint">Drag controls anywhere on screen</string>
+    <string name="layout_editor_reset">Reset</string>
+    <string name="layout_editor_done">Save</string>
+    <string name="sec_fast_forward_shortcuts">Fast-Forward &amp; On-Screen Shortcuts</string>
+    <string name="ff_speed_label">Fast-Forward Speed</string>
+    <string name="ff_speed_2x">2× Speed</string>
+    <string name="ff_speed_3x">3× Speed</string>
+    <string name="ff_mode_label">Trigger Behavior</string>
+    <string name="ff_mode_toggle">Toggle</string>
+    <string name="ff_mode_hold">Hold</string>
+    <string name="toggle_touch_ff">On-Screen Fast-Forward Button</string>
+    <string name="toggle_touch_quick_states">On-Screen Quick Save / Load Buttons</string>
+    <string name="quick_slot_label">Active Quick Save / Load Slot</string>
+    <string name="sec_gamepad_hotkeys">Physical Gamepad Shortcut Mapping</string>
+    <string name="hotkey_opt_off">Off</string>
+    <string name="hotkey_fast_forward">Fast-Forward (2× / 3×)</string>
+    <string name="hotkey_quick_save">Quick Save State</string>
+    <string name="hotkey_quick_load">Quick Load State</string>
+    <string name="hotkey_overlay">Open HD-2D Live Studio</string>
+    <string name="hotkey_toggle_hd2d">Toggle Original ↔ HD-2D</string>
 
     <!-- Actions & Overlay -->
     <string name="action_reset_defaults">Restore Launch Calibration</string>
@@ -163,6 +187,8 @@
     <string name="toast_state_saved">Saved to Slot %1$d</string>
     <string name="toast_state_loaded">Loaded Slot %1$d</string>
     <string name="toast_defaults_restored">Launch calibration restored</string>
+    <string name="toast_layout_saved">Button positions saved</string>
+    <string name="toast_hd2d_toggled">Render mode toggled</string>
     <string name="gamepad_connected_badge">Gamepad Connected</string>
 
     <!-- Touch Control Labels & Minish Cap Hints -->

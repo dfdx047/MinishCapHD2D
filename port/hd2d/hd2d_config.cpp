@@ -145,18 +145,18 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
 #endif
     cfg->debug_view = HD2D_DEBUG_FINAL;
 
-    /* Diorama Mirage (Pokemon Style) defaults calibrated to DOCS/refs/diorama/:
-     * Continuous telephoto plane (FOV 20, pitch 64 = 26 deg tilt), invisible 3D
-     * shadow-only casters (sun 340 deg / 34 deg elev -> long soft diagonal shadows),
-     * airy daylight Sun Bloom, filmic daylight grading, and creamy Tilt-Shift DoF. */
+    /* Diorama Mirage (Pokemon / DramaticVoxel calibrated):
+     * Sun sits Southeast (azimuth 33 deg, elevation 44.5 deg -> shear KX=-0.85, KZ=-0.55)
+     * so every shadow falls cleanly Northwest (up-and-left, 23 deg above horizontal),
+     * clearing character billboards and grounding tightly to feet, trees, and houses. */
     cfg->diorama_pitch_deg = 64.0f;
     cfg->diorama_fov_deg = 20.0f;
     cfg->diorama_zoom = 1.00f;
     cfg->diorama_height_scale = 1.05f;
-    cfg->diorama_sun_azimuth = 340.0f;
-    cfg->diorama_sun_elevation = 34.0f;
+    cfg->diorama_sun_azimuth = 33.0f;
+    cfg->diorama_sun_elevation = 44.5f;
     cfg->diorama_shadow_strength = 0.78f;
-    cfg->diorama_shadow_softness = 2.05f;
+    cfg->diorama_shadow_softness = 1.45f;
     cfg->diorama_dof_enabled = true;
     cfg->diorama_dof_strength = 1.05f;
     cfg->diorama_focus_band = 0.28f;

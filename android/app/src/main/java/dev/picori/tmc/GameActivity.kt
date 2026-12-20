@@ -52,11 +52,14 @@ class GameActivity : SDLActivity() {
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val overlayOpenState = mutableStateOf(false)
+    private val editLayoutModeState = mutableStateOf(false)
     private val pausedState = mutableStateOf(false)
     private val telemetryState = mutableStateOf(TelemetrySnapshot())
     private val toastState = mutableStateOf<String?>(null)
 
     private var lastChordSeq: Int = 0
+    private var lastToastSeq: Int = 0
+    private var activeQuickSlot: Int = 1
     private var composeOwner: OverlayLifecycleOwner? = null
     private var overlayContainer: FrameLayout? = null
 
@@ -75,7 +78,9 @@ class GameActivity : SDLActivity() {
 
         if (NativeBridge.ensureLoaded()) {
             NativeBridge.nativeConfigureLaunch(filesDir.absolutePath, romPath, isTranslated)
+            activeQuickSlot = initialSettings.quickStateSlot.coerceIn(1, 3)
             NativeBridge.applySettings(initialSettings)
+            NativeBridge.setFastForward(1)
             NativeBridge.nativeSetPaused(false)
             NativeBridge.nativeSetTouchMask(0)
         }
@@ -110,6 +115,7 @@ class GameActivity : SDLActivity() {
                 val settings by settingsRepo.settingsFlow.collectAsState(initial = Hd2dSettings())
                 val telemetry by telemetryState
                 val overlayOpen by overlayOpenState
+                val editLayoutMode by editLayoutModeState
                 val isPaused by pausedState
                 val toast by toastState
 
@@ -125,6 +131,7 @@ class GameActivity : SDLActivity() {
                         settings = settings,
                         telemetry = telemetry,
                         overlayOpen = overlayOpen,
+                        editLayoutMode = editLayoutMode,
                         isPaused = isPaused,
                         toastMessage = toast,
                         onToggleOverlay = { toggleOverlay() },
@@ -133,7 +140,20 @@ class GameActivity : SDLActivity() {
                             pausedState.value = next
                             NativeBridge.nativeSetPaused(next)
                         },
+                        onEnterEditLayout = {
+                            overlayOpenState.value = false
+                            editLayoutModeState.value = true
+                            NativeBridge.nativeSetTouchMask(0)
+                        },
+                        onFinishEditLayout = {
+                            editLayoutModeState.value = false
+                            toastState.value = getString(R.string.toast_layout_saved)
+                        },
+                        onSetFastForward = { mul ->
+                            NativeBridge.setFastForward(mul)
+                        },
                         onUpdateSettings = { updated ->
+                            activeQuickSlot = updated.quickStateSlot.coerceIn(1, 3)
                             NativeBridge.applySettings(updated)
                             uiScope.launch { settingsRepo.save(updated) }
                         },
@@ -183,7 +203,16 @@ class GameActivity : SDLActivity() {
     private fun startTelemetryAndChordLoop() {
         uiScope.launch {
             while (isActive) {
-                telemetryState.value = NativeBridge.readTelemetry()
+                val snap = NativeBridge.readTelemetry()
+                telemetryState.value = snap
+                if (snap.toastSeq != lastToastSeq) {
+                    lastToastSeq = snap.toastSeq
+                    when (snap.toastCode) {
+                        1 -> toastState.value = getString(R.string.toast_state_saved, activeQuickSlot)
+                        2 -> toastState.value = getString(R.string.toast_state_loaded, activeQuickSlot)
+                        3 -> toastState.value = getString(R.string.toast_hd2d_toggled)
+                    }
+                }
                 val seq = try {
                     NativeBridge.nativeGetOverlayChordSeq()
                 } catch (_: Throwable) {
@@ -199,6 +228,11 @@ class GameActivity : SDLActivity() {
     }
 
     private fun toggleOverlay() {
+        if (editLayoutModeState.value) {
+            editLayoutModeState.value = false
+            toastState.value = getString(R.string.toast_layout_saved)
+            return
+        }
         overlayOpenState.value = !overlayOpenState.value
         if (overlayOpenState.value) {
             NativeBridge.nativeSetTouchMask(0)
@@ -207,7 +241,9 @@ class GameActivity : SDLActivity() {
 
     private fun exitToLauncher() {
         overlayOpenState.value = false
+        editLayoutModeState.value = false
         pausedState.value = false
+        NativeBridge.setFastForward(1)
         NativeBridge.nativeSetTouchMask(0)
         NativeBridge.nativeSetPaused(false)
         NativeBridge.nativeFlushSram()
@@ -241,6 +277,7 @@ class GameActivity : SDLActivity() {
     }
 
     override fun onPause() {
+        NativeBridge.setFastForward(1)
         NativeBridge.nativeSetTouchMask(0)
         NativeBridge.nativeFlushSram()
         composeOwner?.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
@@ -248,6 +285,7 @@ class GameActivity : SDLActivity() {
     }
 
     override fun onDestroy() {
+        NativeBridge.setFastForward(1)
         NativeBridge.nativeFlushSram()
         uiScope.cancel()
         composeOwner?.handleLifecycleEvent(Lifecycle.Event.ON_STOP)

@@ -1,12 +1,14 @@
 package dev.picori.tmc.data
 
+import dev.picori.tmc.NativeBridge
+
 /**
  * Complete persistent configuration for Minish Cap HD-2D Android.
  *
- * All visual defaults match the frozen launch calibration (`904cee2fc` — Diorama Mirage):
- * - Sharp pixel art (`fwidth` crispness), 56% crisp focus band (`0.28f`)
- * - Smooth PCF shadows (`0.78f` strength, `2.05f` softness)
- * - Open-sky world-space cloud shadows (`0.26f`, `1.00f` drift) + diagonal sun rays (`0.18f`)
+ * Visual defaults match the DramaticVoxel-calibrated Diorama Mirage launch baseline:
+ * - Sun Southeast (azimuth 33 deg, elevation 44.5 deg -> crisp grounded Northwest shadows)
+ * - Sharp pixel art (`fwidth` crispness) + remastered crisp menu textures
+ * - 56% crisp focus band (`0.28f`) + real GPU Tilt-Shift bypass toggle
  * - Android Balanced preset (`qualityPreset = 1` -> 1024 shadow map, 64 particles)
  */
 data class Hd2dSettings(
@@ -25,7 +27,9 @@ data class Hd2dSettings(
 
     // ---- Shadows & 3D Mirage Relief ----
     val shadowStrength: Float = 0.78f,             // 0..1.2
-    val shadowSoftness: Float = 2.05f,             // 0.6..3.2
+    val shadowSoftness: Float = 1.45f,             // 0.6..3.2 (DramaticVoxel crisp-soft penumbra)
+    val sunAzimuthDeg: Float = 33.0f,              // 0..360 (33 deg SE -> shadows fall NW 23 deg up-left)
+    val sunElevationDeg: Float = 44.5f,            // 20..70 (44.5 deg -> 1:1 grounded shadow length)
     val mirageHeightScale: Float = 1.05f,          // 0.5..1.6
     val contactAoStrength: Float = 0.85f,          // 0..1.5
 
@@ -47,7 +51,7 @@ data class Hd2dSettings(
     val microTextureStrength: Float = 0.85f,       // 0..1.5
     val normalStrength: Float = 0.80f,             // 0..1.5
 
-    // ---- Display, Audio & Controls ----
+    // ---- Display, Audio & Liquid Glass Touch Controls ----
     val widescreenMode: Int = WIDESCREEN_16_9,     // 0 = 16:9, 1 = Fullscreen (21:9), 2 = GBA 3:2
     val audioMasterVolume: Float = 1.00f,          // 0..1
     val touchMode: Int = TOUCH_AUTO,               // 0 = Auto (hide on gamepad), 1 = Always, 2 = Hidden
@@ -59,11 +63,33 @@ data class Hd2dSettings(
     val buttonLayout: Int = LAYOUT_NINTENDO,       // 0 = Nintendo (B/A), 1 = Xbox (A/B)
     val showFpsPill: Boolean = true,
 
+    // ---- Live On-Screen Custom Drag Positions (dp offsets from default anchor) ----
+    val dpadOffsetX: Float = 0f,
+    val dpadOffsetY: Float = 0f,
+    val actionOffsetX: Float = 0f,
+    val actionOffsetY: Float = 0f,
+    val menuOffsetX: Float = 0f,
+    val menuOffsetY: Float = 0f,
+    val shortcutsOffsetX: Float = 0f,
+    val shortcutsOffsetY: Float = 0f,
+
+    // ---- Fast-Forward (2x / 3x) & On-Screen / Physical Gamepad Hotkeys ----
+    val fastForwardMultiplier: Int = 2,            // 2 = 2x, 3 = 3x
+    val fastForwardHoldMode: Boolean = false,      // false = Toggle, true = Hold
+    val showTouchFastForward: Boolean = true,      // Liquid Glass 2x/3x button on screen
+    val showTouchQuickSaveLoad: Boolean = false,   // Optional Quick Save/Load pills on screen
+    val quickStateSlot: Int = 1,                   // 1..3 active slot for Quick Save/Load hotkeys
+    val hotkeyFastForward: Int = NativeBridge.HOTKEY_R2,
+    val hotkeyQuickSave: Int = NativeBridge.HOTKEY_SELECT_R1,
+    val hotkeyQuickLoad: Int = NativeBridge.HOTKEY_SELECT_L1,
+    val hotkeyOverlay: Int = NativeBridge.HOTKEY_L3_R3,
+    val hotkeyToggleHd2d: Int = NativeBridge.HOTKEY_L2,
+
     // ---- Language & Translation ----
     val languageTag: String = LANG_SYSTEM,         // "", "pt-BR", "en", "es"
     val useTranslatedRom: Boolean = true           // Active when a PT-BR patch is installed
 ) {
-    /** Reset ONLY the HD-2D / Diorama Mirage visual sliders back to the frozen launch calibration. */
+    /** Reset ONLY the HD-2D / Diorama Mirage visual sliders back to launch calibration. */
     fun resetVisualToLaunchCalibration(): Hd2dSettings {
         val d = Hd2dSettings()
         return copy(
@@ -78,6 +104,8 @@ data class Hd2dSettings(
             focusBandWidth = d.focusBandWidth,
             shadowStrength = d.shadowStrength,
             shadowSoftness = d.shadowSoftness,
+            sunAzimuthDeg = d.sunAzimuthDeg,
+            sunElevationDeg = d.sunElevationDeg,
             mirageHeightScale = d.mirageHeightScale,
             contactAoStrength = d.contactAoStrength,
             sunBloomIntensity = d.sunBloomIntensity,
@@ -94,6 +122,18 @@ data class Hd2dSettings(
             normalStrength = d.normalStrength
         )
     }
+
+    /** Reset all on-screen dragged control positions back to their default ergonomic anchors. */
+    fun resetTouchPositions(): Hd2dSettings = copy(
+        dpadOffsetX = 0f,
+        dpadOffsetY = 0f,
+        actionOffsetX = 0f,
+        actionOffsetY = 0f,
+        menuOffsetX = 0f,
+        menuOffsetY = 0f,
+        shortcutsOffsetX = 0f,
+        shortcutsOffsetY = 0f
+    )
 
     companion object {
         const val RENDER_MODE_MIRAGE = 0
