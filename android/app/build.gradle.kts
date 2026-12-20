@@ -44,7 +44,8 @@ val stagePublicAssets = tasks.register<Sync>("stagePublicAssets") {
         into("shaders")
     }
     from("${rootDir}/../port/shaders/build") {
-        include("passthrough.vert.spv", "passthrough.frag.spv", "ppu_raster.vert.spv", "ppu_raster.frag.spv")
+        include("*.spv")
+        exclude("voxel.vert.spv", "voxel.frag.spv")
         into("shaders")
     }
 }

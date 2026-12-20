@@ -119,6 +119,23 @@ object NativeBridge {
     external fun nativeResetHd2dDefaults()
 
     @JvmStatic
+    external fun nativeSetDisplayRefreshHz(hz: Int)
+
+    @JvmStatic
+    external fun nativeApplyDisplayAndFilterSettings(
+        targetFps: Int,
+        vsyncEnabled: Boolean,
+        gbaColorCorrection: Boolean,
+        screenFilterEnabled: Boolean,
+        screenFilterPreset: Int,
+        intensity: Float,
+        scanlines: Float,
+        curvature: Float,
+        lcdGrid: Float,
+        sharpness: Float
+    )
+
+    @JvmStatic
     external fun nativeSetTouchMask(mask: Int)
 
     @JvmStatic
@@ -206,6 +223,18 @@ object NativeBridge {
                 overlayButton = settings.hotkeyOverlay,
                 toggleHd2dButton = settings.hotkeyToggleHd2d,
                 activeSlot = settings.quickStateSlot
+            )
+            nativeApplyDisplayAndFilterSettings(
+                targetFps = settings.targetFps,
+                vsyncEnabled = settings.vsyncEnabled,
+                gbaColorCorrection = settings.gbaColorCorrection,
+                screenFilterEnabled = settings.screenFilterEnabled,
+                screenFilterPreset = settings.screenFilterPreset,
+                intensity = settings.screenFilterIntensity,
+                scanlines = settings.screenFilterScanlines,
+                curvature = settings.screenFilterCurvature,
+                lcdGrid = settings.screenFilterLcdGrid,
+                sharpness = settings.screenFilterSharpness
             )
         } catch (t: Throwable) {
             Log.w(TAG, "applySettings ignored before native init", t)

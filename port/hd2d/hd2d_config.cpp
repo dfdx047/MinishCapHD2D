@@ -122,6 +122,15 @@ void SanitizeConfig(Hd2dConfig* cfg) {
     cfg->color_grading = ClampF(cfg->color_grading, 0.00f, 1.50f);
     cfg->vignette_intensity = ClampF(cfg->vignette_intensity, 0.00f, 2.00f);
     cfg->tilt_shift_strength = ClampF(cfg->tilt_shift_strength, 0.00f, 1.00f);
+
+    if (cfg->screen_filter_preset < 0 || cfg->screen_filter_preset > 6) {
+        cfg->screen_filter_preset = 0;
+    }
+    cfg->screen_filter_intensity = ClampF(cfg->screen_filter_intensity, 0.00f, 1.50f);
+    cfg->screen_filter_scanlines = ClampF(cfg->screen_filter_scanlines, 0.00f, 1.00f);
+    cfg->screen_filter_curvature = ClampF(cfg->screen_filter_curvature, 0.00f, 0.35f);
+    cfg->screen_filter_lcd_grid = ClampF(cfg->screen_filter_lcd_grid, 0.00f, 1.00f);
+    cfg->screen_filter_sharpness = ClampF(cfg->screen_filter_sharpness, 0.00f, 1.00f);
 }
 
 } // namespace
@@ -194,10 +203,18 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
 
     cfg->bloom_enabled = true;
     cfg->bloom_intensity = 0.55f;
-    cfg->color_grading = 0.90f;
+    cfg->color_grading = 0.65f;
     cfg->vignette_intensity = 0.85f;
     cfg->tilt_shift_enabled = true;
     cfg->tilt_shift_strength = 0.30f;
+
+    cfg->screen_filter_enabled = false;
+    cfg->screen_filter_preset = 0;
+    cfg->screen_filter_intensity = 0.85f;
+    cfg->screen_filter_scanlines = 0.50f;
+    cfg->screen_filter_curvature = 0.10f;
+    cfg->screen_filter_lcd_grid = 0.55f;
+    cfg->screen_filter_sharpness = 1.00f;
 }
 
 extern "C" void Hd2d_Config_Load(void) {
@@ -271,6 +288,13 @@ extern "C" void Hd2d_Config_Load(void) {
                     sCfg.vignette_intensity = ReadOr(j, "vignette_intensity", sCfg.vignette_intensity);
                     sCfg.tilt_shift_enabled = ReadOr(j, "tilt_shift_enabled", sCfg.tilt_shift_enabled);
                     sCfg.tilt_shift_strength = ReadOr(j, "tilt_shift_strength", sCfg.tilt_shift_strength);
+                    sCfg.screen_filter_enabled = ReadOr(j, "screen_filter_enabled", sCfg.screen_filter_enabled);
+                    sCfg.screen_filter_preset = ReadOr(j, "screen_filter_preset", sCfg.screen_filter_preset);
+                    sCfg.screen_filter_intensity = ReadOr(j, "screen_filter_intensity", sCfg.screen_filter_intensity);
+                    sCfg.screen_filter_scanlines = ReadOr(j, "screen_filter_scanlines", sCfg.screen_filter_scanlines);
+                    sCfg.screen_filter_curvature = ReadOr(j, "screen_filter_curvature", sCfg.screen_filter_curvature);
+                    sCfg.screen_filter_lcd_grid = ReadOr(j, "screen_filter_lcd_grid", sCfg.screen_filter_lcd_grid);
+                    sCfg.screen_filter_sharpness = ReadOr(j, "screen_filter_sharpness", sCfg.screen_filter_sharpness);
                 }
             }
         } catch (const std::exception& e) {

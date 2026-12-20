@@ -149,6 +149,32 @@ void PushLight(Hd2dWorldSnapshot* out, float sx, float sy, float radius, float i
     }
 }
 
+void MarkDecalOamNear(Hd2dWorldSnapshot* out, float sx, float sy, float maxDistPx) {
+    const float maxD2 = maxDistPx * maxDistPx;
+    for (int i = 0; i < 128; ++i) {
+        const PortVoxelOamTag& tag = gPortVoxelOamTags[i];
+        if (tag.kind != PORT_VOXEL_OAM_ENTITY) {
+            continue;
+        }
+        const uint16_t a0 = gOamMem[i * 4 + 0];
+        const uint16_t a1 = gOamMem[i * 4 + 1];
+        const bool affine = ((a0 >> 8u) & 1u) != 0u;
+        const bool hidden = !affine && (((a0 >> 9u) & 1u) != 0u);
+        if (hidden) {
+            continue;
+        }
+        int oy = (int)(a0 & 0xFFu);
+        if (oy >= 160) oy -= 256;
+        int ox = (int)(a1 & 0x1FFu);
+        if (ox >= 384) ox -= 512;
+        const float dx = (float)(ox + 8) - sx;
+        const float dy = (float)(oy + 8) - sy;
+        if (dx * dx + dy * dy <= maxD2) {
+            out->decal_oam_mask[i >> 5] |= (1u << (i & 31));
+        }
+    }
+}
+
 void MarkEmissiveOamNear(Hd2dWorldSnapshot* out, float sx, float sy, float maxDistPx) {
     const float maxD2 = maxDistPx * maxDistPx;
     for (int i = 0; i < 128; ++i) {
@@ -308,8 +334,14 @@ void ClassifyTileMaterial(int tileIdx, uint8_t occ, Hd2dBiome biome, bool hasTop
         return;
     }
 
-    /* 3. Foliage / Grass tiles. */
-    if (act == ACT_TILE_47 || ttBot == TILE_TYPE_28 || ttBot == TILE_TYPE_29 || ttBot == TILE_TYPE_31) {
+    /* 3. Foliage / Grass tiles: distinguish ACT_TILE_47 tall grass explicitly (aux = 200)
+     * so tall grass NEVER casts a shadow and gently tucks Link's shadow under grass blades! */
+    if (act == ACT_TILE_47) {
+        *outMatId = HD2D_MAT_GRASS;
+        *outAux = 200u;
+        return;
+    }
+    if (ttBot == TILE_TYPE_28 || ttBot == TILE_TYPE_29 || ttBot == TILE_TYPE_31) {
         *outMatId = HD2D_MAT_GRASS;
         *outAux = 40u;
         return;
@@ -649,6 +681,18 @@ void CollectEntityLightsAndActions(Hd2dWorldSnapshot* out, int scrollX, int scro
                         PushLight(out, sx, sy - 4.0f, 84.0f, 0.96f, 0.85f, 0.96f, 1.00f,
                                   HD2D_LIGHT_FLAG_SOFT_PULSE | HD2D_LIGHT_FLAG_EMISSIVE_HALO, seed, frame_w, frame_h);
                         MarkEmissiveOamNear(out, sx, sy - 4.0f, 18.0f);
+                        break;
+                    case HOUSE_DOOR_EXT:
+                    case HOUSE_DOOR_INT:
+                    case LOCKED_DOOR:
+                    case BOSS_DOOR:
+                    case METAL_DOOR:
+                    case MINECART_DOOR:
+                    case TRAPDOOR:
+                    case ROTATING_TRAPDOOR:
+                        /* Architectural doors are flush wall sprites — NEVER cast standing
+                         * character shadows onto the yard (fixes Link house door shadow bug!). */
+                        MarkDecalOamNear(out, sx, sy, 20.0f);
                         break;
                     case FAIRY:
                     case GREAT_FAIRY:

@@ -4,12 +4,17 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.Surface
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowInsets
-import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.RelativeLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -86,7 +91,9 @@ class GameActivity : SDLActivity() {
         }
 
         super.onCreate(savedInstanceState)
-        applyImmersiveFullscreen()
+        configureImmersiveWindow()
+        hideSystemBars()
+        applyDisplayRefreshRate(initialSettings.targetFps)
         attachComposeOverlay()
         startTelemetryAndChordLoop()
     }
@@ -144,16 +151,19 @@ class GameActivity : SDLActivity() {
                             overlayOpenState.value = false
                             editLayoutModeState.value = true
                             NativeBridge.nativeSetTouchMask(0)
+                            hideSystemBars()
                         },
                         onFinishEditLayout = {
                             editLayoutModeState.value = false
                             toastState.value = getString(R.string.toast_layout_saved)
+                            hideSystemBars()
                         },
                         onSetFastForward = { mul ->
                             NativeBridge.setFastForward(mul)
                         },
                         onUpdateSettings = { updated ->
                             activeQuickSlot = updated.quickStateSlot.coerceIn(1, 3)
+                            applyDisplayRefreshRate(updated.targetFps)
                             NativeBridge.applySettings(updated)
                             uiScope.launch { settingsRepo.save(updated) }
                         },
@@ -231,12 +241,14 @@ class GameActivity : SDLActivity() {
         if (editLayoutModeState.value) {
             editLayoutModeState.value = false
             toastState.value = getString(R.string.toast_layout_saved)
+            hideSystemBars()
             return
         }
         overlayOpenState.value = !overlayOpenState.value
         if (overlayOpenState.value) {
             NativeBridge.nativeSetTouchMask(0)
         }
+        hideSystemBars()
     }
 
     private fun exitToLauncher() {
@@ -270,10 +282,22 @@ class GameActivity : SDLActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    override fun onStart() {
+        super.onStart()
+        hideSystemBars()
+    }
+
     override fun onResume() {
         super.onResume()
-        applyImmersiveFullscreen()
+        hideSystemBars()
         composeOwner?.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            hideSystemBars()
+        }
     }
 
     override fun onPause() {
@@ -295,13 +319,31 @@ class GameActivity : SDLActivity() {
         super.onDestroy()
     }
 
-    private fun applyImmersiveFullscreen() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.insetsController?.let { ctrl ->
-                ctrl.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                ctrl.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            }
+    private fun configureImmersiveWindow() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val lp = window.attributes
+        lp.layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         } else {
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        window.attributes = lp
+        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
+            if (insets.isVisible(WindowInsetsCompat.Type.statusBars()) ||
+                insets.isVisible(WindowInsetsCompat.Type.navigationBars())
+            ) {
+                view.post { hideSystemBars() }
+            }
+            insets
+        }
+    }
+
+    private fun hideSystemBars() {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = (
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -311,6 +353,72 @@ class GameActivity : SDLActivity() {
                     or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                     or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 )
+        }
+    }
+
+    private fun findSurfaceView(root: View?): SurfaceView? {
+        if (root is SurfaceView) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                val found = findSurfaceView(root.getChildAt(i))
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
+    private fun applyDisplayRefreshRate(targetFps: Int) {
+        try {
+            val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            } ?: return
+
+            val curMode = disp.mode
+            val sameResModes = disp.supportedModes.filter {
+                it.physicalWidth == curMode.physicalWidth && it.physicalHeight == curMode.physicalHeight
+            }.ifEmpty { disp.supportedModes.toList() }
+
+            val bestMode = when {
+                targetFps <= 0 -> sameResModes.maxByOrNull { it.refreshRate }
+                else -> sameResModes
+                    .filter { it.refreshRate >= targetFps - 1f }
+                    .minByOrNull { it.refreshRate }
+                    ?: sameResModes.maxByOrNull { it.refreshRate }
+            } ?: curMode
+
+            val lp = window.attributes
+            if (lp.preferredDisplayModeId != bestMode.modeId) {
+                lp.preferredDisplayModeId = bestMode.modeId
+                window.attributes = lp
+            }
+
+            val activeHz = bestMode.refreshRate.toInt().coerceIn(30, 360)
+            if (NativeBridge.ensureLoaded()) {
+                NativeBridge.nativeSetDisplayRefreshHz(activeHz)
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val desiredFrameRate = when {
+                    targetFps <= 0 -> bestMode.refreshRate
+                    else -> targetFps.toFloat().coerceAtMost(bestMode.refreshRate)
+                }
+                val surface = findSurfaceView(mLayout)?.holder?.surface
+                if (surface != null && surface.isValid) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        surface.setFrameRate(
+                            desiredFrameRate,
+                            Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                            Surface.CHANGE_FRAME_RATE_ALWAYS
+                        )
+                    } else {
+                        surface.setFrameRate(desiredFrameRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                    }
+                }
+            }
+        } catch (_: Throwable) {
         }
     }
 

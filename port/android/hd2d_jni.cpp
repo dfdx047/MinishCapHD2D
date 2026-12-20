@@ -14,6 +14,8 @@ extern "C" {
 #include "../port_audio.h"
 }
 #include "../port_runtime_config.h"
+#include "../port_gpu_renderer.h"
+#include "../port_ppu.h"
 
 #include <android/log.h>
 #include <jni.h>
@@ -48,6 +50,18 @@ struct LiveMailbox {
     bool volumeDirty = false;
     float masterVolume = 1.0f;
 
+    bool displayFilterDirty = false;
+    int targetFps = -1;            /* -1 = Display/Auto, 0 = Unlimited, 30/60/90/120/144 */
+    bool vsyncEnabled = true;
+    bool gbaColorCorrection = true;
+    bool screenFilterEnabled = false;
+    int screenFilterPreset = 0;    /* 0..6 */
+    float screenFilterIntensity = 0.85f;
+    float screenFilterScanlines = 0.50f;
+    float screenFilterCurvature = 0.10f;
+    float screenFilterLcdGrid = 0.55f;
+    float screenFilterSharpness = 1.00f;
+
     Hd2dConfig staged{};
     bool stagedInit = false;
 
@@ -70,6 +84,7 @@ std::atomic<bool> sInMenu{ true };
 std::atomic<int> sOverlayChordSeq{ 0 };
 std::atomic<int> sTouchFastForwardMul{ 1 };
 std::atomic<int> sPadFastForwardMul{ 1 };
+std::atomic<int> sDisplayRefreshHz{ 60 };
 std::atomic<int> sHotkeyToastSeq{ 0 };
 std::atomic<int> sHotkeyToastCode{ 0 }; /* 1=saved, 2=loaded, 3=hd2d_toggled */
 
@@ -161,6 +176,13 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
     int wsMode = 0;
     bool volDirty = false;
     float vol = 1.0f;
+    bool dfDirty = false;
+    int dfTargetFps = -1;
+    bool dfVsync = true;
+    bool dfGbaCc = true;
+    bool dfSfEn = false;
+    int dfSfPreset = 0;
+    float dfSfInt = 0.85f, dfSfScan = 0.50f, dfSfCurv = 0.10f, dfSfGrid = 0.55f, dfSfSharp = 1.00f;
     Hd2dConfig nextCfg{};
 
     {
@@ -183,6 +205,20 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
             volDirty = true;
             vol = sMail.masterVolume;
             sMail.volumeDirty = false;
+        }
+        if (sMail.displayFilterDirty) {
+            dfDirty = true;
+            dfTargetFps = sMail.targetFps;
+            dfVsync = sMail.vsyncEnabled;
+            dfGbaCc = sMail.gbaColorCorrection;
+            dfSfEn = sMail.screenFilterEnabled;
+            dfSfPreset = sMail.screenFilterPreset;
+            dfSfInt = sMail.screenFilterIntensity;
+            dfSfScan = sMail.screenFilterScanlines;
+            dfSfCurv = sMail.screenFilterCurvature;
+            dfSfGrid = sMail.screenFilterLcdGrid;
+            dfSfSharp = sMail.screenFilterSharpness;
+            sMail.displayFilterDirty = false;
         }
         saveSlot = sMail.pendingSaveSlot;
         sMail.pendingSaveSlot = 0;
@@ -215,6 +251,49 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
     if (volDirty) {
         Port_Config_SetMasterVolume(vol);
         Port_Audio_SetMasterVolume(vol);
+    }
+    if (dfDirty) {
+        const int dispHz = std::max(30, sDisplayRefreshHz.load(std::memory_order_relaxed));
+        uint32_t resolvedFps = 60u;
+        if (dfTargetFps < 0) {
+            resolvedFps = (uint32_t)dispHz; /* Auto = match real display refresh (90/120/144 Hz!) */
+        } else if (dfTargetFps == 0) {
+            resolvedFps = 0u; /* Unlimited */
+        } else {
+            resolvedFps = (uint32_t)dfTargetFps;
+        }
+        Port_Config_SetDecoupleRender(true);
+        Port_Config_SetTargetFps(resolvedFps);
+        Port_Config_SetVSync(dfVsync);
+        /* Force VSync OFF when Unlimited or target exceeds panel refresh so frame pacer runs free */
+        const bool effVsync = dfVsync && (resolvedFps != 0u) && (resolvedFps <= (uint32_t)dispHz);
+        Port_PPU_SetVSync(effVsync);
+        Port_Config_SetColorCorrection(dfGbaCc);
+
+        Hd2dConfig* live = Hd2d_Config_GetMutable();
+        live->screen_filter_enabled = dfSfEn;
+        live->screen_filter_preset = dfSfPreset;
+        live->screen_filter_intensity = dfSfInt;
+        live->screen_filter_scanlines = dfSfScan;
+        live->screen_filter_curvature = dfSfCurv;
+        live->screen_filter_lcd_grid = dfSfGrid;
+        live->screen_filter_sharpness = dfSfSharp;
+        Port_GPU_SetTextureScaleMode((dfSfSharp >= 0.5f) ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
+
+        PortGpuFilter gpuF = PORT_GPU_FILTER_NONE;
+        if (dfSfEn) {
+            switch (dfSfPreset) {
+                case 1: gpuF = PORT_GPU_FILTER_LCD_GRID; break;
+                case 2: gpuF = PORT_GPU_FILTER_HANDHELD; break;
+                case 3: gpuF = PORT_GPU_FILTER_SCANLINE; break;
+                case 4: gpuF = PORT_GPU_FILTER_CRT_COMPOSITE; break;
+                case 5: gpuF = PORT_GPU_FILTER_CRT_RF; break;
+                case 6: gpuF = PORT_GPU_FILTER_VIGNETTE; break;
+                default: gpuF = PORT_GPU_FILTER_NONE; break;
+            }
+        }
+        Port_GPU_SetFilter(gpuF);
+        Hd2d_Config_Save();
     }
     if (saveSlot >= 1 && saveSlot <= 4) {
         int ok = Port_QuickSave_SaveSlot(saveSlot);
@@ -268,6 +347,10 @@ extern "C" int Port_Android_GetFastForwardMultiplier(void) {
     const int t = sTouchFastForwardMul.load(std::memory_order_relaxed);
     const int p = sPadFastForwardMul.load(std::memory_order_relaxed);
     return (t > p) ? t : p;
+}
+
+extern "C" int Port_Android_GetDisplayRefreshHz(void) {
+    return sDisplayRefreshHz.load(std::memory_order_relaxed);
 }
 
 extern "C" void Port_Android_HandleGamepadEvent(const union SDL_Event* ev) {
@@ -447,6 +530,31 @@ JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeApplyAllSettings(
 JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeResetHd2dDefaults(JNIEnv*, jclass) {
     std::lock_guard<std::mutex> lk(sMail.mu);
     sMail.resetDefaultsRequested = true;
+}
+
+JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeSetDisplayRefreshHz(JNIEnv*, jclass, jint hz) {
+    if (hz >= 30 && hz <= 360) {
+        sDisplayRefreshHz.store((int)hz, std::memory_order_relaxed);
+    }
+}
+
+JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeApplyDisplayAndFilterSettings(
+    JNIEnv*, jclass,
+    jint targetFps, jboolean vsyncEnabled, jboolean gbaColorCorrection,
+    jboolean screenFilterEnabled, jint screenFilterPreset,
+    jfloat intensity, jfloat scanlines, jfloat curvature, jfloat lcdGrid, jfloat sharpness) {
+    std::lock_guard<std::mutex> lk(sMail.mu);
+    sMail.targetFps = (int)targetFps;
+    sMail.vsyncEnabled = (vsyncEnabled == JNI_TRUE);
+    sMail.gbaColorCorrection = (gbaColorCorrection == JNI_TRUE);
+    sMail.screenFilterEnabled = (screenFilterEnabled == JNI_TRUE);
+    sMail.screenFilterPreset = (int)screenFilterPreset;
+    sMail.screenFilterIntensity = intensity;
+    sMail.screenFilterScanlines = scanlines;
+    sMail.screenFilterCurvature = curvature;
+    sMail.screenFilterLcdGrid = lcdGrid;
+    sMail.screenFilterSharpness = sharpness;
+    sMail.displayFilterDirty = true;
 }
 
 JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeSetTouchMask(JNIEnv*, jclass, jint mask) {

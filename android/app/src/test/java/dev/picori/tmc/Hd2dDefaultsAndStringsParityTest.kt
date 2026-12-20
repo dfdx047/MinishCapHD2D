@@ -26,7 +26,13 @@ class Hd2dDefaultsAndStringsParityTest {
         assertEquals(1.05f, d.mirageHeightScale, 0.001f)
         assertEquals(0.85f, d.contactAoStrength, 0.001f)
         assertEquals(0.46f, d.sunBloomIntensity, 0.001f)
-        assertEquals(0.90f, d.daylightGradingStrength, 0.001f)
+        assertEquals(0.65f, d.daylightGradingStrength, 0.001f)
+        assertEquals(Hd2dSettings.FPS_AUTO, d.targetFps)
+        assertTrue(d.vsyncEnabled)
+        assertTrue(d.gbaColorCorrection)
+        assertEquals(false, d.screenFilterEnabled)
+        assertEquals(Hd2dSettings.FILTER_NONE, d.screenFilterPreset)
+        assertEquals(0.85f, d.screenFilterIntensity, 0.001f)
         assertEquals(1.00f, d.ambientIntensity, 0.001f)
         assertEquals(1.05f, d.dynamicLightIntensity, 0.001f)
         assertEquals(0.26f, d.cloudShadowStrength, 0.001f)
@@ -49,6 +55,10 @@ class Hd2dDefaultsAndStringsParityTest {
             cloudShadowStrength = 0.0f,
             sunRaysIntensity = 0.0f,
             cameraPitchDeg = 48.0f,
+            targetFps = 120,
+            vsyncEnabled = false,
+            screenFilterEnabled = true,
+            screenFilterPreset = Hd2dSettings.FILTER_CRT_COMPOSITE,
             languageTag = Hd2dSettings.LANG_PT_BR,
             buttonLayout = Hd2dSettings.LAYOUT_XBOX,
             useTranslatedRom = false
@@ -66,7 +76,11 @@ class Hd2dDefaultsAndStringsParityTest {
         assertEquals(0.26f, restored.cloudShadowStrength, 0.001f)
         assertEquals(0.18f, restored.sunRaysIntensity, 0.001f)
         assertEquals(64.0f, restored.cameraPitchDeg, 0.001f)
-        // Non-visual preferences stay untouched
+        assertEquals(false, restored.screenFilterEnabled)
+        assertEquals(Hd2dSettings.FILTER_NONE, restored.screenFilterPreset)
+        // Non-visual & performance preferences stay untouched
+        assertEquals(120, restored.targetFps)
+        assertEquals(false, restored.vsyncEnabled)
         assertEquals(Hd2dSettings.LANG_PT_BR, restored.languageTag)
         assertEquals(Hd2dSettings.LAYOUT_XBOX, restored.buttonLayout)
         assertEquals(false, restored.useTranslatedRom)

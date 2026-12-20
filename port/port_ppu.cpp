@@ -558,6 +558,15 @@ static bool sVSyncEnabled = true;
  * window to another monitor is picked up; SDL's mode lookup is cheap but
  * this is called once per engine tick. */
 extern "C" unsigned Port_PPU_DisplayRefreshRate(void) {
+#ifdef __ANDROID__
+    {
+        extern int Port_Android_GetDisplayRefreshHz(void);
+        int hz = Port_Android_GetDisplayRefreshHz();
+        if (hz >= 30 && hz <= 360) {
+            return (unsigned)hz;
+        }
+    }
+#endif
     static unsigned cached = 0;
     static int countdown = 0;
     if (--countdown <= 0) {

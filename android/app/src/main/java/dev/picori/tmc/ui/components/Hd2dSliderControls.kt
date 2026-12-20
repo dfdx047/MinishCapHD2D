@@ -466,12 +466,117 @@ fun Hd2dGraphicsControlsList(
         }
     }
 
-    // 8. Display & Audio
+    // 7b. Screen Filters & Shaders (PC Port — Live on Original & HD-2D, 100% GPU bypass when off!)
+    ZeldaSectionCard(
+        title = stringResource(R.string.sec_screen_filters),
+        initiallyExpanded = false,
+        compact = compact
+    ) {
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.toggle_screen_filter),
+            subtitle = stringResource(R.string.toggle_screen_filter_sub),
+            checked = settings.screenFilterEnabled,
+            onCheckedChange = { enabled ->
+                val nextPreset = if (enabled && settings.screenFilterPreset == Hd2dSettings.FILTER_NONE) {
+                    Hd2dSettings.FILTER_LCD_GRID
+                } else {
+                    settings.screenFilterPreset
+                }
+                onUpdate(settings.copy(screenFilterEnabled = enabled, screenFilterPreset = nextPreset))
+            }
+        )
+        AnimatedVisibility(visible = settings.screenFilterEnabled) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ZeldaChoiceRow(
+                    options = listOf(
+                        Hd2dSettings.FILTER_NONE to stringResource(R.string.filter_none),
+                        Hd2dSettings.FILTER_LCD_GRID to stringResource(R.string.filter_lcd_grid),
+                        Hd2dSettings.FILTER_HANDHELD to stringResource(R.string.filter_handheld),
+                        Hd2dSettings.FILTER_SCANLINES to stringResource(R.string.filter_scanlines),
+                        Hd2dSettings.FILTER_CRT_COMPOSITE to stringResource(R.string.filter_crt_composite),
+                        Hd2dSettings.FILTER_CRT_RF to stringResource(R.string.filter_crt_rf),
+                        Hd2dSettings.FILTER_VIGNETTE to stringResource(R.string.filter_vignette)
+                    ),
+                    selectedValue = settings.screenFilterPreset,
+                    onSelected = { onUpdate(settings.copy(screenFilterPreset = it)) }
+                )
+                ZeldaLabeledSlider(
+                    label = stringResource(R.string.slider_filter_intensity),
+                    value = settings.screenFilterIntensity,
+                    valueRange = 0f..1.5f,
+                    onValueChange = { onUpdate(settings.copy(screenFilterIntensity = it)) }
+                )
+                ZeldaLabeledSlider(
+                    label = stringResource(R.string.slider_filter_scanlines),
+                    value = settings.screenFilterScanlines,
+                    valueRange = 0f..1f,
+                    onValueChange = { onUpdate(settings.copy(screenFilterScanlines = it)) }
+                )
+                ZeldaLabeledSlider(
+                    label = stringResource(R.string.slider_filter_curvature),
+                    value = settings.screenFilterCurvature,
+                    valueRange = 0f..0.35f,
+                    onValueChange = { onUpdate(settings.copy(screenFilterCurvature = it)) }
+                )
+                ZeldaLabeledSlider(
+                    label = stringResource(R.string.slider_filter_lcd_grid),
+                    value = settings.screenFilterLcdGrid,
+                    valueRange = 0f..1f,
+                    onValueChange = { onUpdate(settings.copy(screenFilterLcdGrid = it)) }
+                )
+                ZeldaLabeledSlider(
+                    label = stringResource(R.string.slider_filter_sharpness),
+                    value = settings.screenFilterSharpness,
+                    valueRange = 0f..1f,
+                    onValueChange = { onUpdate(settings.copy(screenFilterSharpness = it)) }
+                )
+            }
+        }
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.toggle_gba_color_correction),
+            checked = settings.gbaColorCorrection,
+            onCheckedChange = { onUpdate(settings.copy(gbaColorCorrection = it)) }
+        )
+    }
+
+    // 8. Display, Performance (>60 FPS + VSync) & Audio
     ZeldaSectionCard(
         title = stringResource(R.string.sec_display_audio),
         initiallyExpanded = false,
         compact = compact
     ) {
+        Text(
+            text = stringResource(R.string.fps_limit_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = ZeldaColors.TextSecondary
+        )
+        ZeldaChoiceRow(
+            options = listOf(
+                30 to "30",
+                60 to "60",
+                90 to "90",
+                120 to "120",
+                144 to "144",
+                Hd2dSettings.FPS_AUTO to stringResource(R.string.fps_auto),
+                Hd2dSettings.FPS_UNLIMITED to stringResource(R.string.fps_unlimited)
+            ),
+            selectedValue = settings.targetFps,
+            onSelected = { onUpdate(settings.copy(targetFps = it)) }
+        )
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.toggle_vsync),
+            subtitle = stringResource(R.string.toggle_vsync_sub),
+            checked = settings.vsyncEnabled,
+            onCheckedChange = { onUpdate(settings.copy(vsyncEnabled = it)) }
+        )
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.toggle_fps_pill),
+            checked = settings.showFpsPill,
+            onCheckedChange = { onUpdate(settings.copy(showFpsPill = it)) }
+        )
         Text(
             text = stringResource(R.string.ws_label),
             style = MaterialTheme.typography.labelLarge,
@@ -491,11 +596,6 @@ fun Hd2dGraphicsControlsList(
             value = settings.audioMasterVolume,
             valueRange = 0f..1.0f,
             onValueChange = { onUpdate(settings.copy(audioMasterVolume = it)) }
-        )
-        ZeldaLabeledSwitch(
-            label = stringResource(R.string.toggle_fps_pill),
-            checked = settings.showFpsPill,
-            onCheckedChange = { onUpdate(settings.copy(showFpsPill = it)) }
         )
     }
 

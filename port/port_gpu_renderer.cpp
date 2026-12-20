@@ -91,7 +91,6 @@ static const unsigned char kPassthroughVertSpv[] = {
 static const unsigned char kPassthroughFragSpv[] = {
 #include "passthrough.frag.spv.h"
 };
-#ifndef __ANDROID__
 static const unsigned char kLcdGridFragSpv[] = {
 #include "lcd_grid.frag.spv.h"
 };
@@ -124,25 +123,6 @@ static constexpr size_t kCrtCompositeFragSpvSize = sizeof(kCrtCompositeFragSpv);
 static constexpr size_t kCrtRfFragSpvSize = sizeof(kCrtRfFragSpv);
 static constexpr size_t kBlur5hFragSpvSize = sizeof(kBlur5hFragSpv);
 static constexpr size_t kCrtRfP2FragSpvSize = sizeof(kCrtRfP2FragSpv);
-#else
-/* Desktop CRT/RF/LCD/Scanline filters pruned on Android (HD-2D Diorama Mirage handles presentation). */
-#define kLcdGridFragSpv kPassthroughFragSpv
-#define kScanlineFragSpv kPassthroughFragSpv
-#define kHandheldFragSpv kPassthroughFragSpv
-#define kVignetteFragSpv kPassthroughFragSpv
-#define kCrtCompositeFragSpv kPassthroughFragSpv
-#define kCrtRfFragSpv kPassthroughFragSpv
-#define kBlur5hFragSpv kPassthroughFragSpv
-#define kCrtRfP2FragSpv kPassthroughFragSpv
-static constexpr size_t kLcdGridFragSpvSize = sizeof(kPassthroughFragSpv);
-static constexpr size_t kScanlineFragSpvSize = sizeof(kPassthroughFragSpv);
-static constexpr size_t kHandheldFragSpvSize = sizeof(kPassthroughFragSpv);
-static constexpr size_t kVignetteFragSpvSize = sizeof(kPassthroughFragSpv);
-static constexpr size_t kCrtCompositeFragSpvSize = sizeof(kPassthroughFragSpv);
-static constexpr size_t kCrtRfFragSpvSize = sizeof(kPassthroughFragSpv);
-static constexpr size_t kBlur5hFragSpvSize = sizeof(kPassthroughFragSpv);
-static constexpr size_t kCrtRfP2FragSpvSize = sizeof(kPassthroughFragSpv);
-#endif
 static constexpr size_t kPassthroughVertSpvSize = sizeof(kPassthroughVertSpv);
 static constexpr size_t kPassthroughFragSpvSize = sizeof(kPassthroughFragSpv);
 
@@ -1124,6 +1104,28 @@ extern "C" bool Port_GPU_PresentFrame(const uint32_t* fb, int fb_w, int fb_h, in
 
     SDL_EndGPURenderPass(rp);
 
+#ifdef __ANDROID__
+    /* Keep Android top-center FPS/frametime badge accurate in Original GBA mode too! */
+    {
+        extern void Port_Android_UpdateTelemetry(float fps, float frametime_ms, int biome, int render_mode,
+                                                 const char* gpu_name, const char* hdr_fmt_name);
+        static uint64_t sOrigLastNs = 0;
+        static float sOrigSmoothMs = 16.6f;
+        const uint64_t nowNs = SDL_GetTicksNS();
+        if (sOrigLastNs != 0 && nowNs > sOrigLastNs) {
+            float instMs = (float)(nowNs - sOrigLastNs) * 1e-6f;
+            if (instMs < 0.5f) instMs = 0.5f;
+            if (instMs > 200.0f) instMs = 200.0f;
+            sOrigSmoothMs = sOrigSmoothMs * 0.88f + instMs * 0.12f;
+            const float denom = (sOrigSmoothMs > 0.4f) ? sOrigSmoothMs : 0.4f;
+            const char* drv = SDL_GetGPUDeviceDriver(sDevice);
+            Port_Android_UpdateTelemetry(1000.0f / denom, sOrigSmoothMs, 0, 3,
+                                         drv ? drv : "Vulkan 1.1", "SDR");
+        }
+        sOrigLastNs = nowNs;
+    }
+#endif
+
     if (captureTexture) {
         SDL_GPUBlitInfo blit = {};
         blit.source.texture = captureTexture;
@@ -1251,6 +1253,28 @@ extern "C" bool Port_GPU_PresentPrelaunchFrame(void) {
     Port_ImGui_RenderDrawDataGpu(cmd, rp);
 
     SDL_EndGPURenderPass(rp);
+
+#ifdef __ANDROID__
+    /* Keep Android top-center FPS/frametime badge accurate in Original GBA mode too! */
+    {
+        extern void Port_Android_UpdateTelemetry(float fps, float frametime_ms, int biome, int render_mode,
+                                                 const char* gpu_name, const char* hdr_fmt_name);
+        static uint64_t sOrigLastNs = 0;
+        static float sOrigSmoothMs = 16.6f;
+        const uint64_t nowNs = SDL_GetTicksNS();
+        if (sOrigLastNs != 0 && nowNs > sOrigLastNs) {
+            float instMs = (float)(nowNs - sOrigLastNs) * 1e-6f;
+            if (instMs < 0.5f) instMs = 0.5f;
+            if (instMs > 200.0f) instMs = 200.0f;
+            sOrigSmoothMs = sOrigSmoothMs * 0.88f + instMs * 0.12f;
+            const float denom = (sOrigSmoothMs > 0.4f) ? sOrigSmoothMs : 0.4f;
+            const char* drv = SDL_GetGPUDeviceDriver(sDevice);
+            Port_Android_UpdateTelemetry(1000.0f / denom, sOrigSmoothMs, 0, 3,
+                                         drv ? drv : "Vulkan 1.1", "SDR");
+        }
+        sOrigLastNs = nowNs;
+    }
+#endif
     SDL_SubmitGPUCommandBuffer(cmd);
     return true;
 }

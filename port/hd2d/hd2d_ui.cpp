@@ -141,7 +141,7 @@ void Port_HD2D_DrawImGui(void) {
             changed = true;
         if (ImGui::SliderFloat("Shadow Softness", &cfg->diorama_shadow_softness, 0.40f, 2.50f, "%.2f"))
             changed = true;
-        if (ImGui::SliderFloat("Daylight Filmic Grading", &cfg->color_grading, 0.00f, 1.50f, "%.2f")) changed = true;
+        if (ImGui::SliderFloat("ALTTP Color Grading", &cfg->color_grading, 0.00f, 1.50f, "%.2f")) changed = true;
         if (ImGui::SliderFloat("Mirage Height Scale", &cfg->diorama_height_scale, 0.50f, 1.80f, "%.2fx"))
             changed = true;
         if (ImGui::SliderFloat("Camera Pitch (deg)", &cfg->diorama_pitch_deg, 35.0f, 82.0f, "%.1f deg")) changed = true;

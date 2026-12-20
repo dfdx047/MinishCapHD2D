@@ -63,42 +63,26 @@ vec3 applyDioramaGrade(vec3 c, float strength, int biome) {
     float sf = min(s, 1.25);
 
     if (biome == 0 || biome == 1) {
-        /* === ALTTP HD-2D Anti-Neon Filmic Grading (t17_golden_clearing.png) ===
-         * 1. Converts raw GBA neon lime-green into rich painterly emerald/moss green
-         *    while preserving vibrant red/orange flowers, rupees, and Link's hair/tunic!
-         * 2. Locks deep foliage & cast shadows into rich cool emerald-petroleum (#142930)
-         *    contrasted against warm golden amber sunlight (#FFE4A4)! */
+        /* === Faithful Hue-Preserving Minish Cap Cinematic Finish ===
+         * ZERO global hue rotation: Zelda's blonde hair stays 100% golden blonde,
+         * dirt paths stay warm earth, grass & tunic stay true to Capcom's art direction!
+         * Applies strictly luminance-preserving contrast & crisp shadow depth. */
         float l = dot(g, vec3(0.299, 0.587, 0.114));
+        if (l > 1e-4) {
+            /* Hue-invariant luminance S-curve: scales RGB proportionally so R:G:B never shifts! */
+            float lCurve = l * l * (3.0 - 2.0 * l);
+            float lNew = mix(l, lCurve, 0.24 * sf);
+            /* Subtle firm shadow anchor for richer outlines & deeper tree shadows */
+            lNew *= mix(0.88, 1.0, smoothstep(0.0, 0.28, l));
+            g = g * (lNew / l);
+        }
 
-        /* Detect raw GBA neon lime-green (high G, moderate R, low B) across BOTH midtones & sunlit grass */
-        float greenExcess = clamp((g.g - max(g.r * 0.88, g.b)) * 2.6, 0.0, 1.0);
-        float limeMask = greenExcess * smoothstep(0.16, 0.62, g.g) * (1.0 - smoothstep(0.48, 0.90, g.b));
-        /* Shift raw GBA lime-yellow into rich painterly ALTTP emerald/meadow green while preserving warm highlights */
-        float shMask = 1.0 - smoothstep(0.28, 0.78, l);
-        vec3 emeraldShift = vec3(g.r * mix(0.87, 0.80, shMask),
-                                 g.g * mix(0.90, 0.86, shMask),
-                                 clamp(g.b + mix(0.055, 0.075, shMask), 0.0, 1.0));
-        g = mix(g, emeraldShift, limeMask * 0.70 * sf);
-
-        /* Preserve crisp accent vibrancy (flowers, rupees, Link) while taming neon yellow roads */
-        float l1 = dot(g, vec3(0.299, 0.587, 0.114));
-        float accentMask = smoothstep(0.08, 0.34, g.r - g.g) + smoothstep(0.12, 0.40, g.b - g.r);
-        float satPop = mix(1.0, 1.09, sf) + clamp(accentMask, 0.0, 1.0) * 0.08 * sf;
-        float hiYellow = smoothstep(0.62, 0.90, l1) * smoothstep(0.22, 0.54, min(g.r, g.g) - g.b);
-        satPop = mix(satPop, 0.88, hiYellow * 0.62);
-        g = mix(vec3(l1), g, satPop);
-
-        /* Deep cinematic shadow toe + crisp S-curve (dense darks, zero milky haze!) */
-        vec3 sCurve = g * g * (3.0 - 2.0 * g);
-        g = mix(g, sCurve, 0.24 * sf);
-        g *= mix(0.88, 1.0, smoothstep(0.0, 0.26, l1));
-
-        /* Warm Golden Sunlight (#FFE4A4) x Cool Deep Emerald-Petroleum (#142930) split-tone! */
+        /* Very gentle cool-shadow / neutral-warm daylight balance (never shifts yellows green!) */
         float l2 = dot(g, vec3(0.299, 0.587, 0.114));
-        vec3 coolSh = (biome == 1) ? vec3(0.68, 0.86, 0.94) : vec3(0.76, 0.88, 1.00);
-        vec3 warmHi = vec3(1.06, 1.01, 0.90);
-        vec3 splitTone = mix(coolSh, warmHi, smoothstep(0.22, 0.68, l2));
-        g *= mix(vec3(1.0), splitTone, 0.72 * sf);
+        vec3 coolSh = vec3(0.92, 0.96, 1.05);
+        vec3 warmHi = vec3(1.02, 1.01, 0.98);
+        vec3 splitTone = mix(coolSh, warmHi, smoothstep(0.20, 0.65, l2));
+        g *= mix(vec3(1.0), splitTone, 0.42 * sf);
     } else {
         /* Dungeons / Cave of Flames / Interiors: deep dramatic indigo/wine shadows
          * contrasting with vivid warm torches, lantern, portals & molten lava HDR! */

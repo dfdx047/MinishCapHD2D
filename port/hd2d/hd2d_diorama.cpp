@@ -2331,9 +2331,11 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
 
     /* =========================================================================
      * PASS A: 3D Directional Shadow Map (Depth-Only with Alpha Cutout)
-     * Skipped completely in clean house/shop interiors (zero GPU cost!).
+     * Skipped in clean house interiors AND in outdoor Mirage mode (where organic
+     * pixel-silhouette raymarch shadows run directly in Pass B with zero 16x16 boxes!).
      * ========================================================================= */
-    if (!world->is_clean_interior) {
+    const bool isOutdoorScene = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
+    if (!world->is_clean_interior && !(mirageMode && isOutdoorScene)) {
         SDL_GPUDepthStencilTargetInfo dep{};
         dep.texture = sD.shadow_tex;
         dep.clear_depth = 1.0f;
@@ -2384,7 +2386,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         ct.store_op = SDL_GPU_STOREOP_STORE;
 
         const bool isOutdoor = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
-        const float biomeShadowMul = isOutdoor ? 0.56f : (world->biome == HD2D_BIOME_INTERIOR ? 0.0f : 0.45f);
+        const float biomeShadowMul = isOutdoor ? 1.0f : (world->biome == HD2D_BIOME_INTERIOR ? 0.0f : 0.45f);
         const float ambMul = cfg->ambient_intensity;
 
         MirageSceneUbo mu{};
@@ -2395,29 +2397,28 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         mu.sunDirAndShadow[3] = cfg->diorama_shadow_strength * biomeShadowMul;
 
         if (isOutdoor && !world->is_twilight_area) {
-            /* ALTTP HD-2D Golden Sunlight (#FFE4A4) x Deep Cool Emerald-Petroleum Shadows:
-             * Sunlit clearings & foliage gleam warm gold; canopy/building shadows drop into
-             * rich, cinematic emerald-teal/indigo depth (zero washed-out neon GBA look!). */
+            /* Faithful crisp daylight: preserves original Minish Cap hues (blonde hair stays
+             * golden blonde, warm dirt roads & Capcom greens intact) with clean cool shadow depth! */
             if (world->biome == HD2D_BIOME_FOREST) {
-                mu.sunColorAndSoft[0] = 0.58f * ambMul;
-                mu.sunColorAndSoft[1] = 0.50f * ambMul;
-                mu.sunColorAndSoft[2] = 0.33f * ambMul;
-                mu.ambientAndBiome[0] = 0.44f * ambMul;
-                mu.ambientAndBiome[1] = 0.54f * ambMul;
-                mu.ambientAndBiome[2] = 0.60f * ambMul;
-                mu.shadowTintAndAO[0] = 0.34f;
-                mu.shadowTintAndAO[1] = 0.52f;
-                mu.shadowTintAndAO[2] = 0.62f;
+                mu.sunColorAndSoft[0] = 0.46f * ambMul;
+                mu.sunColorAndSoft[1] = 0.44f * ambMul;
+                mu.sunColorAndSoft[2] = 0.36f * ambMul;
+                mu.ambientAndBiome[0] = 0.54f * ambMul;
+                mu.ambientAndBiome[1] = 0.57f * ambMul;
+                mu.ambientAndBiome[2] = 0.62f * ambMul;
+                mu.shadowTintAndAO[0] = 0.48f;
+                mu.shadowTintAndAO[1] = 0.58f;
+                mu.shadowTintAndAO[2] = 0.72f;
             } else {
-                mu.sunColorAndSoft[0] = 0.56f * ambMul;
-                mu.sunColorAndSoft[1] = 0.49f * ambMul;
-                mu.sunColorAndSoft[2] = 0.34f * ambMul;
-                mu.ambientAndBiome[0] = 0.50f * ambMul;
-                mu.ambientAndBiome[1] = 0.56f * ambMul;
+                mu.sunColorAndSoft[0] = 0.44f * ambMul;
+                mu.sunColorAndSoft[1] = 0.43f * ambMul;
+                mu.sunColorAndSoft[2] = 0.38f * ambMul;
+                mu.ambientAndBiome[0] = 0.57f * ambMul;
+                mu.ambientAndBiome[1] = 0.59f * ambMul;
                 mu.ambientAndBiome[2] = 0.64f * ambMul;
-                mu.shadowTintAndAO[0] = 0.42f;
-                mu.shadowTintAndAO[1] = 0.56f;
-                mu.shadowTintAndAO[2] = 0.70f;
+                mu.shadowTintAndAO[0] = 0.54f;
+                mu.shadowTintAndAO[1] = 0.62f;
+                mu.shadowTintAndAO[2] = 0.78f;
             }
         } else if (world->biome == HD2D_BIOME_INTERIOR) {
             /* Warm, cozy, crisp interiors with gentle window sunlight contrast. */
@@ -2485,7 +2486,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         mu.extraFlags[0] = cfg->water_shader_enabled ? cfg->water_intensity : 0.0f;
         mu.extraFlags[1] = cfg->lighting_enabled ? cfg->dynamic_light_intensity : 0.0f;
         mu.extraFlags[2] = cfg->color_grading;
-        mu.extraFlags[3] = 0.0f;
+        mu.extraFlags[3] = cfg->diorama_height_scale;
 
         /* Continuous open-sky clouds across ALL open-air outdoor areas (including Castle
          * Garden, Minish Village & Shrine exterior so clouds never cut off on outdoor borders!).

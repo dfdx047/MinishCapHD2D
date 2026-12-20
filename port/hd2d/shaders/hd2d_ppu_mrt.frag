@@ -494,7 +494,9 @@ void main() {
     float emissive = (mrt.mrtFlags.w != 0u)
                          ? estimate_pixel_emissive(worldRgb, isEntity, isEntity && w_obj_emissive)
                          : 0.0;
+    /* Exact pixel-by-pixel BG1 canopy/roof silhouette opacity for organic raymarch shadows. */
+    float bg1Alpha = (bg_on[1] && vis_bg[1] && bg_op[1]) ? 1.0 : 0.0;
 
     oWorldColor = vec4(worldRgb, 1.0);
-    oWorldMeta = vec4(depthClass, emissive, entityFlag, 1.0);
+    oWorldMeta = vec4(depthClass, emissive, entityFlag, bg1Alpha);
 }

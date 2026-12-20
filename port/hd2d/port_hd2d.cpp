@@ -104,6 +104,9 @@ static const unsigned char kHd2dParticleVertSpv[] = {
 static const unsigned char kHd2dParticleFragSpv[] = {
 #include "hd2d_particle.frag.spv.h"
 };
+static const unsigned char kHd2dScreenFilterFragSpv[] = {
+#include "hd2d_screen_filter.frag.spv.h"
+};
 
 /* Live telemetry exposed to hd2d_ui.cpp for the F8 HD-2D Remaster panel. */
 struct Hd2dLiveTelemetry {
@@ -235,6 +238,7 @@ struct Hd2dGpuState {
     SDL_GPUShader* frag_composite = nullptr;
     SDL_GPUShader* vert_particle = nullptr;
     SDL_GPUShader* frag_particle = nullptr;
+    SDL_GPUShader* frag_screen_filter = nullptr;
 
     SDL_GPUGraphicsPipeline* pipe_mrt = nullptr;
     SDL_GPUGraphicsPipeline* pipe_surface = nullptr;
@@ -245,6 +249,12 @@ struct Hd2dGpuState {
     SDL_GPUGraphicsPipeline* pipe_bloom_up = nullptr;
     SDL_GPUGraphicsPipeline* pipe_composite = nullptr;
     SDL_GPUGraphicsPipeline* pipe_particle = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_screen_filter = nullptr;
+
+    /* Lazy-allocated intermediate swapchain target for optional final screen filter pass. */
+    int filter_w = 0;
+    int filter_h = 0;
+    SDL_GPUTexture* filter_src_tex = nullptr;
 
     SDL_GPUSampler* sampler_nearest = nullptr;
     SDL_GPUSampler* sampler_linear = nullptr;
@@ -547,10 +557,12 @@ bool EnsureInit(void) {
                                          SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, "hd2d_particle.vert");
     sGpu.frag_particle = MakeSpirvShader(dev, kHd2dParticleFragSpv, sizeof(kHd2dParticleFragSpv),
                                          SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 1, "hd2d_particle.frag");
+    sGpu.frag_screen_filter = MakeSpirvShader(dev, kHd2dScreenFilterFragSpv, sizeof(kHd2dScreenFilterFragSpv),
+                                              SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 1, "hd2d_screen_filter.frag");
 
     if (!sGpu.vert_quad || !sGpu.frag_mrt || !sGpu.frag_surface || !sGpu.frag_light || !sGpu.frag_water ||
         !sGpu.frag_bloom_pre || !sGpu.frag_bloom_down || !sGpu.frag_bloom_up || !sGpu.frag_composite ||
-        !sGpu.vert_particle || !sGpu.frag_particle) {
+        !sGpu.vert_particle || !sGpu.frag_particle || !sGpu.frag_screen_filter) {
         Port_HD2D_Shutdown();
         sGpu.init_tried = true;
         return false;
@@ -577,6 +589,8 @@ bool EnsureInit(void) {
     sGpu.pipe_composite =
         MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_composite, &sGpu.swap_fmt, 1, "hd2d_composite");
     sGpu.pipe_particle = MakeParticlePipeline(dev, sGpu.vert_particle, sGpu.frag_particle, sGpu.swap_fmt);
+    sGpu.pipe_screen_filter =
+        MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_screen_filter, &sGpu.swap_fmt, 1, "hd2d_screen_filter");
 
     SDL_GPUSamplerCreateInfo sci;
     SDL_zero(sci);
@@ -1008,6 +1022,9 @@ extern "C" void Port_HD2D_Shutdown(void) {
         if (sGpu.particle_vb) { SDL_ReleaseGPUBuffer(d, sGpu.particle_vb); sGpu.particle_vb = nullptr; }
         ReleaseTexture(d, sGpu.occ_tex);
         ReleaseTexture(d, sGpu.mat_tex);
+        ReleaseTexture(d, sGpu.filter_src_tex);
+        sGpu.filter_w = 0;
+        sGpu.filter_h = 0;
         if (sGpu.sampler_nearest) { SDL_ReleaseGPUSampler(d, sGpu.sampler_nearest); sGpu.sampler_nearest = nullptr; }
         if (sGpu.sampler_linear) { SDL_ReleaseGPUSampler(d, sGpu.sampler_linear); sGpu.sampler_linear = nullptr; }
         if (sGpu.sampler_repeat) { SDL_ReleaseGPUSampler(d, sGpu.sampler_repeat); sGpu.sampler_repeat = nullptr; }
@@ -1027,12 +1044,14 @@ extern "C" void Port_HD2D_Shutdown(void) {
         relPipe(sGpu.pipe_bloom_up);
         relPipe(sGpu.pipe_composite);
         relPipe(sGpu.pipe_particle);
+        relPipe(sGpu.pipe_screen_filter);
         relShader(sGpu.vert_quad);
         relShader(sGpu.frag_mrt);
         relShader(sGpu.frag_surface);
         relShader(sGpu.frag_light);
         relShader(sGpu.frag_water);
         relShader(sGpu.frag_bloom_pre);
+        relShader(sGpu.frag_screen_filter);
         relShader(sGpu.frag_bloom_down);
         relShader(sGpu.frag_bloom_up);
         relShader(sGpu.frag_composite);
@@ -1085,9 +1104,9 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
 #ifdef __ANDROID__
     {
         static float sSmoothFtMs = 16.6f;
-        const float instMs = std::clamp(dtSec * 1000.0f, 1.0f, 200.0f);
-        sSmoothFtMs = sSmoothFtMs * 0.90f + instMs * 0.10f;
-        const float smoothFps = 1000.0f / std::max(sSmoothFtMs, 0.5f);
+        const float instMs = std::clamp(dtSec * 1000.0f, 0.5f, 200.0f);
+        sSmoothFtMs = sSmoothFtMs * 0.88f + instMs * 0.12f;
+        const float smoothFps = 1000.0f / std::max(sSmoothFtMs, 0.4f);
         const char* hdrName = (sGpu.hdr_fmt == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) ? "RGBA16F"
                             : (sGpu.hdr_fmt == SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT)   ? "R11G11B10F"
                                                                                          : "RGBA8";
@@ -1096,6 +1115,64 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
                                      gpuDrv ? gpuDrv : "Vulkan 1.1", hdrName);
     }
 #endif
+
+    /* Optional final Screen Filter pass (CRT / LCD Grid / Handheld / Scanlines / Vignette):
+     * 100% real GPU bypass when disabled or preset == 0 (zero extra texture, zero extra pass!). */
+    const bool useScreenFilter = cfg->screen_filter_enabled && cfg->screen_filter_preset > 0 &&
+                                 cfg->screen_filter_intensity > 0.005f && sGpu.pipe_screen_filter != nullptr;
+    SDL_GPUTexture* finalTarget = swap_tex;
+    if (useScreenFilter) {
+        if (!sGpu.filter_src_tex || sGpu.filter_w != swap_w || sGpu.filter_h != swap_h) {
+            ReleaseTexture(sGpu.dev, sGpu.filter_src_tex);
+            sGpu.filter_src_tex = CreateTargetTex(sGpu.dev, swap_w, swap_h, sGpu.swap_fmt,
+                                                  SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+            sGpu.filter_w = sGpu.filter_src_tex ? swap_w : 0;
+            sGpu.filter_h = sGpu.filter_src_tex ? swap_h : 0;
+        }
+        if (sGpu.filter_src_tex) {
+            finalTarget = sGpu.filter_src_tex;
+        }
+    }
+
+    auto finishWithOptionalFilter = [&](bool renderedOk) -> bool {
+        if (!renderedOk) {
+            return false;
+        }
+        if (useScreenFilter && finalTarget == sGpu.filter_src_tex && sGpu.filter_src_tex) {
+            struct ScreenFilterUbo {
+                float sizeAndLogical[4];
+                float filterCore[4];
+                float filterDetail[4];
+            } fu{};
+            fu.sizeAndLogical[0] = (float)swap_w;
+            fu.sizeAndLogical[1] = (float)swap_h;
+            fu.sizeAndLogical[2] = (float)logW;
+            fu.sizeAndLogical[3] = (float)logH;
+            fu.filterCore[0] = (float)cfg->screen_filter_preset;
+            fu.filterCore[1] = cfg->screen_filter_intensity;
+            fu.filterCore[2] = cfg->screen_filter_scanlines;
+            fu.filterCore[3] = cfg->screen_filter_curvature;
+            fu.filterDetail[0] = cfg->screen_filter_lcd_grid;
+            fu.filterDetail[1] = cfg->screen_filter_sharpness;
+
+            SDL_GPUColorTargetInfo fct;
+            SDL_zero(fct);
+            fct.texture = swap_tex;
+            fct.load_op = SDL_GPU_LOADOP_DONT_CARE;
+            fct.store_op = SDL_GPU_STOREOP_STORE;
+
+            SDL_GPUTextureSamplerBinding fbind = { sGpu.filter_src_tex, sGpu.sampler_linear };
+            SDL_GPURenderPass* frp = SDL_BeginGPURenderPass(cmd, &fct, 1, nullptr);
+            SDL_GPUViewport fvp = { 0.0f, 0.0f, (float)swap_w, (float)swap_h, 0.0f, 1.0f };
+            SDL_SetGPUViewport(frp, &fvp);
+            SDL_BindGPUGraphicsPipeline(frp, sGpu.pipe_screen_filter);
+            SDL_BindGPUFragmentSamplers(frp, 0, &fbind, 1);
+            SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu));
+            SDL_DrawGPUPrimitives(frp, 4, 1, 0, 0);
+            SDL_EndGPURenderPass(frp);
+        }
+        return true;
+    };
 
     /* Collect read-only C-side world snapshot + simulate native HD particles. */
     Hd2d_World_Collect(&sWorld, logW, logH, dtSec);
@@ -1183,11 +1260,11 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
         shared.sampler_nearest = sGpu.sampler_nearest;
         shared.sampler_linear = sGpu.sampler_linear;
 
-        if (Hd2d_Diorama_Render(cmd, shared, swap_tex, swap_w, swap_h, original_tex, sGpu.world_color,
+        if (Hd2d_Diorama_Render(cmd, shared, finalTarget, swap_w, swap_h, original_tex, sGpu.world_color,
                                 sGpu.world_meta, sGpu.mat_tex, sGpu.hud_color, sGpu.occ_tex, sGpu.particle_vb,
                                 particleVerts, logW, logH, &sWorld, cfg)) {
             sTelemetry.diorama_active = true;
-            return true;
+            return finishWithOptionalFilter(true);
         }
     }
     sTelemetry.diorama_active = false;
@@ -1475,7 +1552,7 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
 
         SDL_GPUColorTargetInfo ct;
         SDL_zero(ct);
-        ct.texture = swap_tex;
+        ct.texture = finalTarget;
         ct.clear_color = clearColor;
         ct.load_op = SDL_GPU_LOADOP_CLEAR;
         ct.store_op = SDL_GPU_STOREOP_STORE;
@@ -1536,7 +1613,7 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
         SDL_EndGPURenderPass(rp);
     }
 
-    return true;
+    return finishWithOptionalFilter(true);
 }
 
 #endif /* TMC_GPU_RENDERER */

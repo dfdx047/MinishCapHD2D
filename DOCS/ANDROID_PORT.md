@@ -69,3 +69,15 @@ Os APKs validados são copiados para:
    ```bash
    python3 build.py --usa
    ```
+
+## 4. Recursos de Desempenho, Imersão e Filtros de Tela (v2)
+
+- **FPS > 60 + VSync ao vivo (`GameActivity.kt`, `port_bios.c`, `port_ppu.cpp`, `hd2d_jni.cpp`):**
+  - Opções completas de FPS (`30`, `60`, `90`, `120`, `144`, `Auto (Tela)`, `Ilimitado`) + toggle `VSync` sincronizados na Launcher e no Overlay Lateral In-Game.
+  - Destravamento em 3 camadas: `Display.Mode` de maior taxa (`preferredDisplayModeId`), `Surface.setFrameRate()` (API 30+), swapchain Vulkan ao vivo (`FIFO` ↔ `IMMEDIATE`/`MAILBOX`) e frame pacer desacoplado sem acelerar o tick do jogo no modo `Ilimitado`.
+- **Modo Imersivo Permanente (`GameActivity.kt`, `InGameSideOverlay.kt`):**
+  - `WindowCompat.setDecorFitsSystemWindows(false)`, `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS`, `hideSystemBars()` em `onCreate`/`onStart`/`onResume`/`onWindowFocusChanged`/`OnApplyWindowInsetsListener` e abertura/fechamento do overlay; pílula de `FPS • ms` reposicionada no topo-central.
+- **100% dos Filtros/Shaders de Tela do PC portados para Android (`port/shaders/build/*.spv`, `hd2d_screen_filter.frag`):**
+  - Todos os `.spv` empacotados em `assets/shaders/` (validados com `spirv-val --target-env vulkan1.1`): `Grade LCD`, `GBA Portátil`, `Scanlines`, `CRT Compósito`, `CRT RF`, `Vinheta` + `Correção de Cor GBA`, com chave mestre `screenFilterEnabled` (bypass 100% GPU custo zero quando desligado) e sliders ao vivo sincronizados entre Launcher e Overlay Lateral.
+- **Sombras Orgânicas sem Granulado + Fidelidade de Cores (`hd2d_mirage_scene.frag`, `hd2d_diorama_composite.frag`):**
+  - Sombras externas puramente por silhueta real de pixel (`BG1` + base/pés de `OBJ` sem portas) com filtro espacial determinístico de 5 taps (zero blocos 16×16, zero pontinhos pretos/chuvisco) e curva de contraste invariante de matiz (100% fiel à paleta original de *The Minish Cap*).

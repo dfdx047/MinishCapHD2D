@@ -109,13 +109,12 @@ fun InGameHudAndSideOverlay(
             )
         }
 
-        // 2. Optional crisp corner FPS, Frametime & Active Fast-Forward badge
+        // 2. Discreet Top-Center FPS, Frametime & Active Fast-Forward badge (clear of Hearts & L/R!)
         if ((settings.showFpsPill || telemetry.ffSpeed > 1) && !editLayoutMode) {
             Surface(
                 modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .displayCutoutPadding()
-                    .padding(start = 10.dp, top = 8.dp),
+                    .align(Alignment.TopCenter)
+                    .padding(top = 6.dp),
                 shape = RoundedCornerShape(50),
                 color = ZeldaColors.ForestDeep.safeAlpha(0.68f),
                 border = BorderStroke(

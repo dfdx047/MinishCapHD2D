@@ -425,3 +425,7 @@ Sobre a arquitetura contínua `Diorama Mirage` (sem cubos extrudados visíveis e
 - **Tilt-Shift Contido + Bypass Real na GPU (`hd2d_config.*`, `hd2d_ui.cpp`, `hd2d_diorama.cpp`, `Hd2dSettings.kt`):**
   - Faixa focal ampliada para `0.34f` (~68% centrais 100% nítidos, `tiltShiftStrength = 0.88f`) e chave `tilt_shift_enabled` (também via `TMC_HD2D_TILTSHIFT=0/1` e overlay Android) pulando integralmente `Pass D1` + `Pass D2` quando desativada.
 - **Evidências de QA:** `DOCS/qa_screenshots/alttp_look/` (`01_hyrule_town`, `02_minish_woods`, `02_minish_woods_notilt`, `03_lake_hylia`, `04_deepwood`, `05_cave_flames` + splits 50/50) validados lado a lado com `DOCS/refs/frames/alttp/`.
+- **Refino Final — Sombras Lisas por Silhueta Real + Paleta Fiel + Filtros de Tela (`fix_shadow_color/` & `alttp_noblocks/`):**
+  - Sombras externas migradas 100% para raymarch determinístico com filtro espacial 5-tap sobre `WorldMeta.a` (`BG1` copas/telhados) e base/pés de `OBJ` (portas `HOUSE_DOOR_EXT` excluídas; grama alta `ACT_TILE_47` atenuada a `0.25×`) — zero grade 16×16 e zero granulado/stipple.
+  - Grading diurno substituído por curva de contraste invariante de matiz (zero distorção verde em cabelos loiros ou estradas), mantendo interiores de casas em bypass limpo (`is_clean_interior`).
+  - Adicionado `hd2d_screen_filter.frag` (Vulkan 1.1) com bypass real na GPU quando desligado e paridade completa de filtros de tela + FPS > 60 / VSync no PC e Android.

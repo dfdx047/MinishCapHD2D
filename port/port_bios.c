@@ -966,7 +966,9 @@ void VBlankIntrWait(void) {
          * an engine tick. ---- */
         u64 entryNs = SDL_GetTicksNS();
         u32 targetFps = Port_Config_TargetFps();
-        bool uncappedTicks = sFastForward || targetFps == 0;
+        /* Fast-forward runs uncapped engine ticks; targetFps == 0 (Unlimited) keeps
+         * normal 60 Hz gameplay speed while presenting uncapped at max GPU FPS! */
+        bool uncappedTicks = sFastForward;
         u64 tickPeriodNs = 0;
         u64 renderPeriodNs;
         u64 now;
@@ -993,12 +995,15 @@ void VBlankIntrWait(void) {
             }
 #endif
         }
-        /* Render cadence. During fast-forward / uncapped ticks the preset
-         * has no meaningful relation to ticks, so present at a fixed 60 Hz
-         * real-time cadence for feedback while the engine runs free. Under
-         * console parity Port_Config_FrameTimeNs pins this to the GBA rate,
-         * which intentionally also pins presentation to one-per-tick. */
-        renderPeriodNs = (targetFps != 0 && !sFastForward) ? Port_Config_FrameTimeNs() : 16666667ULL;
+        /* Render cadence: targetFps > 0 paces presents on the target grid (30/60/90/120/144);
+         * targetFps == 0 (Unlimited) uses 0 ns renderPeriodNs so presents run flat out! */
+        if (sFastForward) {
+            renderPeriodNs = 16666667ULL;
+        } else if (targetFps == 0) {
+            renderPeriodNs = 0ULL;
+        } else {
+            renderPeriodNs = Port_Config_FrameTimeNs();
+        }
 
         now = entryNs;
         if (tickPeriodNs == 0) {

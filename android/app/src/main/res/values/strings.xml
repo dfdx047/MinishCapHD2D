@@ -83,7 +83,8 @@
     <string name="sec_clouds_rays">Clouds &amp; Sun Rays</string>
     <string name="sec_water_particles">Water, Relief &amp; Particles</string>
     <string name="sec_compare">50/50 Live Compare</string>
-    <string name="sec_display_audio">Display &amp; Audio</string>
+    <string name="sec_screen_filters">Screen Filters &amp; Shaders</string>
+    <string name="sec_display_audio">Display, FPS &amp; Audio</string>
     <string name="sec_controls">Touch &amp; Gamepad Controls</string>
     <string name="sec_states">Save States &amp; Session</string>
 
@@ -117,7 +118,7 @@
     <string name="slider_mirage_height">3D Relief Height</string>
     <string name="slider_contact_ao">Contact AO</string>
     <string name="slider_sun_bloom">Sunlight Bloom</string>
-    <string name="slider_daylight_grading">Daylight Grading</string>
+    <string name="slider_daylight_grading">Color Grading (ALTTP)</string>
     <string name="slider_ambient">Ambient Light</string>
     <string name="slider_dynamic_light">Dynamic Lights</string>
     <string name="slider_cloud_strength">Cloud Shadows</string>
@@ -218,4 +219,26 @@
     <string name="about_credits_title">Open-Source Credits</string>
     <string name="about_credits_body">Built on top of Project Picori (999sian/tmc), zeldaret/tmc decompilation, and SDL3. Requires your own legally obtained USA GBA ROM.</string>
     <string name="about_upstream_title">Project Picori Upstream</string>
+
+    <!-- Performance (>60 FPS + VSync) & Screen Filters -->
+    <string name="fps_limit_label">FPS Limit</string>
+    <string name="fps_auto">Auto (Display)</string>
+    <string name="fps_unlimited">Unlimited</string>
+    <string name="toggle_vsync">VSync</string>
+    <string name="toggle_vsync_sub">On = smooth display refresh (90/120/144 Hz); Off = uncapped</string>
+    <string name="toggle_screen_filter">Enable Screen Filter</string>
+    <string name="toggle_screen_filter_sub">GPU bypass (0 cost) when turned off</string>
+    <string name="filter_none">None</string>
+    <string name="filter_lcd_grid">LCD Grid</string>
+    <string name="filter_handheld">Handheld GBA</string>
+    <string name="filter_scanlines">Scanlines</string>
+    <string name="filter_crt_composite">CRT Composite</string>
+    <string name="filter_crt_rf">CRT RF</string>
+    <string name="filter_vignette">Vignette</string>
+    <string name="slider_filter_intensity">Filter Intensity</string>
+    <string name="slider_filter_scanlines">Scanlines Strength</string>
+    <string name="slider_filter_curvature">CRT Curvature</string>
+    <string name="slider_filter_lcd_grid">LCD Grid Strength</string>
+    <string name="slider_filter_sharpness">Sharpness (Pixel ↔ Smooth)</string>
+    <string name="toggle_gba_color_correction">GBA Color Correction</string>
 </resources>

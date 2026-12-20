@@ -105,6 +105,15 @@ typedef struct Hd2dConfig {
     float vignette_intensity;
     bool tilt_shift_enabled;
     float tilt_shift_strength;
+
+    /* Final Screen Filter & Shaders (PC + Android, works on Original & HD-2D, 100% GPU bypass when off) */
+    bool screen_filter_enabled;
+    int screen_filter_preset;       /* 0=Off, 1=LCD Grid, 2=Handheld GBA, 3=Scanlines, 4=CRT Composite, 5=CRT RF, 6=Vignette */
+    float screen_filter_intensity;  /* 0.0..1.5 (default 0.85) */
+    float screen_filter_scanlines;  /* 0.0..1.0 (default 0.50) */
+    float screen_filter_curvature;  /* 0.0..0.35 (default 0.10) */
+    float screen_filter_lcd_grid;   /* 0.0..1.0 (default 0.55) */
+    float screen_filter_sharpness;  /* 0.0..1.0 (default 1.00) */
 } Hd2dConfig;
 
 void Hd2d_Config_SetDefaults(Hd2dConfig* cfg);

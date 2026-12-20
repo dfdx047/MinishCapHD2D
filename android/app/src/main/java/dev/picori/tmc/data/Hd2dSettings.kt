@@ -35,7 +35,7 @@ data class Hd2dSettings(
 
     // ---- Sunlight & Bloom ----
     val sunBloomIntensity: Float = 0.46f,          // 0..1.2
-    val daylightGradingStrength: Float = 0.90f,    // 0..1.4
+    val daylightGradingStrength: Float = 0.65f,    // 0..1.4 (Faithful contrast finish: 0=GBA, 0.65=calibrated)
     val ambientIntensity: Float = 1.00f,           // 0.5..1.5
     val dynamicLightIntensity: Float = 1.05f,      // 0..1.8
 
@@ -51,8 +51,18 @@ data class Hd2dSettings(
     val microTextureStrength: Float = 0.85f,       // 0..1.5
     val normalStrength: Float = 0.80f,             // 0..1.5
 
-    // ---- Display, Audio & Liquid Glass Touch Controls ----
+    // ---- Display, Performance (>60 FPS + VSync), Screen Filters & Liquid Glass Controls ----
     val widescreenMode: Int = WIDESCREEN_16_9,     // 0 = 16:9, 1 = Fullscreen (21:9), 2 = GBA 3:2
+    val targetFps: Int = FPS_AUTO,                 // -1 = Auto (Display Hz), 0 = Unlimited, 30/60/90/120/144
+    val vsyncEnabled: Boolean = true,              // true = FIFO (display Hz), false = IMMEDIATE/MAILBOX
+    val gbaColorCorrection: Boolean = true,        // GBA reflective-LCD color transform
+    val screenFilterEnabled: Boolean = false,      // false = 100% GPU pass bypass (0 cost)
+    val screenFilterPreset: Int = FILTER_NONE,     // 0=None, 1=LCD, 2=Handheld, 3=Scanlines, 4=CRT Comp, 5=CRT RF, 6=Vignette
+    val screenFilterIntensity: Float = 0.85f,      // 0..1.5
+    val screenFilterScanlines: Float = 0.50f,      // 0..1.0
+    val screenFilterCurvature: Float = 0.10f,      // 0..0.35
+    val screenFilterLcdGrid: Float = 0.55f,        // 0..1.0
+    val screenFilterSharpness: Float = 1.00f,      // 0..1.0 (1=crisp pixel, 0=soft linear)
     val audioMasterVolume: Float = 1.00f,          // 0..1
     val touchMode: Int = TOUCH_AUTO,               // 0 = Auto (hide on gamepad), 1 = Always, 2 = Hidden
     val touchOpacity: Float = 0.78f,               // 0.25..1.0
@@ -119,7 +129,14 @@ data class Hd2dSettings(
             waterEffectEnabled = d.waterEffectEnabled,
             particlesEnabled = d.particlesEnabled,
             microTextureStrength = d.microTextureStrength,
-            normalStrength = d.normalStrength
+            normalStrength = d.normalStrength,
+            screenFilterEnabled = d.screenFilterEnabled,
+            screenFilterPreset = d.screenFilterPreset,
+            screenFilterIntensity = d.screenFilterIntensity,
+            screenFilterScanlines = d.screenFilterScanlines,
+            screenFilterCurvature = d.screenFilterCurvature,
+            screenFilterLcdGrid = d.screenFilterLcdGrid,
+            screenFilterSharpness = d.screenFilterSharpness
         )
     }
 
@@ -148,6 +165,17 @@ data class Hd2dSettings(
         const val WIDESCREEN_16_9 = 0
         const val WIDESCREEN_FULL = 1
         const val WIDESCREEN_GBA_3_2 = 2
+
+        const val FPS_AUTO = -1
+        const val FPS_UNLIMITED = 0
+
+        const val FILTER_NONE = 0
+        const val FILTER_LCD_GRID = 1
+        const val FILTER_HANDHELD = 2
+        const val FILTER_SCANLINES = 3
+        const val FILTER_CRT_COMPOSITE = 4
+        const val FILTER_CRT_RF = 5
+        const val FILTER_VIGNETTE = 6
 
         const val TOUCH_AUTO = 0
         const val TOUCH_ALWAYS = 1

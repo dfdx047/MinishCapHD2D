@@ -47,6 +47,9 @@ void Port_Android_SetInMenu(bool in_menu);
 /* Active fast-forward speed multiplier (1 = normal, 2 = 2x, 3 = 3x). */
 int Port_Android_GetFastForwardMultiplier(void);
 
+/* Active Android display refresh rate in Hz (pushed from GameActivity Display.Mode). */
+int Port_Android_GetDisplayRefreshHz(void);
+
 /* Process customizable physical gamepad hotkeys (FF, Save/Load, Overlay, HD-2D toggle). */
 union SDL_Event;
 void Port_Android_HandleGamepadEvent(const union SDL_Event* e);
