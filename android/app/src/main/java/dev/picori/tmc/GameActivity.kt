@@ -95,6 +95,12 @@ class GameActivity : SDLActivity() {
             it.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         }
         composeOwner = owner
+        // WindowRecomposer resolves ViewTreeLifecycleOwner / SavedStateRegistryOwner on the
+        // decorView & content root (mLayout), so register the owner on both!
+        window.decorView.setViewTreeLifecycleOwner(owner)
+        window.decorView.setViewTreeSavedStateRegistryOwner(owner)
+        root.setViewTreeLifecycleOwner(owner)
+        root.setViewTreeSavedStateRegistryOwner(owner)
 
         val composeView = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
