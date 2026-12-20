@@ -68,9 +68,15 @@ float RandRange(float lo, float hi) {
 }
 
 int BudgetForPreset(int preset) {
+#ifdef __ANDROID__
+    if (preset <= HD2D_PRESET_LOW) return 32;
+    if (preset == HD2D_PRESET_MEDIUM) return 64;
+    return 128;
+#else
     if (preset <= HD2D_PRESET_LOW) return 48;
     if (preset == HD2D_PRESET_MEDIUM) return 96;
     return HD2D_MAX_PARTICLES;
+#endif
 }
 
 Particle* AllocParticle(int maxBudget) {

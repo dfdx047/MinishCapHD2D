@@ -102,14 +102,11 @@ static bool Port_InitVideo(void) {
     const char* waylandDisplay = getenv("WAYLAND_DISPLAY");
 
 #ifdef __ANDROID__
-    /* Adreno-405-era devices (Moto G4, msm8952) ship NO Vulkan ICD, so SDL_GPU
-     * cannot initialise and SDL_Renderer is the only path — and it MUST use the
-     * GLES backend. Pin it explicitly instead of trusting SDL's default driver
-     * priority, which could otherwise select the Vulkan-based "gpu" renderer
-     * (fails, no ICD) or silently drop to "software" (CPU blit — slow). The
-     * GLES2 renderer runs fine on the device's GLES 3.2 context; "software" is
-     * kept as the final in-list safety net. An explicit SDL_VIDEODRIVER env
-     * (rare on Android) still overrides via the block below. */
+    /* On Android minSdk 28+ with TMC_GPU_RENDERER, SDL3's native Vulkan 1.1
+     * SDL_GPU backend drives our HD-2D Diorama Mirage pipeline; let SDL_Init
+     * pick the standard Android video driver (with GLES2/software fallback only
+     * when SDL_GPU cannot claim Vulkan). */
+#ifndef TMC_GPU_RENDERER
     if (!(forcedDriver && forcedDriver[0] != '\0')) {
         if (Port_TryInitVideo(NULL, "opengles2,software", false)) {
             return true;
@@ -117,6 +114,7 @@ static bool Port_InitVideo(void) {
         SDL_strlcpy(err, SDL_GetError(), sizeof(err));
         SDL_Quit();
     }
+#endif
 #endif
 
     if (forcedDriver && forcedDriver[0] != '\0') {
@@ -405,8 +403,12 @@ int main(int argc, char* argv[]) {
      * to the private pref path when external storage is unavailable.
      * SDL_Init(0) is cheap and safe before the real subsystem init later. */
     if (SDL_Init(0)) {
+        const char* customDir = getenv("TMC_ANDROID_DATA_DIR");
         const char* ext = SDL_GetAndroidExternalStoragePath();
-        if (ext && (SDL_GetAndroidExternalStorageState() & SDL_ANDROID_EXTERNAL_STORAGE_WRITE) && chdir(ext) == 0) {
+        if (customDir && customDir[0] && chdir(customDir) == 0) {
+            fprintf(stderr, "[android] data dir (launcher): %s\n", customDir);
+        } else if (ext && (SDL_GetAndroidExternalStorageState() & SDL_ANDROID_EXTERNAL_STORAGE_WRITE) &&
+                   chdir(ext) == 0) {
             fprintf(stderr, "[android] data dir (external): %s\n", ext);
         } else {
             char* pref = SDL_GetPrefPath("picori", "tmc");
@@ -770,6 +772,12 @@ int main(int argc, char* argv[]) {
         }
 
         bool done = false;
+#ifdef __ANDROID__
+        if (romPath) {
+            fprintf(stderr, "[android] ROM staged by Compose Launcher — entering gameplay directly.\n");
+            done = true;
+        }
+#endif
         if (romPath && getenv("TMC_AUTOPLAY")) {
             fprintf(stderr, "Prelaunch: TMC_AUTOPLAY set — skipping menu.\n");
             done = true;

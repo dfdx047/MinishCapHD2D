@@ -29,6 +29,11 @@
 #include <math.h>
 #include <setjmp.h>
 #include "port_repro.h"
+#ifdef __ANDROID__
+#include "android/hd2d_jni.h"
+#include "hd2d/hd2d_config.h"
+#include "port_gpu_renderer.h"
+#endif
 
 static bool gQuitRequested = false;
 static bool sFastForward = false;
@@ -144,6 +149,10 @@ static void Port_UpdateInput(void) {
             keyinput &= ~sInputMap[i].gbaMask;
         }
     }
+#ifdef __ANDROID__
+    /* Merge Jetpack Compose touch controls mask (active-low GBA REG_KEYINPUT). */
+    keyinput &= (u16)~Port_Android_GetTouchMask();
+#endif
 
     /* Soft-slots (X / Y / L2 / R2): when one is held with an item
      * assigned, force GBA B_BUTTON pressed so the engine spawns the
@@ -244,14 +253,43 @@ static void Port_PumpEvents(void) {
             }
         }
         if (e.type == SDL_EVENT_QUIT) {
+#ifdef __ANDROID__
+            extern int Port_Save_Flush(void);
+            Port_Save_Flush();
+            Hd2d_Config_Save();
+            gQuitRequested = true;
+#else
             /* Route the close-button (X) / OS-quit signal through the
              * ImGui modal first so users get a chance to save. The
              * modal sets Port_ImGui_QuitConfirmed() once the user
              * picks Save&Quit or Quit-Without-Saving; the per-frame
              * check below promotes that into gQuitRequested. */
             Port_ImGui_RequestQuitModal();
+#endif
             continue;
         }
+#ifdef __ANDROID__
+        if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_TERMINATING) {
+            extern int Port_Save_Flush(void);
+            Port_Save_Flush();
+            Hd2d_Config_Save();
+            Port_Audio_SetPaused(true);
+            Port_GPU_SetPaused(true);
+            if (e.type == SDL_EVENT_TERMINATING) {
+                gQuitRequested = true;
+            }
+            continue;
+        }
+        if (e.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+            Port_GPU_SetPaused(false);
+            Port_Audio_SetPaused(false);
+            continue;
+        }
+        if (e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
+            (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && abs(e.gaxis.value) > 8000)) {
+            Port_Android_NotifyGamepadActivity(true);
+        }
+#endif
         if (Port_RandoFileMenu_IsOpen()) {
             /* The ImGui modal owns the randomizer-setup input (the event was
              * already forwarded to ImGui above). The manually-opened sidebar
@@ -284,6 +322,8 @@ static void Port_PumpEvents(void) {
             bool altHeld = (e.key.mod & SDL_KMOD_ALT) != 0;
             bool ctrlHeld = (e.key.mod & SDL_KMOD_CTRL) != 0;
             bool shiftHeld = (e.key.mod & SDL_KMOD_SHIFT) != 0;
+#ifndef __ANDROID__
+            /* Desktop F1..F12 & Home/Ctrl+F2 hotkeys (pruned on Android — handled by Compose Overlay). */
             /* HD-2D Remaster live toggle (Home or Ctrl+F2). Intercepted before
              * F1..F6 so Save/Load States remain 100% untouched. */
             if ((!Port_ImGui_WantsTextInput() && e.key.key == SDLK_HOME && !ctrlHeld && !altHeld && !shiftHeld) ||
@@ -414,6 +454,7 @@ static void Port_PumpEvents(void) {
                 }
                 continue;
             }
+#endif /* !__ANDROID__ */
             /* Speedrun practice-mode hotkeys. Always active (like the
              * save-state F-keys above), but suppressed while an ImGui text
              * field is focused so typing a seed/filename doesn't trip pause.
@@ -492,11 +533,21 @@ static void Port_PumpEvents(void) {
                 if (e.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK)
                     s_r3_held = is_down;
                 if (is_down && s_l3_held && s_r3_held) {
+#ifdef __ANDROID__
+                    Port_Android_NotifyOverlayToggleChord();
+#else
                     extern void Port_HD2D_Toggle(void);
                     Port_HD2D_Toggle();
+#endif
                     s_l3_held = false;
                     s_r3_held = false;
                 }
+#ifdef __ANDROID__
+                if (is_down && s_select_held && e.gbutton.button == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) {
+                    Port_Android_NotifyOverlayToggleChord();
+                    s_select_held = false;
+                }
+#endif
                 if (e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK)
                     s_select_held = is_down;
                 if (e.gbutton.button == SDL_GAMEPAD_BUTTON_START)
@@ -546,6 +597,15 @@ static void Port_PumpEvents(void) {
 
         Port_Config_HandleEvent(&e);
     }
+
+#ifdef __ANDROID__
+    if (Port_Android_ConsumeExitRequested()) {
+        extern int Port_Save_Flush(void);
+        Port_Save_Flush();
+        Hd2d_Config_Save();
+        gQuitRequested = true;
+    }
+#endif
 
     if (Port_TouchControls_ConsumeSettingsRequest()) {
         if (!Port_DebugMenu_IsOpen() && !Port_SoftSlots_ConfigIsOpen() && !Port_InGameSettingsModalIsOpen()) {
@@ -771,18 +831,30 @@ void VBlankIntrWait(void) {
      * until unpaused or a single frame-advance step is requested. The F8
      * menu and the practice overlay stay live while the game is frozen;
      * Port_Practice_ConsumeStep() lets exactly one frame through per step. */
-    while (Port_Practice_IsPaused() && !Port_Practice_ConsumeStep()) {
+    while ((Port_Practice_IsPaused() && !Port_Practice_ConsumeStep())
+#ifdef __ANDROID__
+           || Port_Android_IsPaused()
+#endif
+    ) {
         /* Port_PresentOnce (not a bare PresentFrame) so the HBlank-DMA line
          * clock is rewound between re-rasterizations of the same frame —
          * without it, per-line effects (affine wobble) rendered wrong from
          * the second paused present onward. */
         Port_PresentOnce(true);
         Port_PumpEvents();
+#ifdef __ANDROID__
+        if (Port_Android_ConsumeExitRequested()) {
+            extern int Port_Save_Flush(void);
+            Port_Save_Flush();
+            Hd2d_Config_Save();
+            gQuitRequested = true;
+        }
+#endif
         if (Port_ImGui_QuitConfirmed())
             gQuitRequested = true;
         if (gQuitRequested)
             exit(0);
-        SDL_Delay(4); /* ~4ms: responsive UI without a busy spin */
+        SDL_Delay(8); /* ~8ms: responsive live slider preview without busy spin */
     }
 
     /* Toggle VSync based on whether we're trying to run faster than the

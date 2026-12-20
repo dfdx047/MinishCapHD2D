@@ -6,6 +6,9 @@
 #include "port_debug_verbose.h"
 
 #include <math.h>
+#if defined(__ARM_NEON) || defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 enum {
     PORT_AUDIO_SAMPLE_RATE = 48000,
@@ -127,6 +130,62 @@ static void Port_Audio_PostProcess(const float* in, int16_t* out, int frames) {
         Port_Audio_ClearFilterState();
     }
 
+#if defined(__ARM_NEON) || defined(__aarch64__)
+    /* ARM NEON fast path: scalar IIR DC-blocker into aligned stereo scratch,
+     * followed by 4-frame SIMD mid/side widening + soft-clip check + int16 pack. */
+    float hpLBuf[1024], hpRBuf[1024];
+    float prevInL = sHpPrevInL, prevOutL = sHpPrevOutL;
+    float prevInR = sHpPrevInR, prevOutR = sHpPrevOutR;
+    for (int i = 0; i < frames; ++i) {
+        const float l = in[i * 2 + 0];
+        const float r = in[i * 2 + 1];
+        const float hpL = kHpAlpha * (prevOutL + l - prevInL);
+        const float hpR = kHpAlpha * (prevOutR + r - prevInR);
+        prevInL = l; prevOutL = hpL;
+        prevInR = r; prevOutR = hpR;
+        hpLBuf[i] = hpL;
+        hpRBuf[i] = hpR;
+    }
+    sHpPrevInL = prevInL; sHpPrevOutL = prevOutL;
+    sHpPrevInR = prevInR; sHpPrevOutR = prevOutR;
+
+    const float32x4_t vHalf = vdupq_n_f32(0.5f);
+    const float32x4_t vHalfW = vdupq_n_f32(0.5f * w);
+    const float32x4_t vThresh = vdupq_n_f32(25000.0f);
+    int i = 0;
+    for (; i + 4 <= frames; i += 4) {
+        const float32x4_t vL = vld1q_f32(&hpLBuf[i]);
+        const float32x4_t vR = vld1q_f32(&hpRBuf[i]);
+        const float32x4_t vMid = vmulq_f32(vaddq_f32(vL, vR), vHalf);
+        const float32x4_t vSide = vmulq_f32(vsubq_f32(vL, vR), vHalfW);
+        float32x4_t oL = vaddq_f32(vMid, vSide);
+        float32x4_t oR = vsubq_f32(vMid, vSide);
+        /* Fast SIMD check: only enter scalar tanhf knee if any lane exceeds 25000. */
+        const uint32x4_t clipMask = vorrq_u32(vcgtq_f32(vabsq_f32(oL), vThresh),
+                                              vcgtq_f32(vabsq_f32(oR), vThresh));
+        if (vmaxvq_u32(clipMask) != 0u) {
+            float tmpL[4], tmpR[4];
+            vst1q_f32(tmpL, oL);
+            vst1q_f32(tmpR, oR);
+            for (int k = 0; k < 4; ++k) {
+                tmpL[k] = Port_Audio_SoftClip(tmpL[k]);
+                tmpR[k] = Port_Audio_SoftClip(tmpR[k]);
+            }
+            oL = vld1q_f32(tmpL);
+            oR = vld1q_f32(tmpR);
+        }
+        int16x4x2_t packed;
+        packed.val[0] = vqmovn_s32(vcvtnq_s32_f32(oL));
+        packed.val[1] = vqmovn_s32(vcvtnq_s32_f32(oR));
+        vst2_s16(&out[i * 2], packed);
+    }
+    for (; i < frames; ++i) {
+        const float mid = (hpLBuf[i] + hpRBuf[i]) * 0.5f;
+        const float side = (hpLBuf[i] - hpRBuf[i]) * 0.5f * w;
+        out[i * 2 + 0] = (int16_t)lrintf(Port_Audio_SoftClip(mid + side));
+        out[i * 2 + 1] = (int16_t)lrintf(Port_Audio_SoftClip(mid - side));
+    }
+#else
     for (int i = 0; i < frames; ++i) {
         const float l = in[i * 2 + 0];
         const float r = in[i * 2 + 1];
@@ -148,6 +207,7 @@ static void Port_Audio_PostProcess(const float* in, int16_t* out, int frames) {
         out[i * 2 + 0] = (int16_t)lrintf(Port_Audio_SoftClip(mid + side));
         out[i * 2 + 1] = (int16_t)lrintf(Port_Audio_SoftClip(mid - side));
     }
+#endif
 }
 
 extern Main gMain;
@@ -339,6 +399,17 @@ void Port_Audio_Shutdown(void) {
     }
 
     Port_M4A_Backend_Shutdown();
+}
+
+void Port_Audio_SetPaused(bool paused) {
+    if (sAudioStream == NULL) {
+        return;
+    }
+    if (paused) {
+        SDL_PauseAudioStreamDevice(sAudioStream);
+    } else {
+        SDL_ResumeAudioStreamDevice(sAudioStream);
+    }
 }
 
 void Port_Audio_Reset(void) {

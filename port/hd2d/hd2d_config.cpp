@@ -71,7 +71,7 @@ void SanitizeConfig(Hd2dConfig* cfg) {
     cfg->split_pos = ClampF(cfg->split_pos, 0.05f, 0.95f);
     if (cfg->preset < 0 || cfg->preset >= HD2D_PRESET_COUNT) {
 #if defined(__ANDROID__)
-        cfg->preset = HD2D_PRESET_LOW;
+        cfg->preset = HD2D_PRESET_MEDIUM;
 #else
         cfg->preset = HD2D_PRESET_HIGH;
 #endif
@@ -126,13 +126,17 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
     if (!cfg) {
         return;
     }
+#if defined(__ANDROID__)
+    cfg->enabled = true;
+    cfg->render_mode = HD2D_MODE_MIRAGE;
+    cfg->split_screen = false;
+    cfg->split_pos = 0.50f;
+    cfg->preset = HD2D_PRESET_MEDIUM; /* Balanced default for Android (POCO X6 Pro / RP5) */
+#else
     cfg->enabled = false;
     cfg->render_mode = HD2D_MODE_MIRAGE;
     cfg->split_screen = false;
     cfg->split_pos = 0.50f;
-#if defined(__ANDROID__)
-    cfg->preset = HD2D_PRESET_LOW;
-#else
     cfg->preset = HD2D_PRESET_HIGH;
 #endif
     cfg->debug_view = HD2D_DEBUG_FINAL;

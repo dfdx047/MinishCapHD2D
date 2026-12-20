@@ -554,7 +554,10 @@ extern "C" void Port_EnsureAssetsReadyWithDisplay(SDL_Window* window, const u8* 
          * regressions. Re-run the same fixup the extract path
          * does so warm and cold launches end in the same state. */
         Port_AssetLoader_Reload();
-        Port_LoadTextsFromAssets();
+        const char* trEnv = std::getenv("TMC_TRANSLATED_ROM");
+        if (!(trEnv && trEnv[0] == '1')) {
+            Port_LoadTextsFromAssets();
+        }
         Port_LoadSpritePtrsFromAssets();
         Port_LoadAreaTablesFromAssets();
         return;
@@ -592,7 +595,10 @@ extern "C" void Port_EnsureAssetsReadyWithDisplay(SDL_Window* window, const u8* 
          * now that gfx_groups.json / palette_groups.json / area JSONs
          * are on disk so the engine sees them on the next lookup. */
         Port_AssetLoader_Reload();
-        Port_LoadTextsFromAssets();
+        const char* trEnv = std::getenv("TMC_TRANSLATED_ROM");
+        if (!(trEnv && trEnv[0] == '1')) {
+            Port_LoadTextsFromAssets();
+        }
         Port_LoadSpritePtrsFromAssets();
         Port_LoadAreaTablesFromAssets();
         return;

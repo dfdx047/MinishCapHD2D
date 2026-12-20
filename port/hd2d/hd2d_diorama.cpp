@@ -25,6 +25,9 @@
 
 #include <algorithm>
 #include <cmath>
+#if defined(__ARM_NEON) || defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -1386,18 +1389,45 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad) {
     }
     for (int pass = 0; pass < 2; ++pass) {
         for (int y = 0; y < 128; ++y) {
-            for (int x = 0; x < 128; ++x) {
-                const int xm = std::max(0, x - 1), xp = std::min(127, x + 1);
-                tmpHf[y * 128 + x] =
-                    (rawHf[y * 128 + xm] + rawHf[y * 128 + x] * 2.0f + rawHf[y * 128 + xp]) * 0.25f;
+            const float* row = &rawHf[y * 128];
+            float* dstRow = &tmpHf[y * 128];
+            dstRow[0] = (row[0] * 3.0f + row[1]) * 0.25f;
+#if defined(__ARM_NEON) || defined(__aarch64__)
+            const float32x4_t vTwo = vdupq_n_f32(2.0f);
+            const float32x4_t vQtr = vdupq_n_f32(0.25f);
+            int x = 1;
+            for (; x + 4 <= 127; x += 4) {
+                const float32x4_t l = vld1q_f32(&row[x - 1]);
+                const float32x4_t c = vld1q_f32(&row[x]);
+                const float32x4_t r = vld1q_f32(&row[x + 1]);
+                const float32x4_t s = vmulq_f32(vaddq_f32(vaddq_f32(l, r), vmulq_f32(c, vTwo)), vQtr);
+                vst1q_f32(&dstRow[x], s);
             }
+            for (; x < 127; ++x) dstRow[x] = (row[x - 1] + row[x] * 2.0f + row[x + 1]) * 0.25f;
+#else
+            for (int x = 1; x < 127; ++x) dstRow[x] = (row[x - 1] + row[x] * 2.0f + row[x + 1]) * 0.25f;
+#endif
+            dstRow[127] = (row[126] + row[127] * 3.0f) * 0.25f;
         }
         for (int y = 0; y < 128; ++y) {
             const int ym = std::max(0, y - 1), yp = std::min(127, y + 1);
-            for (int x = 0; x < 128; ++x) {
-                rawHf[y * 128 + x] =
-                    (tmpHf[ym * 128 + x] + tmpHf[y * 128 + x] * 2.0f + tmpHf[yp * 128 + x]) * 0.25f;
+            const float* rU = &tmpHf[ym * 128];
+            const float* rC = &tmpHf[y * 128];
+            const float* rD = &tmpHf[yp * 128];
+            float* dstRow = &rawHf[y * 128];
+#if defined(__ARM_NEON) || defined(__aarch64__)
+            const float32x4_t vTwo = vdupq_n_f32(2.0f);
+            const float32x4_t vQtr = vdupq_n_f32(0.25f);
+            for (int x = 0; x < 128; x += 4) {
+                const float32x4_t u = vld1q_f32(&rU[x]);
+                const float32x4_t c = vld1q_f32(&rC[x]);
+                const float32x4_t d = vld1q_f32(&rD[x]);
+                const float32x4_t s = vmulq_f32(vaddq_f32(vaddq_f32(u, d), vmulq_f32(c, vTwo)), vQtr);
+                vst1q_f32(&dstRow[x], s);
             }
+#else
+            for (int x = 0; x < 128; ++x) dstRow[x] = (rU[x] + rC[x] * 2.0f + rD[x]) * 0.25f;
+#endif
         }
     }
     for (int i = 0; i < 128 * 128; ++i) {
@@ -1709,9 +1739,19 @@ bool EnsureInit(const Hd2dDioramaSharedGpu& sh) {
 }
 
 bool EnsureTargets(const Hd2dDioramaSharedGpu& sh, int swapW, int swapH, int preset) {
+#ifdef __ANDROID__
+    /* Multi-GPU Android scalability:
+     * Low (Mali/RG Cube/Mi A3): 512 shadow, 0.70x scene, 0.50x DoF (targets 60 FPS)
+     * Medium (POCO X6 Pro / RP5): 1024 shadow, 0.85x scene, 0.50x DoF
+     * High (Odin 3 / flagships): 2048 shadow, 1.00x scene, 0.75x DoF */
+    const int wantShadow = (preset <= HD2D_PRESET_LOW) ? 512 : (preset == HD2D_PRESET_MEDIUM ? 1024 : 2048);
+    const float sceneScale = (preset <= HD2D_PRESET_LOW) ? 0.70f : (preset == HD2D_PRESET_MEDIUM ? 0.85f : 1.0f);
+    const float dofScale = (preset >= HD2D_PRESET_HIGH) ? 0.75f : 0.50f;
+#else
     const int wantShadow = (preset >= HD2D_PRESET_HIGH) ? 2048 : 1024;
     const float sceneScale = (preset <= HD2D_PRESET_LOW) ? 0.75f : (preset == HD2D_PRESET_MEDIUM ? 0.85f : 1.0f);
     const float dofScale = (preset >= HD2D_PRESET_HIGH) ? 0.75f : 0.50f;
+#endif
     const int wantSceneW = std::max(64, (int)(swapW * sceneScale));
     const int wantSceneH = std::max(64, (int)(swapH * sceneScale));
     const int wantDofW = std::max(32, (int)(swapW * dofScale));
@@ -2002,11 +2042,30 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     std::memcpy(dst + kVramBytes + kMapBytes, gMapDataTopSpecial, kMapBytes);
 
     static Uint32 pal[512];
+#if defined(__ARM_NEON) || defined(__aarch64__)
+    /* ARM NEON vectorized RGB555 -> RGBA8888 palette unpacking (8 entries/iter). */
+    const uint16x8_t vMask5 = vdupq_n_u16(31u);
+    const uint8x8_t vAlpha = vdup_n_u8(0xFFu);
+    for (int bank = 0; bank < 2; ++bank) {
+        const u16* srcPal = (bank == 0) ? gBgPltt : gObjPltt;
+        Uint8* dstBytes = reinterpret_cast<Uint8*>(&pal[bank * 256]);
+        for (int i = 0; i < 256; i += 8) {
+            const uint16x8_t c = vld1q_u16(&srcPal[i]);
+            uint8x8x4_t rgba;
+            rgba.val[0] = vmovn_u16(vshlq_n_u16(vandq_u16(c, vMask5), 3));
+            rgba.val[1] = vmovn_u16(vshlq_n_u16(vandq_u16(vshrq_n_u16(c, 5), vMask5), 3));
+            rgba.val[2] = vmovn_u16(vshlq_n_u16(vandq_u16(vshrq_n_u16(c, 10), vMask5), 3));
+            rgba.val[3] = vAlpha;
+            vst4_u8(dstBytes + i * 4, rgba);
+        }
+    }
+#else
     for (int i = 0; i < 512; ++i) {
         const u16 c = (i < 256) ? gBgPltt[i] : gObjPltt[i - 256];
         const Uint32 r = (c & 31u) << 3, g = ((c >> 5) & 31u) << 3, b = ((c >> 10) & 31u) << 3;
         pal[i] = r | (g << 8) | (b << 16) | 0xFF000000u;
     }
+#endif
     Port_PPU_ColorCorrectBuffer(pal, 512);
     std::memcpy(dst + kVramBytes + 2 * kMapBytes, pal, sizeof(pal));
 

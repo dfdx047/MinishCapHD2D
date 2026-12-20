@@ -101,6 +101,7 @@ const char* Port_GPU_FilterName(PortGpuFilter f);
 
 /* Release device + shader objects. Idempotent. */
 void Port_GPU_Shutdown(void);
+void Port_GPU_SetPaused(bool paused);
 
 #ifdef __cplusplus
 }

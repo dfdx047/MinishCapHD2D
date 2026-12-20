@@ -177,7 +177,8 @@ const char* Port_FindBaseRomPath(void) {
 #define ROM_PAGE_SHIFT 12
 #define ROM_PAGE_SIZE (1u << ROM_PAGE_SHIFT)              /* 4096 */
 #define ROM_EXPECTED_SIZE 0x1000000u                      /* 16 MB USA ROM */
-#define ROM_MAX_PAGES (ROM_EXPECTED_SIZE / ROM_PAGE_SIZE) /* 4096 */
+#define ROM_MAX_SIZE 0x2000000u                           /* 32 MB max (expanded PT-BR patched ROMs) */
+#define ROM_MAX_PAGES (ROM_MAX_SIZE / ROM_PAGE_SIZE)      /* 8192 */
 
 /* Bitfield: 1 = page already extracted this session */
 static u8 sExtractedPages[ROM_MAX_PAGES / 8];
@@ -1769,12 +1770,16 @@ void Port_LoadRom(const char* path) {
     Port_LogAssetLoaderStatus();
 
     /* The extracted assets/ cache is built from the USA ROM (asset baseline is
-     * USA). These overrides reseed gTranslations / gSpritePtrs / area tables from
-     * that cache, so applying them against non-USA ROMs clobbers the region-correct
-     * data resolved above with USA content. Only override for USA. */
+     * USA). Skip overriding gTranslations when TMC_TRANSLATED_ROM=1 so external
+     * PT-BR / community translation patches (relocated text tables & accented
+     * font glyphs inside the patched ROM) stay 100% intact! */
+    const char* translatedEnv = getenv("TMC_TRANSLATED_ROM");
+    const bool keepPatchedTexts = (translatedEnv && translatedEnv[0] == '1');
     if (gRomRegion == ROM_REGION_USA) {
-        if (Port_LoadTextsFromAssets()) {
+        if (!keepPatchedTexts && Port_LoadTextsFromAssets()) {
             fprintf(stderr, "gTranslations overridden from extracted assets.\n");
+        } else if (keepPatchedTexts) {
+            fprintf(stderr, "TMC_TRANSLATED_ROM=1: keeping patched ROM gTranslations & font tables intact.\n");
         }
 
         if (Port_LoadSpritePtrsFromAssets()) {

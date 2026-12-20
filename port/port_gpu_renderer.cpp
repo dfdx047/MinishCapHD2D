@@ -54,6 +54,9 @@ extern "C" bool Port_GPU_SupportsGlslpRuntime(void) {
 }
 extern "C" void Port_GPU_Shutdown(void) {
 }
+extern "C" void Port_GPU_SetPaused(bool paused) {
+    (void)paused;
+}
 extern "C" void Port_GPU_SetFilter(PortGpuFilter f) {
     (void)f;
 }
@@ -88,6 +91,7 @@ static const unsigned char kPassthroughVertSpv[] = {
 static const unsigned char kPassthroughFragSpv[] = {
 #include "passthrough.frag.spv.h"
 };
+#ifndef __ANDROID__
 static const unsigned char kLcdGridFragSpv[] = {
 #include "lcd_grid.frag.spv.h"
 };
@@ -112,8 +116,6 @@ static const unsigned char kBlur5hFragSpv[] = {
 static const unsigned char kCrtRfP2FragSpv[] = {
 #include "crt_rf_p2.frag.spv.h"
 };
-static constexpr size_t kPassthroughVertSpvSize = sizeof(kPassthroughVertSpv);
-static constexpr size_t kPassthroughFragSpvSize = sizeof(kPassthroughFragSpv);
 static constexpr size_t kLcdGridFragSpvSize = sizeof(kLcdGridFragSpv);
 static constexpr size_t kScanlineFragSpvSize = sizeof(kScanlineFragSpv);
 static constexpr size_t kHandheldFragSpvSize = sizeof(kHandheldFragSpv);
@@ -122,6 +124,27 @@ static constexpr size_t kCrtCompositeFragSpvSize = sizeof(kCrtCompositeFragSpv);
 static constexpr size_t kCrtRfFragSpvSize = sizeof(kCrtRfFragSpv);
 static constexpr size_t kBlur5hFragSpvSize = sizeof(kBlur5hFragSpv);
 static constexpr size_t kCrtRfP2FragSpvSize = sizeof(kCrtRfP2FragSpv);
+#else
+/* Desktop CRT/RF/LCD/Scanline filters pruned on Android (HD-2D Diorama Mirage handles presentation). */
+#define kLcdGridFragSpv kPassthroughFragSpv
+#define kScanlineFragSpv kPassthroughFragSpv
+#define kHandheldFragSpv kPassthroughFragSpv
+#define kVignetteFragSpv kPassthroughFragSpv
+#define kCrtCompositeFragSpv kPassthroughFragSpv
+#define kCrtRfFragSpv kPassthroughFragSpv
+#define kBlur5hFragSpv kPassthroughFragSpv
+#define kCrtRfP2FragSpv kPassthroughFragSpv
+static constexpr size_t kLcdGridFragSpvSize = sizeof(kPassthroughFragSpv);
+static constexpr size_t kScanlineFragSpvSize = sizeof(kPassthroughFragSpv);
+static constexpr size_t kHandheldFragSpvSize = sizeof(kPassthroughFragSpv);
+static constexpr size_t kVignetteFragSpvSize = sizeof(kPassthroughFragSpv);
+static constexpr size_t kCrtCompositeFragSpvSize = sizeof(kPassthroughFragSpv);
+static constexpr size_t kCrtRfFragSpvSize = sizeof(kPassthroughFragSpv);
+static constexpr size_t kBlur5hFragSpvSize = sizeof(kPassthroughFragSpv);
+static constexpr size_t kCrtRfP2FragSpvSize = sizeof(kPassthroughFragSpv);
+#endif
+static constexpr size_t kPassthroughVertSpvSize = sizeof(kPassthroughVertSpv);
+static constexpr size_t kPassthroughFragSpvSize = sizeof(kPassthroughFragSpv);
 
 #if defined(__APPLE__)
 #include "port_gpu_msl_shaders.inl"
@@ -155,6 +178,7 @@ static SDL_GPUTransferBuffer* sTransferBuffer = nullptr;
 static int sSourceW = 0;
 static int sSourceH = 0;
 static bool sWindowClaimed = false;
+static bool sPaused = false;
 static SDL_GPUTextureFormat sSwapFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
 static PortGpuFilter sActiveFilter = PORT_GPU_FILTER_NONE;
 static SDL_GPUShaderFormat sShaderFormat = SDL_GPU_SHADERFORMAT_INVALID;
@@ -575,7 +599,34 @@ extern "C" bool Port_GPU_ClaimWindow(SDL_Window* window, int fb_width, int fb_he
     return true;
 }
 
+extern "C" void Port_GPU_SetPaused(bool paused) {
+    if (sPaused == paused) return;
+    sPaused = paused;
+    if (!sDevice) return;
+    if (paused) {
+        SDL_WaitForGPUIdle(sDevice);
+        if (sWindowClaimed && sWindow) {
+            SDL_ReleaseWindowFromGPUDevice(sDevice, sWindow);
+            sWindowClaimed = false;
+        }
+        std::fprintf(stderr, "[gpu] paused (swapchain released cleanly for Android background)\n");
+    } else if (sWindow) {
+        if (!sWindowClaimed) {
+            if (SDL_ClaimWindowForGPUDevice(sDevice, sWindow)) {
+                sWindowClaimed = true;
+                sSwapFormat = SDL_GetGPUSwapchainTextureFormat(sDevice, sWindow);
+                std::fprintf(stderr, "[gpu] resumed (swapchain re-claimed cleanly, fmt=%d)\n", (int)sSwapFormat);
+            } else {
+                std::fprintf(stderr, "[gpu] resume claim failed: %s\n", SDL_GetError());
+            }
+        }
+    }
+}
+
 extern "C" bool Port_GPU_PresentFrame(const uint32_t* fb, int fb_w, int fb_h, int fb_pitch_bytes) {
+    if (sPaused) {
+        return true; /* cleanly suspended while app is in Android background */
+    }
     /* shm publish moved to port_ppu.cpp so the RT consumer always sees
      * the GBA-native 240×160 framebuffer + BG/sprite planes at matching
      * dims, regardless of InternalScale.  Don't republish here. */
@@ -690,9 +741,13 @@ extern "C" bool Port_GPU_PresentFrame(const uint32_t* fb, int fb_w, int fb_h, in
     Port_ImGui_PrepareDrawDataGpu(cmd);
 
     /* HD-2D Remaster pipeline: zero-cost pass-through when disabled; when
-     * enabled, runs the 6-pass SDL_GPU Vulkan 1.1 pipeline directly to
-     * swap_tex (or captureTexture when a presentation screenshot is requested)
-     * and composites ImGui in a LOAD pass above. */
+     * enabled, runs the SDL_GPU Vulkan 1.1 pipeline directly to swap_tex. */
+#ifdef __ANDROID__
+    {
+        extern void Port_Android_ApplyPendingCommands(void);
+        Port_Android_ApplyPendingCommands();
+    }
+#endif
     if (Port_HD2D_IsEnabled()) {
         SDL_GPUTexture* hd2dCapture = nullptr;
         if (Port_PPU_PresentationCapturePath()) {

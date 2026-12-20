@@ -27,6 +27,9 @@
 #include "hd2d_pack.h"
 #include "hd2d_particles.h"
 #include "hd2d_world.h"
+#ifdef __ANDROID__
+#include "../android/hd2d_jni.h"
+#endif
 
 #ifndef TMC_GPU_RENDERER
 
@@ -507,10 +510,20 @@ bool EnsureInit(void) {
 
     sGpu.dev = dev;
     sGpu.swap_fmt = swapFmt;
-    sGpu.hdr_fmt = SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTURETYPE_2D,
-                                                SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER)
-                       ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
-                       : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    const SDL_GPUTextureUsageFlags hdrUse = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    if (SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTURETYPE_2D, hdrUse)) {
+        sGpu.hdr_fmt = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    } else if (SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT, SDL_GPU_TEXTURETYPE_2D,
+                                            hdrUse)) {
+        sGpu.hdr_fmt = SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
+    } else {
+        sGpu.hdr_fmt = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    }
+    const char* gpuDrv = SDL_GetGPUDeviceDriver(dev);
+    const char* hdrName = (sGpu.hdr_fmt == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) ? "RGBA16F"
+                        : (sGpu.hdr_fmt == SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT)   ? "R11G11B10F"
+                                                                                     : "RGBA8";
+    std::fprintf(stderr, "[hd2d] Vulkan GPU driver=%s hdr_fmt=%s\n", gpuDrv ? gpuDrv : "unknown", hdrName);
 
     sGpu.vert_quad = MakeSpirvShader(dev, kHd2dQuadVertSpv, sizeof(kHd2dQuadVertSpv), SDL_GPU_SHADERSTAGE_VERTEX, 0, 0,
                                      0, "hd2d_quad.vert");
@@ -1013,6 +1026,9 @@ extern "C" void Port_HD2D_Shutdown(void) {
 
 bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int swap_w, int swap_h,
                        SDL_GPUTexture* original_tex, int orig_w, int orig_h) {
+#ifdef __ANDROID__
+    Port_Android_ApplyPendingCommands();
+#endif
     const Hd2dConfig* cfg = Hd2d_Config_Get();
     if (!cfg || !cfg->enabled || cfg->render_mode == HD2D_MODE_ORIGINAL) {
         sTelemetry.active = false;
@@ -1043,6 +1059,20 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
         dtSec = (float)(nowNs - sGpu.last_tick_ns) * 1e-9f;
     }
     sGpu.last_tick_ns = nowNs;
+#ifdef __ANDROID__
+    {
+        static float sSmoothFtMs = 16.6f;
+        const float instMs = std::clamp(dtSec * 1000.0f, 1.0f, 200.0f);
+        sSmoothFtMs = sSmoothFtMs * 0.90f + instMs * 0.10f;
+        const float smoothFps = 1000.0f / std::max(sSmoothFtMs, 0.5f);
+        const char* hdrName = (sGpu.hdr_fmt == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) ? "RGBA16F"
+                            : (sGpu.hdr_fmt == SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT)   ? "R11G11B10F"
+                                                                                         : "RGBA8";
+        const char* gpuDrv = SDL_GetGPUDeviceDriver(sGpu.dev);
+        Port_Android_UpdateTelemetry(smoothFps, sSmoothFtMs, sWorld.biome, cfg->render_mode,
+                                     gpuDrv ? gpuDrv : "Vulkan 1.1", hdrName);
+    }
+#endif
 
     /* Collect read-only C-side world snapshot + simulate native HD particles. */
     Hd2d_World_Collect(&sWorld, logW, logH, dtSec);

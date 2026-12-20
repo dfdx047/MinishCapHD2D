@@ -190,7 +190,9 @@ else
     -- NoSuchMethodError at registration). Bump BOTH together.
     add_requires("libsdl3 3.4.12", {configs = {shared = false}})
 end
-add_requires("guilite")
+if not is_plat("android") then
+    add_requires("guilite")
+end
 
 -- libpng + zlib are linked by port_bugreport (F9 screenshot codec) and
 -- by gbagfx (build-time PNG codec). On Linux + macOS we have system
@@ -250,7 +252,9 @@ end
 -- builds (SDL_GPU). The two backends are mutually exclusive at runtime
 -- — port_imgui_menu.cpp picks via TMC_GPU_RENDERER define — but the
 -- compiled package needs both files available.
-add_requires("imgui v1.92.7", {configs = {sdl3 = true, sdl3_renderer = true, sdl3_gpu = true}})
+if not is_plat("android") then
+    add_requires("imgui v1.92.7", {configs = {sdl3 = true, sdl3_renderer = true, sdl3_gpu = true}})
+end
 
 -- #15: even with `header_only = true` requested above, the xmake fmt
 -- package still links the system libfmt.so when one happens to be
@@ -551,8 +555,11 @@ target("tmc_pc")
         set_basename("main")
         set_targetdir("build/android/" .. (get_config("arch") or "arm64-v8a"))
         -- Android 15+ requires 16 KB page-aligned segments (same flag the
-        -- SameBoy Android port ships).
-        add_shflags("-Wl,-z,max-page-size=16384", {force = true})
+        -- SameBoy Android port ships) + ARM64 NEON/SIMD optimization.
+        add_shflags("-Wl,-z,max-page-size=16384", "-Wl,--no-undefined", {force = true})
+        add_cflags("-O3", "-march=armv8-a+simd", "-fvectorize", "-fno-math-errno")
+        add_cxxflags("-O3", "-march=armv8-a+simd", "-fvectorize", "-fno-math-errno")
+        add_syslinks("log", "android")
     else
         set_kind("binary")
         set_targetdir("build/pc")
@@ -720,19 +727,25 @@ target("tmc_pc")
     add_files("port/port_audio.c")
     add_files("port/port_shm_framebuffer.c")  -- publishes GBA framebuffer to shm (opt-in)
     add_files("port/port_runtime_config.cpp")
-    add_files("port/port_debug_menu.cpp")
-    add_files("port/port_imgui_menu.cpp")
-    add_files("port/port_hd_text.cpp")
-    add_files("port/port_menu_background.c", "port/port_menu_background_imgui.cpp")
-    add_files("port/port_level_editor.cpp")
-    add_files("port/port_prelaunch_logo.cpp")
-    -- Embed docs/picori-logo.png into the binary so the prelaunch
-    -- screen always has the logo regardless of cwd / install layout.
-    add_rules("utils.bin2c", {extensions = {".png"}})
-    add_files("docs/picori-logo.png", {rule = "utils.bin2c", nozeroend = true})
-    add_files("port/port_tts.cpp")
-    add_files("port/port_a11y_cues.c")     -- accessibility audio cues (surroundings scan, F10)
-    add_files("port/port_a11y_audio.c")    -- spatialized tone cues (audio-thread mixer)
+    if is_plat("android") then
+        -- Android native JNI bridge + zero-bloat stubs for pruned PC-only modules.
+        add_files("port/android/hd2d_jni.cpp")
+        add_files("port/android/port_android_stubs.cpp")
+    else
+        add_files("port/port_debug_menu.cpp")
+        add_files("port/port_imgui_menu.cpp")
+        add_files("port/port_hd_text.cpp")
+        add_files("port/port_menu_background.c", "port/port_menu_background_imgui.cpp")
+        add_files("port/port_level_editor.cpp")
+        add_files("port/port_prelaunch_logo.cpp")
+        -- Embed docs/picori-logo.png into the binary so the prelaunch
+        -- screen always has the logo regardless of cwd / install layout.
+        add_rules("utils.bin2c", {extensions = {".png"}})
+        add_files("docs/picori-logo.png", {rule = "utils.bin2c", nozeroend = true})
+        add_files("port/port_tts.cpp")
+        add_files("port/port_a11y_cues.c")     -- accessibility audio cues (surroundings scan, F10)
+        add_files("port/port_a11y_audio.c")    -- spatialized tone cues (audio-thread mixer)
+    end
     add_files("port/port_debug_actions.c")
     add_files("port/port_flag_names.cpp")
     add_files("port/port_debug_entities.c")
@@ -744,7 +757,9 @@ target("tmc_pc")
     add_files("port/port_offset_remap.c")  -- per-region compiled blob-offset remap (M7, generated)
     add_files("port/port_asset_bootstrap.cpp")
     add_files("port/port_asset_index.c")
-    add_files("port/port_update_check.c")
+    if not is_plat("android") then
+        add_files("port/port_update_check.c")
+    end
     add_files("port/port_asset_loader.cpp")
     add_files("port/port_asset_pipeline.cpp")
     add_files("port/port_asset_log.cpp")
@@ -752,7 +767,9 @@ target("tmc_pc")
     add_files("port/port_asset_pak_loader.cpp")
     add_files("port/port_exe_path.cpp")   -- shared executable-directory query (C++)
     add_files("port/port_debug_verbose.c")  -- per-frame log gate, env-controlled
-    add_files("port/port_rom_picker.c")     -- SDL3 file picker when no ROM is found
+    if not is_plat("android") then
+        add_files("port/port_rom_picker.c")     -- SDL3 file picker when no ROM is found
+    end
     -- In-process randomizer (port/rando/); GPL-3.0 provenance is in THIRD-PARTY-LICENSES.md.
     add_files("port/rando/rando.cpp")
     add_files("port/rando/rando_logic.cpp")
@@ -792,18 +809,24 @@ target("tmc_pc")
     add_files("port/port_ppu.cpp")      -- PPU bridge (C++ → ViruaPPU)
     add_files("port/port_gpu_renderer.cpp")  -- SDL_GPU presentation (Stage 1: scaffold; gated on --gpu_renderer=y)
     add_files("port/port_gpu_raster.cpp")    -- SDL_GPU PPU rasterizer (docs/gpu-rasterizer-design.md; gated on --gpu_renderer=y)
-    add_files("port/port_voxel.cpp")         -- experimental 3D room view (SDL_GPU; stubs without --gpu_renderer)
+    if not is_plat("android") then
+        add_files("port/port_voxel.cpp")         -- experimental 3D room view (SDL_GPU; stubs without --gpu_renderer)
+    end
     add_files("port/hd2d/hd2d_config.cpp")    -- HD-2D Remaster: config & presets
     add_files("port/hd2d/hd2d_world.cpp")     -- HD-2D Remaster: read-only C world & material collector
     add_files("port/hd2d/hd2d_pack.cpp")      -- HD-2D Remaster: optional data-driven HD texture pack hook
     add_files("port/hd2d/hd2d_particles.cpp") -- HD-2D Remaster: fixed-pool native-res HD 2D VFX particles
     add_files("port/hd2d/hd2d_diorama.cpp")   -- HD-2D Remaster: 5-pass 2.5D Diorama (3D shadows + DoF)
-    add_files("port/hd2d/hd2d_ui.cpp")        -- HD-2D Remaster: ImGui F8 controls & 10 debug views
+    if not is_plat("android") then
+        add_files("port/hd2d/hd2d_ui.cpp")        -- HD-2D Remaster: ImGui F8 controls & 10 debug views
+    end
     add_files("port/hd2d/port_hd2d.cpp")      -- HD-2D Remaster: SDL_GPU Vulkan 1.1 orchestrator
     add_files("port/port_gpu_obj_cull.c")    -- per-line OBJ candidate cull (shared by GPU raster backends)
     add_files("port/port_gpu_raster_gl.cpp") -- GLES 3.1 compute PPU rasterizer (no-Vulkan devices; docs/gpu-rasterizer-design.md)
-    add_files("port/port_glslp_parser.cpp")  -- libretro .glslp parser — steps 1-4 of the runtime scaffold (Stage 5+C)
-    add_files("port/port_glslp_runtime.cpp") -- libretro .glslp runtime — step 5 (load + shader-build; present pending)
+    if not is_plat("android") then
+        add_files("port/port_glslp_parser.cpp")  -- libretro .glslp parser — steps 1-4 of the runtime scaffold (Stage 5+C)
+        add_files("port/port_glslp_runtime.cpp") -- libretro .glslp runtime — step 5 (load + shader-build; present pending)
+    end
 
     -- SDL_GPU shader blobs. Compiled offline via port/shaders/build.sh
     -- (run when *.vert / *.frag change); the .spv files are committed
@@ -819,18 +842,20 @@ target("tmc_pc")
         add_rules("utils.bin2c", {extensions = {".spv", ".glsl"}, nozeroend = true})
         add_files("port/shaders/build/passthrough.vert.spv")
         add_files("port/shaders/build/passthrough.frag.spv")
-        add_files("port/shaders/build/lcd_grid.frag.spv")
-        add_files("port/shaders/build/scanline.frag.spv")
-        add_files("port/shaders/build/handheld.frag.spv")
-        add_files("port/shaders/build/vignette.frag.spv")
-        add_files("port/shaders/build/crt_composite.frag.spv")
-        add_files("port/shaders/build/crt_rf.frag.spv")
-        add_files("port/shaders/build/blur5h.frag.spv")
-        add_files("port/shaders/build/crt_rf_p2.frag.spv")
+        if not is_plat("android") then
+            add_files("port/shaders/build/lcd_grid.frag.spv")
+            add_files("port/shaders/build/scanline.frag.spv")
+            add_files("port/shaders/build/handheld.frag.spv")
+            add_files("port/shaders/build/vignette.frag.spv")
+            add_files("port/shaders/build/crt_composite.frag.spv")
+            add_files("port/shaders/build/crt_rf.frag.spv")
+            add_files("port/shaders/build/blur5h.frag.spv")
+            add_files("port/shaders/build/crt_rf_p2.frag.spv")
+            add_files("port/shaders/build/voxel.vert.spv")
+            add_files("port/shaders/build/voxel.frag.spv")
+        end
         add_files("port/shaders/build/ppu_raster.vert.spv")
         add_files("port/shaders/build/ppu_raster.frag.spv")
-        add_files("port/shaders/build/voxel.vert.spv")
-        add_files("port/shaders/build/voxel.frag.spv")
         -- HD-2D Remaster SPIR-V shaders (Vulkan 1.1 mobile-safe).
         add_files("port/hd2d/shaders/build/hd2d_quad.vert.spv")
         add_files("port/hd2d/shaders/build/hd2d_ppu_mrt.frag.spv")
@@ -880,7 +905,9 @@ target("tmc_pc")
         add_files("port/port_ra_ui.cpp")     -- ImGui achievement list + toasts
         add_packages("libcurl")
     end
-    add_files("port/port_icon.cpp")     -- SDL window icon (placeholder, ROM-extracted in future)
+    if not is_plat("android") then
+        add_files("port/port_icon.cpp")     -- SDL window icon (placeholder, ROM-extracted in future)
+    end
     add_files("port/port_mods.cpp")     -- Tier 1 mod loader: asset overrides from <exe>/mods/
     add_files("port/port_rom.c")        -- ROM loading & symbol resolution
     add_files("port/port_region_data.c") -- Compiled USA blobs -> EU/JP ROM counterparts
@@ -898,7 +925,9 @@ target("tmc_pc")
     end
     add_files("port/flag_remap_generated.c")  -- Per-region flag-ordinal remap (generated by tools/generate_flag_remap.py)
     add_files("port/port_bios.c")
-    add_files("port/port_bugreport.cpp")     -- F9 bug-report capture (screenshot + save + state dump)
+    if not is_plat("android") then
+        add_files("port/port_bugreport.cpp")     -- F9 bug-report capture (screenshot + save + state dump)
+    end
     add_files("port/port_bugreport_state.c") -- Crash-handler state snapshot
     add_files("port/port_linked_stubs.c")
     add_files("port/port_figurines.c")  -- gFigurines[] resolved from ROM (#57)
@@ -909,7 +938,9 @@ target("tmc_pc")
     add_files("port/port_save.c")        -- EEPROM save emulation
     add_files("port/port_softslots.c")   -- Extra item-equip buttons (X/Y/L2/R2)
     add_files("port/port_roll_attack_macro.c") -- One-button roll attack (default: D)
-    add_files("port/port_touch_controls.cpp")
+    if not is_plat("android") then
+        add_files("port/port_touch_controls.cpp")
+    end
     add_files("port/port_filter.c")      -- CRT/LCD post-process filters
     add_files("port/port_animation.c")   -- Animation system (ported from ASM)
     add_files("port/port_math.c")        -- Math functions (CalcDistance, direction, Sqrt, Div)
@@ -920,7 +951,9 @@ target("tmc_pc")
     add_files("port/port_script_funcs.c") -- Script Call/CallWithArg function lookup (generated)
     add_files("port/port_analog_movement.c") -- 360° left-stick movement bridge (REBORN_FEAT_ANALOG_360_MOVEMENT)
     add_files("port/port_audio_mute.cpp")    -- per-category SFX mute toggles (F8 → Audio)
-    add_files("port/port_discord_rpc.c")     -- Discord Rich Presence (Unix IPC, F8 → Display toggle)
+    if not is_plat("android") then
+        add_files("port/port_discord_rpc.c")     -- Discord Rich Presence (Unix IPC, F8 → Display toggle)
+    end
     add_files("port/ppu/src/*.c")            -- vendored software GBA PPU (was libs/ViruaPPU)
     add_files("libs/VirtuaAPU/src/*.c")
     add_files("libs/agbplay_core/*.cpp")
@@ -1029,7 +1062,11 @@ target("tmc_pc")
     -- PNG encoding. imgui drives the F8/ribbon menus (HEAD).
     -- guilite is matheo's mobile/touch UI overlay.
     -- Keep all of them so both UI stacks build cleanly.
-    add_packages("libsdl3", "nlohmann_json", "fmt", "libpng", "zlib", "imgui", "guilite")
+    if is_plat("android") then
+        add_packages("libsdl3", "nlohmann_json", "fmt", "libpng", "zlib")
+    else
+        add_packages("libsdl3", "nlohmann_json", "fmt", "libpng", "zlib", "imgui", "guilite")
+    end
 
 
     -- Build a standalone Windows binary with MinGW (static SDL + runtimes).
@@ -1053,7 +1090,9 @@ target("tmc_pc")
 
     -- GLES compute rasterizer backend (port_gpu_raster_gl.cpp) needs EGL + GLES
     -- on Linux/Android; it's a no-op stub on Windows/macOS (Vulkan/Metal there).
-    if has_config("gpu_renderer") and is_plat("linux", "android") then
+    if has_config("gpu_renderer") and is_plat("android") then
+        add_syslinks("EGL", "GLESv3")
+    elseif has_config("gpu_renderer") and is_plat("linux") then
         add_syslinks("EGL", "GLESv2")
     end
 

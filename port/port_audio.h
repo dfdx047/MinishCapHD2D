@@ -9,6 +9,7 @@
 
 bool Port_Audio_Init(void);
 void Port_Audio_Shutdown(void);
+void Port_Audio_SetPaused(bool paused);
 void Port_Audio_Reset(void);
 
 /* GBA-accurate audio toggle (F8 → Audio). This is the single front door:

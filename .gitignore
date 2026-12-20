@@ -154,8 +154,16 @@ port/vk_rt_experiment/vkrt_demo
 port/vk_rt_experiment/shaders/*.spv
 .omp/
 
-# Android shell (gradle) — local SDK paths + build outputs
+# Android shell (gradle) — local SDK paths, keystores, patches & APK build outputs
 android/local.properties
 android/.gradle/
+android/build/
 android/app/build/
+APK/
+*.apk
+*.keystore
+*.jks
+*.bps
+*.ips
+*.ups
 
