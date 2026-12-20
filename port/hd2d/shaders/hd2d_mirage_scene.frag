@@ -40,6 +40,7 @@ layout(set = 3, binding = 0, std140) uniform MirageSceneUbo {
     vec4 cloudAndRays;      /* x = cloudStr, y = cloudScale, z = driftPhase, w = sunRaysStr */
     vec4 worldOrigin;       /* xy = gRoomControls.origin_x/y, zw = playerRoomPx (for mist clearing) */
     vec4 fogColorAndDensity;/* rgb = low volumetric mist tint, w = mist density [0..1] */
+    vec4 reliefAndWind;     /* x = normalStrengthBg, y = microTexStrength, z = windPhase, w = unused */
 } u;
 
 struct GpuLight {
@@ -147,12 +148,45 @@ float sampleShadowMirage(vec3 samplePos, int preset) {
     return mix(1.0, vis, borderFade);
 }
 
+/* Smooth continuous pixel-contour mask for raised BG2 structures (cliffs, fences, bridges,
+ * houses, woodpiles, bushes) — strictly 0.0 on open meadow grass, golden dirt paths, flowers
+ * and tall grass -> ZERO 16x16 square blocks! */
+/* Biome-agnostic pixel-contour mask for raised BG2 structures (cliffs, fences, bridges,
+ * houses, woodpiles, boulders, bushes): triggers ONLY on Capcom's dark pixel-art contours
+ * & deep structural shading (lum < 0.30), which is strictly 0.0 on EVERY flat ground color
+ * (Hyrule meadow, Minish teal floor, Lake Hylia cyan floor, roads, sand, flowers) ->
+ * mathematically ZERO 16x16 tile lines in EVERY biome! */
+float bg2StructContour(vec3 rgb) {
+    float lum = dot(rgb, vec3(0.299, 0.587, 0.114));
+    return 1.0 - smoothstep(0.14, 0.30, lum);
+}
+
 void main() {
     vec2 logicalSize = u.screenAndScene.xy;
-    vec2 sharpUv = sharpPixelUv(clamp(vUv, 0.0, 1.0), logicalSize);
+    vec2 baseClampedUv = clamp(vUv, 0.0, 1.0);
+
+    /* Subtle 3-layer 2.5D parallax (BG1 canopies/roofs > OBJ sprites > BG2 ground):
+     * Reinforces genuine diorama depth even at a high 1:1 original camera pitch
+     * without flattening trees/houses or creating edge holes! */
+    float parScale = clamp(u.extraFlags.w, 0.50, 1.60);
+    vec2 parDir = baseClampedUv - vec2(0.50, 0.52);
+    vec2 bg1ParUv = clamp(baseClampedUv - parDir * (0.015 * parScale), vec2(0.001), vec2(0.999));
+    vec2 objParUv = clamp(baseClampedUv - parDir * (0.007 * parScale), vec2(0.001), vec2(0.999));
+
+    vec2 sampleUv = baseClampedUv;
+    vec4 metaBase = texture(uWorldMeta, baseClampedUv);
+    vec4 metaBg1  = texture(uWorldMeta, bg1ParUv);
+    vec4 metaObj  = texture(uWorldMeta, objParUv);
+    if (metaBg1.a > 0.5) {
+        sampleUv = bg1ParUv;
+    } else if (metaBase.a <= 0.5 && metaObj.b > 0.5) {
+        sampleUv = objParUv;
+    }
+
+    vec2 sharpUv = sharpPixelUv(sampleUv, logicalSize);
 
     vec3 albedo = texture(uWorldColor, sharpUv).rgb;
-    vec4 meta   = texture(uWorldMeta, clamp(vUv, 0.0, 1.0));
+    vec4 meta   = texture(uWorldMeta, sampleUv);
     bool isEntity   = (meta.b > 0.5);
     float emMask    = meta.g;
 
@@ -244,17 +278,28 @@ void main() {
         float sunLen = length(sun2d);
         sun2d = (sunLen > 1e-4) ? (sun2d / sunLen) : vec2(0.55, 0.83);
 
+        /* 3-Layer 100% Smooth Organic Shadows (ZERO 16x16 blocks, ZERO stipple dots!):
+         *   1. BG1 canopies & roofs (WorldMeta.a): long sweeping directional shadows + gentle breeze
+         *   2. OBJ sprites (Link, Zelda, NPCs, signs, pots): clean grounded feet-anchored silhouette
+         *      shadow clearly reacting to Sun Angle, Sun Elevation & Shadow Strength (0.25x on tall grass!)
+         *   3. BG2 pixel-contour relief (cliffs, fences, bridges, woodpiles, houses, bushes):
+         *      continuous pixel-contour silhouette (never 16x16 tile boxes, excludes tall grass/roads/meadow!) */
         float hScale = clamp(u.extraFlags.w, 0.45, 1.80);
-        float elevTan = clamp(u.sunDirAndShadow.y / max(sqrt(max(1.0 - u.sunDirAndShadow.y * u.sunDirAndShadow.y, 0.05)), 0.25), 0.35, 2.2);
-        float maxReachPx = clamp((18.0 / elevTan) * hScale, 12.0, 28.0);
+        float elevTan = clamp(u.sunDirAndShadow.y / max(sqrt(max(1.0 - u.sunDirAndShadow.y * u.sunDirAndShadow.y, 0.05)), 0.25), 0.30, 2.2);
+        float maxReachPx = clamp((24.0 / elevTan) * hScale, 13.0, 38.0);
+        float objReachPx = clamp((14.5 / elevTan) * hScale, 8.0, 23.0);
+        float bg2ReachPx = clamp((13.5 / elevTan) * hScale, 7.0, 21.0);
 
-        /* Pure layer-based receiver test (ZERO tile grid!): BG1 canopy/roof tops stay sunlit!
-         * 100% deterministic uniform steps + smooth 5-tap spatial tent filter -> ZERO stipple/grain! */
+        float selfStruct = (!isEntity && !isBg1Canopy && !isTallGrass && !isWater && !isIce && !isSwamp && !isLava && occVal > 0.5)
+                               ? bg2StructContour(albedo) : 0.0;
+
         if (!isBg1Canopy) {
             int steps = (preset <= 0) ? 6 : ((preset == 1) ? 8 : 10);
             vec2 perp2d = vec2(-sun2d.y, sun2d.x);
-            float softPx = clamp(u.sunColorAndSoft.w, 0.4, 2.5) * 0.95;
+            float softPx = clamp(u.sunColorAndSoft.w, 0.4, 2.5) * 1.05;
             vec2 invLog = 1.0 / logicalSize;
+            vec2 worldAbsSh = roomPx + u.worldOrigin.xy;
+            float windSway = sin(u.reliefAndWind.z + worldAbsSh.x * 0.035 + worldAbsSh.y * 0.020) * 1.25;
 
             float occAccum = 0.0;
             float wTotal = 0.0;
@@ -268,52 +313,74 @@ void main() {
                     continue;
                 }
 
-                /* Deterministic 5-tap smooth spatial kernel (ZERO per-pixel hash/stipple!) */
-                float rad = softPx * (0.45 + 0.95 * frac);
+                /* Deterministic 5-tap smooth spatial kernel (ZERO stipple/grain!) */
+                float rad = softPx * (0.45 + 1.00 * frac);
                 vec2 oP = perp2d * rad * invLog;
                 vec2 oS = sun2d  * (rad * 0.70) * invLog;
-                vec4 m0 = texture(uWorldMeta, baseUv);
-                vec4 m1 = texture(uWorldMeta, clamp(baseUv + oP, vec2(0.002), vec2(0.998)));
-                vec4 m2 = texture(uWorldMeta, clamp(baseUv - oP, vec2(0.002), vec2(0.998)));
-                vec4 m3 = texture(uWorldMeta, clamp(baseUv + oS, vec2(0.002), vec2(0.998)));
-                vec4 m4 = texture(uWorldMeta, clamp(baseUv - oS, vec2(0.002), vec2(0.998)));
 
-                float bg1Cov = (step(0.5, m0.a) * 0.36
-                              + step(0.5, m1.a) * 0.16
-                              + step(0.5, m2.a) * 0.16
-                              + step(0.5, m3.a) * 0.16
-                              + step(0.5, m4.a) * 0.16);
+                /* 1. BG1 tree canopies & roofs (with subtle gentle canopy breeze!) */
+                vec2 bg1Uv = clamp(baseUv + perp2d * (windSway * frac) * invLog, vec2(0.002), vec2(0.998));
+                float bg1Cov = step(0.5, texture(uWorldMeta, bg1Uv).a) * 0.36
+                             + step(0.5, texture(uWorldMeta, clamp(bg1Uv + oP, vec2(0.002), vec2(0.998))).a) * 0.16
+                             + step(0.5, texture(uWorldMeta, clamp(bg1Uv - oP, vec2(0.002), vec2(0.998))).a) * 0.16
+                             + step(0.5, texture(uWorldMeta, clamp(bg1Uv + oS, vec2(0.002), vec2(0.998))).a) * 0.16
+                             + step(0.5, texture(uWorldMeta, clamp(bg1Uv - oS, vec2(0.002), vec2(0.998))).a) * 0.16;
 
                 float sampleOcc = 0.0;
-                /* 1. Exact pixel-by-pixel BG1 tree canopy & roof silhouette -> silky curved shadows! */
                 if (bg1Cov > 0.01) {
-                    float distFade = 1.0 - smoothstep(0.62, 1.0, frac);
+                    float distFade = 1.0 - smoothstep(0.65, 1.0, frac);
                     sampleOcc = max(sampleOcc, bg1Cov * distFade);
                 }
 
-                /* 2. Grounded foot-only OBJ character shadow: ONLY sprite feet/base pixels
-                 * (no OBJ pixel 4px further south) cast a gentle floor shadow -> ZERO dark
-                 * aura behind Zelda/Link's head & shoulders, cleanly tucked under tall grass! */
-                if (!isEntity && distPx <= 7.5) {
-                    vec2 footCheckOff = vec2(0.0, 4.5 * invLog.y);
-                    float f0 = step(0.5, m0.b) * (1.0 - step(0.5, texture(uWorldMeta, clamp(baseUv + footCheckOff, vec2(0.002), vec2(0.998))).b));
-                    float f1 = step(0.5, m1.b) * (1.0 - step(0.5, texture(uWorldMeta, clamp(baseUv + oP + footCheckOff, vec2(0.002), vec2(0.998))).b));
-                    float f2 = step(0.5, m2.b) * (1.0 - step(0.5, texture(uWorldMeta, clamp(baseUv - oP + footCheckOff, vec2(0.002), vec2(0.998))).b));
-                    float entFeetCov = f0 * 0.50 + (f1 + f2) * 0.25;
-                    if (entFeetCov > 0.01) {
-                        float entFade = 1.0 - smoothstep(2.5, 7.5, distPx);
-                        float grassAtten = isTallGrass ? 0.25 : 0.62;
-                        float wallGuard = (occVal > 0.5 && !isTallGrass && matId == 1) ? 0.0 : 1.0;
-                        sampleOcc = max(sampleOcc, entFeetCov * entFade * grassAtten * wallGuard);
+                /* 2. Grounded OBJ character shadow (Link, Zelda, NPCs, signs, pots — doors excluded!):
+                 * Samples lower sprite half (no OBJ pixel 8px further south) so Zelda's head NEVER gets
+                 * a dark halo while Link/Zelda cast a clear, smooth directional shadow on the ground! */
+                if (!isEntity && distPx <= objReachPx) {
+                    vec2 footOff = vec2(0.0, 8.0 * invLog.y);
+                    float e0 = step(0.5, texture(uWorldMeta, baseUv).b)
+                             * (1.0 - step(0.5, texture(uWorldMeta, clamp(baseUv + footOff, vec2(0.002), vec2(0.998))).b));
+                    float e1 = step(0.5, texture(uWorldMeta, clamp(baseUv + oP, vec2(0.002), vec2(0.998))).b)
+                             * (1.0 - step(0.5, texture(uWorldMeta, clamp(baseUv + oP + footOff, vec2(0.002), vec2(0.998))).b));
+                    float e2 = step(0.5, texture(uWorldMeta, clamp(baseUv - oP, vec2(0.002), vec2(0.998))).b)
+                             * (1.0 - step(0.5, texture(uWorldMeta, clamp(baseUv - oP + footOff, vec2(0.002), vec2(0.998))).b));
+                    float entCov = e0 * 0.48 + (e1 + e2) * 0.26;
+                    if (entCov > 0.01) {
+                        float entFade = 1.0 - smoothstep(objReachPx * 0.35, objReachPx, distPx);
+                        float grassAtten = isTallGrass ? 0.25 : 0.90;
+                        float wallGuard = (selfStruct > 0.55) ? 0.10 : 1.0;
+                        sampleOcc = max(sampleOcc, entCov * entFade * grassAtten * wallGuard);
                     }
                 }
 
-                float stepW = 1.15 - 0.55 * frac;
+                /* 3. BG2 pixel-contour relief shadow (cliffs, fences, bridges, woodpiles, bushes):
+                 * Driven smoothly by drawn pixel contour (0.0 on meadow/roads/tall grass -> ZERO 16x16 boxes!) */
+                if (!isEntity && selfStruct < 0.35 && distPx <= bg2ReachPx) {
+                    vec2 sMatUv = ((basePx + u.occInfoAndWater.xy) * (1.0 / 8.0)) / u.occInfoAndWater.zw;
+                    if (sMatUv.x >= 0.0 && sMatUv.x <= 1.0 && sMatUv.y >= 0.0 && sMatUv.y <= 1.0) {
+                        vec4 sMc = texture(uMatTex, sMatUv);
+                        int sMatId = int(floor(sMc.r * 255.0 / 25.0 + 0.5));
+                        int sAux = int(floor(sMc.a * 255.0 + 0.5));
+                        bool sLiquid = (sMatId >= 4 && sMatId <= 7);
+                        bool sTall = (sMatId == 2 && sAux >= 185 && sAux <= 215);
+                        if (sMc.b > 0.5 && !sLiquid && !sTall) {
+                            float c0 = bg2StructContour(texture(uWorldColor, baseUv).rgb);
+                            float c1 = bg2StructContour(texture(uWorldColor, clamp(baseUv + oP, vec2(0.002), vec2(0.998))).rgb);
+                            float c2 = bg2StructContour(texture(uWorldColor, clamp(baseUv - oP, vec2(0.002), vec2(0.998))).rgb);
+                            float structCov = c0 * 0.50 + (c1 + c2) * 0.25;
+                            if (structCov > 0.12) {
+                                float lowFade = (1.0 - smoothstep(bg2ReachPx * 0.25, bg2ReachPx, distPx)) * 0.78;
+                                sampleOcc = max(sampleOcc, structCov * lowFade * (1.0 - selfStruct));
+                            }
+                        }
+                    }
+                }
+
+                float stepW = 1.20 - 0.52 * frac;
                 occAccum += sampleOcc * stepW;
                 wTotal += stepW;
             }
             float avgOcc = (wTotal > 1e-4) ? (occAccum / wTotal) : 0.0;
-            float shFactor = smoothstep(0.05, 0.48, avgOcc);
+            float shFactor = smoothstep(0.04, 0.42, avgOcc);
             rawShadow = 1.0 - shFactor;
         }
     } else {
@@ -350,26 +417,45 @@ void main() {
         contactAo = clamp(1.0 - smoothstep(0.08, 0.62, halo) * groundMask * aoStr * aoDepth, 0.64, 1.0);
     }
 
-    /* === ALTTP HD-2D Warm Golden Sunlight x Deep Cool Emerald-Petroleum Shadows === */
+    /* === Pixel-Art Directional Normal Mapping (BG1/BG2 ONLY — NEVER OBJ or HUD!) ===
+     * Samples EXACT integer GBA texel centers (zero perspective scanline striping!) and
+     * lights structural bevels with dot(N, sunDir) coupled live to Sun Angle & Normal Strength. */
+    float normalStr = u.reliefAndWind.x;
+    vec3 reliefSunMod = vec3(1.0);
+    if (normalStr > 0.01 && !isEntity && !isWater && !isLava) {
+        vec2 texCenter = (floor(clamp(sampleUv, 0.0, 0.9999) * logicalSize) + 0.5) / logicalSize;
+        vec2 ts = 1.0 / logicalSize;
+        float lL = dot(texture(uWorldColor, clamp(texCenter - vec2(ts.x, 0.0), vec2(0.0), vec2(1.0))).rgb, vec3(0.299, 0.587, 0.114));
+        float lR = dot(texture(uWorldColor, clamp(texCenter + vec2(ts.x, 0.0), vec2(0.0), vec2(1.0))).rgb, vec3(0.299, 0.587, 0.114));
+        float lU = dot(texture(uWorldColor, clamp(texCenter - vec2(0.0, ts.y), vec2(0.0), vec2(1.0))).rgb, vec3(0.299, 0.587, 0.114));
+        float lD = dot(texture(uWorldColor, clamp(texCenter + vec2(0.0, ts.y), vec2(0.0), vec2(1.0))).rgb, vec3(0.299, 0.587, 0.114));
+        vec2 g2 = vec2(lL - lR, lU - lD);
+        float edgeGate = smoothstep(0.045, 0.16, length(g2));
+        vec3 pNorm = normalize(vec3(g2.x * (2.5 * normalStr), 1.0, g2.y * (2.5 * normalStr)));
+        vec3 sunN = normalize(vec3(u.sunDirAndShadow.x, max(u.sunDirAndShadow.y, 0.35), u.sunDirAndShadow.z));
+        float ndl = clamp(dot(pNorm, sunN) - dot(vec3(0.0, 1.0, 0.0), sunN), -0.42, 0.42) * edgeGate;
+        /* Sun-facing slopes get warm golden bevel highlight; opposite slopes deepen cleanly */
+        vec3 bevelCol = (ndl >= 0.0) ? vec3(1.06, 1.02, 0.92) : vec3(0.86, 0.93, 1.06);
+        float bevelAmt = clamp(ndl * 0.48 * shadowVis, -0.16, 0.20);
+        if (isTallGrass) {
+            bevelAmt *= 0.28;
+        }
+        reliefSunMod = vec3(1.0) + bevelCol * bevelAmt;
+    }
+
+    /* === Faithful Crisp Daylight x Deep Cool Emerald-Blue Cast Shadows === */
     vec3 ambRgb = u.ambientAndBiome.rgb * contactAo;
     vec3 keyRgb = isWater ? (u.sunColorAndSoft.rgb * vec3(0.84, 0.98, 1.14)) : u.sunColorAndSoft.rgb;
-    vec3 sunlit = ambRgb + keyRgb;
+    vec3 sunlit = (ambRgb + keyRgb) * reliefSunMod;
 
-    /* Deep, dense, rich cast shadows (never washed-out gray-green!):
-     * Forest canopies drop into rich cool emerald-petroleum (#142930 feel),
-     * Overworld casts crisp cool slate-teal shadows, Dungeons keep moody indigo depth. */
-    float shadeFloor = (biome == 1) ? 0.58 : ((biome == 0) ? 0.64 : 0.78);
+    float shadeFloor = (biome == 1) ? 0.50 : ((biome == 0) ? 0.56 : 0.78);
     vec3 shadowFill = ambRgb * mix(vec3(1.0), u.shadowTintAndAO.rgb, 0.92) * shadeFloor;
     if (isWater) {
         shadowFill = mix(shadowFill, ambRgb * vec3(0.68, 0.82, 0.96), 0.45);
     }
     vec3 totalLight = mix(shadowFill, sunlit, shadowVis);
 
-    /* === Two-Layer World-Space Clouds, Canopy Clearings & Golden God Rays ===
-     * Anchored strictly in worldAbs (never slides with camera):
-     *   - Deep cool emerald/indigo cloud & canopy framing shadows
-     *   - Warm golden sunlit clearings (+poolGlow * gap^2) like t17_golden_clearing
-     *   - Painterly diagonal golden sun shafts filtering through canopy openings */
+    /* === Unmistakable Moving World-Space Cloud Shadows & Diagonal Golden God Rays === */
     float cloudStr = u.cloudAndRays.x;
     float rayStr   = u.cloudAndRays.w;
     vec2 worldAbs  = roomPx + u.worldOrigin.xy;
@@ -378,53 +464,53 @@ void main() {
         float cScale  = max(u.cloudAndRays.y, 0.35);
         float drift   = u.cloudAndRays.z;
 
-        /* Two drifting layers (SLOW=0.63, LAG=0.62) anchored to worldAbs */
         vec2 windDir  = normalize(vec2(-0.84, 0.54));
         vec2 windPerp = vec2(-windDir.y, windDir.x);
-        vec2 wCoord   = vec2(dot(worldAbs, windDir) * 0.56, dot(worldAbs, windPerp) * 1.05);
+        vec2 wCoord   = vec2(dot(worldAbs, windDir) * 0.58, dot(worldAbs, windPerp) * 1.05);
 
-        vec2 uvA = wCoord * (0.0068 / cScale) - vec2(drift * 0.12, drift * 0.040);
-        vec2 uvB = wCoord * (0.0068 * 0.63 / cScale) - vec2(drift * 0.12 * 0.62, drift * 0.040 * 0.62) + vec2(7.3, -4.1);
+        /* Clearly visible smooth cloud drift across the ground in 2-3 seconds! */
+        vec2 uvA = wCoord * (0.0074 / cScale) - vec2(drift * 0.22, drift * 0.075);
+        vec2 uvB = wCoord * (0.0074 * 0.63 / cScale) - vec2(drift * 0.22 * 0.62, drift * 0.075 * 0.62) + vec2(7.3, -4.1);
 
         float cA = vNoise(uvA) * 0.70 + vNoise(uvA * 2.08 + vec2(2.4, -1.7)) * 0.30;
         float cB = vNoise(uvB) * 0.70 + vNoise(uvB * 2.04 + vec2(-3.1, 4.2)) * 0.30;
 
-        float cover = clamp(cloudStr * 2.1, 0.0, 0.92);
-        float cut   = mix(0.62, 0.38, cover);
+        float cover = clamp(cloudStr * 2.2, 0.0, 0.92);
+        float cut   = mix(0.60, 0.36, cover);
         float gain  = 1.0 / max(0.22, 1.0 - cut);
         float stack = min(1.8, (max(0.0, cA - cut) + max(0.0, cB - cut)) * gain);
-        float darkAmt = clamp(cloudStr * ((biome == 1) ? 1.32 : 1.15) * stack, 0.0, 0.50);
+        float darkAmt = clamp(cloudStr * ((biome == 1) ? 1.38 : 1.28) * stack, 0.0, 0.50);
 
-        /* Warm golden sunlit pool lift in clearings between clouds/canopies! */
         float gap = max(0.0, cut - max(cA, cB)) / max(cut, 0.15);
-        float poolGlow = (gap * gap) * clamp(cloudStr * 0.92, 0.0, 0.26) * shadowVis;
+        float poolGlow = (gap * gap) * clamp(cloudStr * 0.95, 0.0, 0.28) * shadowVis;
+        if (isTallGrass) {
+            poolGlow *= 0.32;
+        }
 
-        vec3 shadeRgb  = (biome == 1) ? vec3(0.30, 0.48, 0.56) : vec3(0.42, 0.56, 0.72);
+        vec3 shadeRgb  = (biome == 1) ? vec3(0.32, 0.50, 0.64) : vec3(0.42, 0.58, 0.78);
         vec3 cloudTint = mix(vec3(1.0), shadeRgb, darkAmt);
-        vec3 poolRgb   = (biome == 1) ? vec3(1.14, 1.00, 0.74) : vec3(1.08, 1.00, 0.82);
+        vec3 poolRgb   = (biome == 1) ? vec3(1.10, 1.02, 0.80) : vec3(1.06, 1.02, 0.88);
         totalLight = totalLight * cloudTint + poolRgb * poolGlow;
 
-        /* Subtle organic forest canopy perimeter framing in Minish Woods (100% grid-free ALTTP mood!) */
         if (biome == 1) {
             vec2 cOff = vUv - vec2(0.50, 0.52);
             float forestEdge = smoothstep(0.18, 0.62, dot(cOff, cOff));
-            totalLight *= mix(vec3(1.0), vec3(0.64, 0.78, 0.86), forestEdge * 0.42);
+            totalLight *= mix(vec3(1.0), vec3(0.64, 0.78, 0.86), forestEdge * 0.40);
         }
 
-        /* Warm golden diagonal God Rays (ALTTP t15/t17 look) inside sunlit openings! */
         if (rayStr > 0.001) {
             vec2 sDir  = normalize(vec2(u.sunDirAndShadow.x, u.sunDirAndShadow.z));
             vec2 sPerp = vec2(-sDir.y, sDir.x);
-            float across = dot(worldAbs, sPerp) * 0.020 + drift * 0.032;
-            float along  = dot(worldAbs, sDir) * 0.006 - drift * 0.018;
-            float b1 = 0.5 + 0.5 * sin(across * 1.9 + cA * 2.2);
+            float across = dot(worldAbs, sPerp) * 0.022 + drift * 0.075;
+            float along  = dot(worldAbs, sDir) * 0.007 - drift * 0.035;
+            float b1 = 0.5 + 0.5 * sin(across * 1.9 + cA * 2.4);
             float b2 = 0.5 + 0.5 * sin(across * 3.4 - 1.1 + along);
-            float shaft = smoothstep(0.38, 0.92, b1 * 0.62 + b2 * 0.38);
+            float shaft = smoothstep(0.34, 0.90, b1 * 0.62 + b2 * 0.38);
 
-            float sunOpening = (cloudStr > 0.001) ? (1.0 - clamp(stack * 0.75, 0.0, 1.0)) : 0.78;
-            float openVis  = mix(0.14, 1.0, sunOpening) * mix(0.28, 1.0, shadowVis);
-            float shaftAmt = shaft * openVis * rayStr * 0.92 * ((biome == 1) ? 1.25 : 1.0);
-            vec3 rayColor  = (biome == 1) ? vec3(1.00, 0.92, 0.64) : vec3(1.00, 0.91, 0.68);
+            float sunOpening = (cloudStr > 0.001) ? (1.0 - clamp(stack * 0.75, 0.0, 1.0)) : 0.80;
+            float openVis  = mix(0.16, 1.0, sunOpening) * mix(0.30, 1.0, shadowVis);
+            float shaftAmt = shaft * openVis * rayStr * 1.15 * ((biome == 1) ? 1.25 : 1.05);
+            vec3 rayColor  = vec3(1.00, 0.93, 0.68);
             sunShaftAdd = rayColor * shaftAmt;
         }
     }
@@ -538,8 +624,16 @@ void main() {
     if (rayStr > 0.001) {
         float peak = max(lit.r, max(lit.g, lit.b));
         float hiGuard = 1.0 - smoothstep(0.68, 1.12, peak);
-        float entGuard = isEntity ? 0.30 : 1.0;
+        float entGuard = isEntity ? 0.30 : (isTallGrass ? 0.34 : 1.0);
         lit += sunShaftAdd * (0.32 + 0.68 * hiGuard) * entGuard;
+    }
+
+    /* Soft highlight roll-off on Tall Grass (ACT_TILE_47) so Capcom's lush spring green
+     * NEVER washes out or turns chalky-white under direct sunlight + sun shafts! */
+    if (isTallGrass) {
+        vec3 tgFaithful = albedo * clamp(clampedLight, vec3(0.42), vec3(1.00));
+        lit = mix(lit, tgFaithful, 0.68);
+        lit = lit / (vec3(1.0) + max(lit - vec3(0.86), vec3(0.0)) * 0.72);
     }
 
     /* Preserve crisp HDR glow on lava, torches, fire, fairies, charged sword & Minish portals. */
@@ -549,23 +643,22 @@ void main() {
         lit = max(lit, albedo * (1.08 + emMask * 0.72));
     }
 
-    /* === Restrained ALTTP Tilt-Shift CoC (~66-70% Center 100% Razor Sharp!) ===
-     * Exact 0.0 bypass across the entire middle ~68% (Link, pedestal, lava, houses);
-     * elegant miniature bokeh restricted strictly to extreme top (~18%) & bottom (~14%). */
+    /* === Refined Miniature Tilt-Shift CoC (~68% Razor-Sharp Center!) ===
+     * Center 65-70% around Link stays 100% razor sharp (CoC == 0.0 exact bypass);
+     * gentle ramp on top & bottom edges preserves top bushes and cliff rocks! */
     float screenY = gl_FragCoord.y * u.screenAndScene.w;
     float focusY  = u.focusAndDof.x;
-    float band    = max(u.focusAndDof.y, 0.14);
+    float band    = max(u.focusAndDof.y, 0.12);
     float topEdge = max(0.05, focusY - band);
     float botEdge = min(0.95, focusY + band);
     float coc = 0.0;
     if (screenY < topEdge) {
-        coc = smoothstep(0.0, max(topEdge, 0.14), topEdge - screenY);
+        coc = smoothstep(0.0, max(topEdge * 1.08, 0.10), topEdge - screenY) * 0.80;
     } else if (screenY > botEdge) {
-        coc = smoothstep(0.0, max(1.0 - botEdge, 0.12), screenY - botEdge);
+        coc = smoothstep(0.0, max((1.0 - botEdge) * 1.02, 0.10), screenY - botEdge) * 0.90;
     }
-    /* Protect key entities (Link, Zelda, NPCs) and hot lava in the main action frame. */
-    if ((isEntity || isLava) && screenY > 0.12 && screenY < 0.88) {
-        coc = (abs(screenY - focusY) < band * 1.18) ? 0.0 : (coc * 0.18);
+    if ((isEntity || isLava) && screenY > 0.10 && screenY < 0.90) {
+        coc = (abs(screenY - focusY) < band * 1.15) ? 0.0 : (coc * 0.16);
     }
 
     oScene = vec4(lit, clamp(coc, 0.0, 1.0));

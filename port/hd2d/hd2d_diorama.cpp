@@ -228,6 +228,7 @@ struct MirageSceneUbo {
     float cloudAndRays[4];       /* x = cloudStr, y = cloudScale, z = cloudDriftPhase, w = sunRaysStr */
     float worldOrigin[4];        /* xy = room origin_x/y, zw = playerRoomPx (for mist clearing) */
     float fogColorAndDensity[4]; /* rgb = low volumetric mist tint, w = mist density */
+    float reliefAndWind[4];      /* x = normalStrengthBg, y = microTexStrength, z = windPhase, w = unused */
 };
 
 struct DioramaSceneUbo {
@@ -2297,7 +2298,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     const float sceneAspect = (float)sD.scene_w / (float)std::max(1, sD.scene_h);
     const float quadAspect = (float)log_w / (float)std::max(1, log_h);
     const float aspectGuard = std::max(1.0f, sceneAspect / std::max(0.1f, quadAspect));
-    const float mirageGuard = mirageMode ? (topWidthRatio * aspectGuard * 1.025f) : 1.0f;
+    const float mirageGuard = mirageMode ? (topWidthRatio * aspectGuard * 1.005f) : 1.0f;
     const float camDist = (80.0f / (std::max(0.5f, cfg->diorama_zoom) * mirageGuard)) / std::tan(fovRad * 0.5f);
     const float eye[3] = { target3[0], camDist * std::sin(pitchRad), target3[2] + camDist * std::cos(pitchRad) };
     const float upYAxis[3] = { 0.0f, 1.0f, 0.0f };
@@ -2397,27 +2398,27 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         mu.sunDirAndShadow[3] = cfg->diorama_shadow_strength * biomeShadowMul;
 
         if (isOutdoor && !world->is_twilight_area) {
-            /* Faithful crisp daylight: preserves original Minish Cap hues (blonde hair stays
-             * golden blonde, warm dirt roads & Capcom greens intact) with clean cool shadow depth! */
+            /* Faithful neutral-warm 1.0x daylight preserving original Capcom hues, with
+             * deeper cool emerald-blue shadow tint so cast shadows pop cleanly in Split 50/50! */
             if (world->biome == HD2D_BIOME_FOREST) {
-                mu.sunColorAndSoft[0] = 0.46f * ambMul;
-                mu.sunColorAndSoft[1] = 0.44f * ambMul;
-                mu.sunColorAndSoft[2] = 0.36f * ambMul;
-                mu.ambientAndBiome[0] = 0.54f * ambMul;
-                mu.ambientAndBiome[1] = 0.57f * ambMul;
+                mu.sunColorAndSoft[0] = 0.48f * ambMul;
+                mu.sunColorAndSoft[1] = 0.46f * ambMul;
+                mu.sunColorAndSoft[2] = 0.38f * ambMul;
+                mu.ambientAndBiome[0] = 0.52f * ambMul;
+                mu.ambientAndBiome[1] = 0.55f * ambMul;
                 mu.ambientAndBiome[2] = 0.62f * ambMul;
-                mu.shadowTintAndAO[0] = 0.48f;
-                mu.shadowTintAndAO[1] = 0.58f;
+                mu.shadowTintAndAO[0] = 0.38f;
+                mu.shadowTintAndAO[1] = 0.56f;
                 mu.shadowTintAndAO[2] = 0.72f;
             } else {
-                mu.sunColorAndSoft[0] = 0.44f * ambMul;
-                mu.sunColorAndSoft[1] = 0.43f * ambMul;
-                mu.sunColorAndSoft[2] = 0.38f * ambMul;
-                mu.ambientAndBiome[0] = 0.57f * ambMul;
-                mu.ambientAndBiome[1] = 0.59f * ambMul;
-                mu.ambientAndBiome[2] = 0.64f * ambMul;
-                mu.shadowTintAndAO[0] = 0.54f;
-                mu.shadowTintAndAO[1] = 0.62f;
+                mu.sunColorAndSoft[0] = 0.46f * ambMul;
+                mu.sunColorAndSoft[1] = 0.45f * ambMul;
+                mu.sunColorAndSoft[2] = 0.40f * ambMul;
+                mu.ambientAndBiome[0] = 0.55f * ambMul;
+                mu.ambientAndBiome[1] = 0.57f * ambMul;
+                mu.ambientAndBiome[2] = 0.63f * ambMul;
+                mu.shadowTintAndAO[0] = 0.44f;
+                mu.shadowTintAndAO[1] = 0.58f;
                 mu.shadowTintAndAO[2] = 0.78f;
             }
         } else if (world->biome == HD2D_BIOME_INTERIOR) {
@@ -2554,6 +2555,10 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
             mu.fogColorAndDensity[2] = 0.84f;
             mu.fogColorAndDensity[3] = 0.03f * fogScale;
         }
+        mu.reliefAndWind[0] = cfg->surface_renewal_enabled ? cfg->normal_strength_bg : 0.0f;
+        mu.reliefAndWind[1] = cfg->surface_renewal_enabled ? cfg->micro_texture_strength : 0.0f;
+        mu.reliefAndWind[2] = world->time_sec * 1.45f;
+        mu.reliefAndWind[3] = 0.0f;
 
         LightArrayUbo la{};
         for (int i = 0; i < world->light_count && i < HD2D_MAX_LIGHTS; ++i) {
@@ -2799,7 +2804,8 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     const bool runDof = !world->is_clean_interior && cfg->tilt_shift_enabled && cfg->diorama_dof_enabled &&
                         (cfg->diorama_dof_strength > 0.001f);
     if (runDof) {
-        const float maxRad = (cfg->preset >= HD2D_PRESET_HIGH) ? 18.0f : 12.5f;
+        const float maxRad = (cfg->preset >= HD2D_PRESET_HIGH) ? 16.0f
+                           : (cfg->preset == HD2D_PRESET_MEDIUM) ? 13.5f : 10.5f;
         /* Pass D1: Horizontal blur scene_tex -> dof_tmp */
         {
             DofParamsUbo dp{};

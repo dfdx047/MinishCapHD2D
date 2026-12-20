@@ -90,9 +90,9 @@ void SanitizeConfig(Hd2dConfig* cfg) {
     cfg->diorama_height_scale = ClampF(cfg->diorama_height_scale, 0.50f, 1.80f);
     cfg->diorama_sun_azimuth = ClampF(cfg->diorama_sun_azimuth, 0.0f, 360.0f);
     cfg->diorama_sun_elevation = ClampF(cfg->diorama_sun_elevation, 18.0f, 75.0f);
-    cfg->diorama_shadow_strength = ClampF(cfg->diorama_shadow_strength, 0.00f, 1.00f);
-    cfg->diorama_shadow_softness = ClampF(cfg->diorama_shadow_softness, 0.40f, 2.50f);
-    cfg->diorama_dof_strength = ClampF(cfg->diorama_dof_strength, 0.00f, 1.50f);
+    cfg->diorama_shadow_strength = ClampF(cfg->diorama_shadow_strength, 0.00f, 1.20f);
+    cfg->diorama_shadow_softness = ClampF(cfg->diorama_shadow_softness, 0.40f, 3.20f);
+    cfg->diorama_dof_strength = ClampF(cfg->diorama_dof_strength, 0.00f, 2.00f);
     cfg->diorama_focus_band = ClampF(cfg->diorama_focus_band, 0.08f, 0.45f);
     cfg->diorama_sun_bloom = ClampF(cfg->diorama_sun_bloom, 0.00f, 1.80f);
 
@@ -158,16 +158,16 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
      * Sun sits Southeast (azimuth 33 deg, elevation 44.5 deg -> shear KX=-0.85, KZ=-0.55)
      * so every shadow falls cleanly Northwest (up-and-left, 23 deg above horizontal),
      * clearing character billboards and grounding tightly to feet, trees, and houses. */
-    cfg->diorama_pitch_deg = 64.0f;
-    cfg->diorama_fov_deg = 20.0f;
+    cfg->diorama_pitch_deg = 73.0f;
+    cfg->diorama_fov_deg = 14.0f;
     cfg->diorama_zoom = 1.00f;
     cfg->diorama_height_scale = 1.05f;
     cfg->diorama_sun_azimuth = 33.0f;
-    cfg->diorama_sun_elevation = 44.5f;
-    cfg->diorama_shadow_strength = 0.78f;
+    cfg->diorama_sun_elevation = 42.0f;
+    cfg->diorama_shadow_strength = 0.82f;
     cfg->diorama_shadow_softness = 1.45f;
     cfg->diorama_dof_enabled = true;
-    cfg->diorama_dof_strength = 0.88f;
+    cfg->diorama_dof_strength = 0.62f;
     cfg->diorama_focus_band = 0.34f;
     cfg->diorama_sun_bloom = 0.46f;
     cfg->diorama_wall_fade = false;
@@ -192,10 +192,10 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
     cfg->water_reflection_strength = 0.75f;
 
     cfg->atmosphere_enabled = true;
-    cfg->cloud_shadow_strength = 0.26f;
-    cfg->cloud_drift_speed = 1.00f;
+    cfg->cloud_shadow_strength = 0.34f;
+    cfg->cloud_drift_speed = 1.45f;
     cfg->cloud_scale = 1.00f;
-    cfg->sun_rays_overworld = 0.18f;
+    cfg->sun_rays_overworld = 0.28f;
     cfg->god_rays_intensity = 0.85f;
     cfg->fog_intensity = 0.75f;
     cfg->particles_enabled = true;

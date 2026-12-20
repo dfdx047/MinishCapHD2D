@@ -19,17 +19,17 @@ data class Hd2dSettings(
     val splitDivider: Float = 0.50f,
 
     // ---- Camera & Tilt-Shift ----
-    val cameraPitchDeg: Float = 64.0f,             // 45..76
-    val cameraFovDeg: Float = 20.0f,               // 14..36
+    val cameraPitchDeg: Float = 73.0f,             // 38..78 (1:1 high vertical framing, free to tilt lower!)
+    val cameraFovDeg: Float = 14.0f,               // 12..48 (minimal overscan 1:1 framing, free to widen!)
     val tiltShiftEnabled: Boolean = true,          // false = full GPU DoF pass bypass (100% sharp)
-    val tiltShiftStrength: Float = 0.88f,          // 0..2 (ALTTP restrained top/bottom bokeh)
-    val focusBandWidth: Float = 0.34f,             // 0.14..0.44 (~68% razor-sharp center)
+    val tiltShiftStrength: Float = 0.62f,          // 0..2 (refined edge bokeh, preserves top bushes/cliffs)
+    val focusBandWidth: Float = 0.34f,             // 0.14..0.44 (~68% razor-sharp gameplay center)
 
     // ---- Shadows & 3D Mirage Relief ----
-    val shadowStrength: Float = 0.78f,             // 0..1.2
-    val shadowSoftness: Float = 1.45f,             // 0.6..3.2 (DramaticVoxel crisp-soft penumbra)
-    val sunAzimuthDeg: Float = 33.0f,              // 0..360 (33 deg SE -> shadows fall NW 23 deg up-left)
-    val sunElevationDeg: Float = 44.5f,            // 20..70 (44.5 deg -> 1:1 grounded shadow length)
+    val shadowStrength: Float = 0.82f,             // 0..1.2
+    val shadowSoftness: Float = 1.45f,             // 0.6..3.2 (silky-smooth penumbra, zero grain)
+    val sunAzimuthDeg: Float = 33.0f,              // 0..360 (33 deg SE -> shadows fall NW)
+    val sunElevationDeg: Float = 42.0f,            // 20..70 (grounded directional shadows)
     val mirageHeightScale: Float = 1.05f,          // 0.5..1.6
     val contactAoStrength: Float = 0.85f,          // 0..1.5
 
@@ -40,9 +40,9 @@ data class Hd2dSettings(
     val dynamicLightIntensity: Float = 1.05f,      // 0..1.8
 
     // ---- Clouds & Sun Rays ----
-    val cloudShadowStrength: Float = 0.26f,        // 0..0.6
-    val cloudDriftSpeed: Float = 1.00f,            // 0..2.5
-    val sunRaysIntensity: Float = 0.18f,           // 0..0.5
+    val cloudShadowStrength: Float = 0.34f,        // 0..0.6
+    val cloudDriftSpeed: Float = 1.45f,            // 0..2.5
+    val sunRaysIntensity: Float = 0.28f,           // 0..0.5
     val lowFogIntensity: Float = 0.75f,            // 0..1.5
 
     // ---- Water, Relief & Particles ----

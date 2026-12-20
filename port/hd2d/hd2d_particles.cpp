@@ -165,15 +165,15 @@ void SpawnAmbientParticle(const Hd2dWorldSnapshot* w, int logW, int logH, int bu
             p->rot_speed = RandRange(-2.4f, 2.4f);
             p->r = 0.54f; p->g = 0.86f; p->b = 0.36f; p->a = 0.72f;
         } else {
-            /* Tiny sunlit golden pollen mote */
+            /* Shimmering sunlit golden pollen / dust mote catching diagonal sunbeams */
             p->kind = PK_DUST;
             p->wx = viewX0 + RandRange(8.0f, (float)logW - 8.0f);
             p->wy = viewY0 + RandRange(8.0f, (float)logH - 8.0f);
-            p->vx = RandRange(1.5f, 5.0f);
-            p->vy = RandRange(-2.5f, 2.0f);
-            p->life = RandRange(3.0f, 5.0f);
-            p->size = RandRange(1.0f, 1.7f);
-            p->r = 1.00f; p->g = 0.96f; p->b = 0.74f; p->a = 0.42f;
+            p->vx = RandRange(2.2f, 6.2f);
+            p->vy = RandRange(-2.6f, 2.2f);
+            p->life = RandRange(3.2f, 5.4f);
+            p->size = RandRange(1.4f, 2.3f);
+            p->r = 1.00f; p->g = 0.95f; p->b = 0.72f; p->a = 0.68f;
         }
         return;
     }
@@ -348,8 +348,8 @@ extern "C" int Hd2d_Particles_UpdateAndBuild(const Hd2dWorldSnapshot* world, con
     const float dens = cfg->particle_density;
 
     /* 1. Spawn ambient biome particles */
-    float ambientRate = 4.0f;
-    if (world->biome == HD2D_BIOME_FOREST) ambientRate = 9.5f;
+    float ambientRate = 8.5f;
+    if (world->biome == HD2D_BIOME_FOREST) ambientRate = 11.0f;
     else if (world->biome == HD2D_BIOME_INTERIOR) ambientRate = 6.5f;
     else if (world->biome == HD2D_BIOME_LAVA) ambientRate = 10.5f;
     else if (world->biome == HD2D_BIOME_DUNGEON) ambientRate = 5.0f;

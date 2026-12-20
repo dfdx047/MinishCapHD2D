@@ -269,14 +269,14 @@ fun Hd2dGraphicsControlsList(
         ZeldaLabeledSlider(
             label = stringResource(R.string.slider_camera_pitch),
             value = settings.cameraPitchDeg,
-            valueRange = 45f..76f,
+            valueRange = 38f..78f,
             valueFormat = "%.0f°",
             onValueChange = { onUpdate(settings.copy(cameraPitchDeg = it)) }
         )
         ZeldaLabeledSlider(
             label = stringResource(R.string.slider_camera_fov),
             value = settings.cameraFovDeg,
-            valueRange = 14f..36f,
+            valueRange = 12f..48f,
             valueFormat = "%.0f°",
             onValueChange = { onUpdate(settings.copy(cameraFovDeg = it)) }
         )
