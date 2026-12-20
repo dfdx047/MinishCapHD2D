@@ -1,4 +1,167 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Project Picori</string>
+    <string name="app_name">Minish Cap HD-2D</string>
+    <string name="app_subtitle">Diorama Mirage Remaster</string>
+    <string name="hero_badge">VULKAN 1.1 • ARM64 NEON</string>
+    <string name="hero_tagline">Sharp pixel art, sunlit 2.5D depth, and dynamic shadows.</string>
+
+    <!-- Navigation Tabs -->
+    <string name="tab_play">Play</string>
+    <string name="tab_visual">Visual &amp; Controls</string>
+    <string name="tab_rom">ROM, Patch &amp; Saves</string>
+
+    <!-- Play Tab -->
+    <string name="cta_play">Enter Hyrule</string>
+    <string name="cta_play_disabled">Import USA ROM to Play</string>
+    <string name="cta_import_rom">Import USA ROM (.gba / .zip)</string>
+    <string name="status_rom_ready">USA ROM Verified</string>
+    <string name="status_rom_missing">USA ROM Required</string>
+    <string name="status_patch_active">PT-BR Patch Active</string>
+    <string name="status_patch_original">Original USA English</string>
+    <string name="status_engine_label">Graphics Engine</string>
+    <string name="status_preset_label">Quality Preset</string>
+    <string name="status_sram_label">Save File</string>
+    <string name="status_sram_present">Saved (%1$d KB)</string>
+    <string name="status_sram_empty">New Adventure</string>
+    <string name="quick_controls_hint">In-game: press Back, L3+R3, or tap the right edge tab to open the live HD-2D side overlay.</string>
+
+    <!-- USA ROM Requirement Banner -->
+    <string name="rom_banner_title">USA GBA ROM Required</string>
+    <string name="rom_banner_body">Select your legal copy of The Legend of Zelda: The Minish Cap (USA) in .gba or .zip format. The file is verified locally and never leaves your device.</string>
+    <string name="rom_banner_sha1">Expected SHA-1: b4bd50e4…d4227130 (USA / BZME)</string>
+
+    <!-- ROM Import Feedback -->
+    <string name="rom_importing">Verifying ROM checksum…</string>
+    <string name="rom_import_success">USA ROM verified and ready to play!</string>
+    <string name="rom_error_wrong_region_eu">European ROM detected (BZMP). Please import the USA version (BZME) for full compatibility.</string>
+    <string name="rom_error_wrong_region_jp">Japanese ROM detected (BZMJ). Please import the USA version (BZME) for full compatibility.</string>
+    <string name="rom_error_invalid_sha1">ROM checksum does not match the official USA dump (SHA-1: %1$s).</string>
+    <string name="rom_error_no_gba_in_zip">No .gba file was found inside "%1$s".</string>
+    <string name="rom_error_io">Could not read the selected file: %1$s</string>
+
+    <!-- PT-BR External Patcher -->
+    <string name="patch_section_title">External Translation Patch (PT-BR)</string>
+    <string name="patch_section_body">Apply your own .bps, .ips, or .ups translation patch non-destructively over the verified USA ROM. Your original USA ROM stays untouched.</string>
+    <string name="patch_import_button">Apply Patch (.bps / .ips / .ups)</string>
+    <string name="patch_remove_button">Remove Patch</string>
+    <string name="patch_toggle_label">Use Patched ROM (PT-BR)</string>
+    <string name="patch_toggle_sub_on">Launching patched ROM with translated text and accented font</string>
+    <string name="patch_toggle_sub_off">Launching clean original USA ROM</string>
+    <string name="patch_applying">Applying binary patch &amp; checking CRC32…</string>
+    <string name="patch_success">%1$s patch applied successfully (%2$s)</string>
+    <string name="patch_error_missing_rom">Import the verified USA ROM before applying a patch.</string>
+    <string name="patch_error_unsupported">Unsupported patch format. Use .bps, .ips, or .ups.</string>
+    <string name="patch_error_source_crc">This patch targets a different ROM dump (source CRC32 mismatch).</string>
+    <string name="patch_error_target_crc">Patched output failed CRC32 verification.</string>
+    <string name="patch_error_corrupt">Patch file appears corrupted or incomplete.</string>
+    <string name="patch_removed">Translation patch removed. Original USA ROM active.</string>
+
+    <!-- SRAM Backup / Restore -->
+    <string name="sram_section_title">Save Backup &amp; Restore</string>
+    <string name="sram_section_body">Export or import your in-game EEPROM save (.sav) anytime.</string>
+    <string name="sram_export_button">Export Save (.sav)</string>
+    <string name="sram_import_button">Import Save (.sav)</string>
+    <string name="sram_export_ok">Save exported successfully.</string>
+    <string name="sram_export_fail">No save file found to export yet.</string>
+    <string name="sram_import_ok">Save imported successfully.</string>
+    <string name="sram_import_fail">Could not import the selected save file.</string>
+
+    <!-- Language Selector -->
+    <string name="language_section_title">App Language</string>
+    <string name="language_system">System</string>
+    <string name="language_pt_br">Português (BR)</string>
+    <string name="language_en">English</string>
+    <string name="language_es">Español</string>
+
+    <!-- Visual & Controls Sections -->
+    <string name="sec_mode_preset">Render Mode &amp; Quality</string>
+    <string name="sec_camera_dof">Camera &amp; Tilt-Shift</string>
+    <string name="sec_shadows_mirage">Shadows &amp; 3D Mirage Relief</string>
+    <string name="sec_sun_bloom">Sunlight &amp; Bloom</string>
+    <string name="sec_clouds_rays">Clouds &amp; Sun Rays</string>
+    <string name="sec_water_particles">Water, Relief &amp; Particles</string>
+    <string name="sec_compare">50/50 Live Compare</string>
+    <string name="sec_display_audio">Display &amp; Audio</string>
+    <string name="sec_controls">Touch &amp; Gamepad Controls</string>
+    <string name="sec_states">Save States &amp; Session</string>
+
+    <!-- Render Modes -->
+    <string name="mode_mirage">Diorama Mirage</string>
+    <string name="mode_diorama_25d">Classic 2.5D</string>
+    <string name="mode_flat_hd2d">Flat HD-2D</string>
+    <string name="mode_original">Original GBA</string>
+
+    <!-- Quality Presets -->
+    <string name="preset_light">Light (512)</string>
+    <string name="preset_balanced">Balanced (1024)</string>
+    <string name="preset_maximum">Maximum (2048)</string>
+
+    <!-- Widescreen Modes -->
+    <string name="ws_label">Aspect Ratio</string>
+    <string name="ws_16_9">Widescreen 16:9</string>
+    <string name="ws_full">Fullscreen 21:9</string>
+    <string name="ws_gba">Original 3:2</string>
+
+    <!-- Sliders & Toggles -->
+    <string name="slider_camera_pitch">Camera Tilt</string>
+    <string name="slider_camera_fov">Lens FOV</string>
+    <string name="slider_tilt_shift">Tilt-Shift Blur</string>
+    <string name="slider_focus_band">Crisp Focus Band</string>
+    <string name="slider_shadow_strength">Shadow Strength</string>
+    <string name="slider_shadow_softness">Shadow Softness (PCF)</string>
+    <string name="slider_mirage_height">3D Relief Height</string>
+    <string name="slider_contact_ao">Contact AO</string>
+    <string name="slider_sun_bloom">Sunlight Bloom</string>
+    <string name="slider_daylight_grading">Daylight Grading</string>
+    <string name="slider_ambient">Ambient Light</string>
+    <string name="slider_dynamic_light">Dynamic Lights</string>
+    <string name="slider_cloud_strength">Cloud Shadows</string>
+    <string name="slider_cloud_drift">Cloud Drift Speed</string>
+    <string name="slider_sun_rays">Diagonal Sun Rays</string>
+    <string name="slider_low_fog">Atmospheric Fog</string>
+    <string name="toggle_water">Animated Water Shader</string>
+    <string name="toggle_particles">HD Particles (Spores &amp; Sparks)</string>
+    <string name="slider_micro_tex">Pixel Micro-Texture</string>
+    <string name="slider_normal_strength">Surface Relief (Normals)</string>
+    <string name="toggle_split_compare">Split Compare (Original / HD-2D)</string>
+    <string name="slider_split_divider">Split Position</string>
+    <string name="slider_master_volume">Master Audio Volume</string>
+    <string name="toggle_fps_pill">Show FPS &amp; Frametime</string>
+
+    <!-- Touch & Gamepad Controls -->
+    <string name="touch_mode_label">On-Screen Touch Controls</string>
+    <string name="touch_mode_auto">Auto (Hide on Gamepad)</string>
+    <string name="touch_mode_always">Always Show</string>
+    <string name="touch_mode_hidden">Hidden</string>
+    <string name="slider_touch_opacity">Touch Opacity</string>
+    <string name="slider_touch_scale">Button Scale</string>
+    <string name="toggle_haptics">Haptic Feedback</string>
+    <string name="button_layout_label">Face Button Layout</string>
+    <string name="layout_nintendo">Nintendo (B / A)</string>
+    <string name="layout_xbox">Xbox (A / B)</string>
+
+    <!-- Actions & Overlay -->
+    <string name="action_reset_defaults">Restore Launch Calibration</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_exit_launcher">Exit to Launcher</string>
+    <string name="action_close_overlay">Close</string>
+    <string name="overlay_title">HD-2D Live Studio</string>
+    <string name="overlay_subtitle">Changes preview live in Hyrule</string>
+    <string name="overlay_handle_cd">Open HD-2D Live Studio</string>
+    <string name="slot_label">Slot %1$d</string>
+    <string name="slot_save">Save</string>
+    <string name="slot_load">Load</string>
+    <string name="toast_state_saved">Saved to Slot %1$d</string>
+    <string name="toast_state_loaded">Loaded Slot %1$d</string>
+    <string name="toast_defaults_restored">Launch calibration restored</string>
+    <string name="gamepad_connected_badge">Gamepad Connected</string>
+
+    <!-- Touch Control Labels -->
+    <string name="btn_a">A</string>
+    <string name="btn_b">B</string>
+    <string name="btn_l">L</string>
+    <string name="btn_r">R</string>
+    <string name="btn_start">START</string>
+    <string name="btn_select">SELECT</string>
 </resources>

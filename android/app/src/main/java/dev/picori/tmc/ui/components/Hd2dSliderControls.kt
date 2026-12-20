@@ -1,0 +1,550 @@
+package dev.picori.tmc.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import dev.picori.tmc.R
+import dev.picori.tmc.data.Hd2dSettings
+import dev.picori.tmc.ui.theme.ZeldaColors
+import dev.picori.tmc.ui.theme.safeAlpha
+import java.util.Locale
+
+@Composable
+fun ZeldaSectionCard(
+    title: String,
+    initiallyExpanded: Boolean = true,
+    compact: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    var expanded by rememberSaveable(title) { mutableStateOf(initiallyExpanded) }
+    val cardShape = RoundedCornerShape(14.dp)
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = cardShape,
+        color = ZeldaColors.SurfaceCard.safeAlpha(if (compact) 0.78f else 0.94f),
+        border = BorderStroke(1.dp, ZeldaColors.PicoriGold.safeAlpha(0.28f))
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            val headerShape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(headerShape)
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = ZeldaColors.PicoriGoldBright
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = ZeldaColors.PicoriGold
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ZeldaChoiceRow(
+    options: List<Pair<Int, String>>,
+    selectedValue: Int,
+    onSelected: (Int) -> Unit
+) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        options.forEach { (id, label) ->
+            val selected = id == selectedValue
+            val pillShape = RoundedCornerShape(10.dp)
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(pillShape)
+                    .background(
+                        if (selected) ZeldaColors.HyruleEmerald.safeAlpha(0.22f)
+                        else ZeldaColors.ForestDeep.safeAlpha(0.75f)
+                    )
+                    .clickable { onSelected(id) }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (selected) ZeldaColors.HyruleEmerald else ZeldaColors.TextSecondary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ZeldaLabeledSlider(
+    label: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    valueFormat: String = "%.2f",
+    displayMultiplier: Float = 1f,
+    onValueChange: (Float) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = ZeldaColors.TextPrimary
+            )
+            Text(
+                text = String.format(Locale.US, valueFormat, value * displayMultiplier),
+                style = MaterialTheme.typography.labelLarge,
+                color = ZeldaColors.PicoriGoldBright
+            )
+        }
+        Slider(
+            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+            colors = SliderDefaults.colors(
+                thumbColor = ZeldaColors.PicoriGoldBright,
+                activeTrackColor = ZeldaColors.HyruleEmerald,
+                inactiveTrackColor = ZeldaColors.ForestDeep
+            )
+        )
+    }
+}
+
+@Composable
+fun ZeldaLabeledSwitch(
+    label: String,
+    checked: Boolean,
+    subtitle: String? = null,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(shape)
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = ZeldaColors.TextPrimary
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ZeldaColors.TextSecondary
+                )
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = ZeldaColors.ForestDeep,
+                checkedTrackColor = ZeldaColors.HyruleEmerald,
+                uncheckedThumbColor = ZeldaColors.TextSecondary,
+                uncheckedTrackColor = ZeldaColors.ForestDeep
+            )
+        )
+    }
+}
+
+/**
+ * Shared full suite of HD-2D & Diorama Mirage sliders/toggles.
+ * Used identically by both the Launcher's Visual tab and the In-Game Live Side Overlay.
+ */
+@Composable
+fun Hd2dAllControlsList(
+    settings: Hd2dSettings,
+    compact: Boolean,
+    onUpdate: (Hd2dSettings) -> Unit,
+    onResetVisualDefaults: () -> Unit
+) {
+    // 1. Render Mode & Quality Preset
+    ZeldaSectionCard(
+        title = stringResource(R.string.sec_mode_preset),
+        initiallyExpanded = true,
+        compact = compact
+    ) {
+        ZeldaChoiceRow(
+            options = listOf(
+                Hd2dSettings.RENDER_MODE_MIRAGE to stringResource(R.string.mode_mirage),
+                Hd2dSettings.RENDER_MODE_DIORAMA_25D to stringResource(R.string.mode_diorama_25d),
+                Hd2dSettings.RENDER_MODE_FLAT_HD2D to stringResource(R.string.mode_flat_hd2d),
+                Hd2dSettings.RENDER_MODE_ORIGINAL to stringResource(R.string.mode_original)
+            ),
+            selectedValue = settings.renderMode,
+            onSelected = { onUpdate(settings.copy(renderMode = it)) }
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        ZeldaChoiceRow(
+            options = listOf(
+                Hd2dSettings.PRESET_LIGHT to stringResource(R.string.preset_light),
+                Hd2dSettings.PRESET_BALANCED to stringResource(R.string.preset_balanced),
+                Hd2dSettings.PRESET_MAXIMUM to stringResource(R.string.preset_maximum)
+            ),
+            selectedValue = settings.qualityPreset,
+            onSelected = { onUpdate(settings.copy(qualityPreset = it)) }
+        )
+    }
+
+    // 2. Camera & Tilt-Shift
+    ZeldaSectionCard(
+        title = stringResource(R.string.sec_camera_dof),
+        initiallyExpanded = !compact,
+        compact = compact
+    ) {
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_camera_pitch),
+            value = settings.cameraPitchDeg,
+            valueRange = 45f..76f,
+            valueFormat = "%.0f°",
+            onValueChange = { onUpdate(settings.copy(cameraPitchDeg = it)) }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_camera_fov),
+            value = settings.cameraFovDeg,
+            valueRange = 14f..36f,
+            valueFormat = "%.0f°",
+            onValueChange = { onUpdate(settings.copy(cameraFovDeg = it)) }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_tilt_shift),
+            value = settings.tiltShiftStrength,
+            valueRange = 0f..2.0f,
+            onValueChange = { onUpdate(settings.copy(tiltShiftStrength = it)) }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_focus_band),
+            value = settings.focusBandWidth,
+            valueRange = 0.14f..0.44f,
+            onValueChange = { onUpdate(settings.copy(focusBandWidth = it)) }
+        )
+    }
+
+    // 3. Shadows & 3D Mirage Relief
+    ZeldaSectionCard(
+        title = stringResource(R.string.sec_shadows_mirage),
+        initiallyExpanded = !compact,
+        compact = compact
+    ) {
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_shadow_strength),
+            value = settings.shadowStrength,
+            valueRange = 0f..1.2f,
+            onValueChange = { onUpdate(settings.copy(shadowStrength = it)) }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_shadow_softness),
+            value = settings.shadowSoftness,
+            valueRange = 0.6f..3.2f,
+            onValueChange = { onUpdate(settings.copy(shadowSoftness = it)) }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_mirage_height),
+            value = settings.mirageHeightScale,
+            valueRange = 0.5f..1.6f,
+            onValueChange = { onUpdate(settings.copy(mirageHeightScale = it)) }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_contact_ao),
+            value = settings.contactAoStrength,
+            valueRange = 0f..1.5f,
+            onValueChange = { onUpdate(settings.copy(contactAoStrength = it)) }
+        )
+    }
+
+    // 4. Sunlight & Bloom
+    ZeldaSectionCard(
+        title = stringResource(R.string.sec_sun_bloom),
+        initiallyExpanded = false,
+        compact = compact
+    ) {
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_sun_bloom),
+            value = settings.sunBloomIntensity,
+            valueRange = 0f..1.2f,
+            onValueChange = { onUpdate(settings.copy(sunBloomIntensity = it)) }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_daylight_grading),
+            value = settings.daylightGradingStrength,
+            valueRange = 0f..1.4f,
+            onValueChange = { onUpdate(settings.copy(daylightGradingStrength = it)) }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_ambient),
+            value = settings.ambientIntensity,
+            valueRange = 0.5f..1.5f,
+            onValueChange = { onUpdate(settings.copy(ambientIntensity = it)) }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_dynamic_light),
+            value = settings.dynamicLightIntensity,
+            valueRange = 0f..1.8f,
+            onValueChange = { onUpdate(settings.copy(dynamicLightIntensity = it)) }
+        )
+    }
+
+    // 5. Clouds & Diagonal Sun Rays
+    ZeldaSectionCard(
+        title = stringResource(R.string.sec_clouds_rays),
+        initiallyExpanded = false,
+        compact = compact
+    ) {
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_cloud_strength),
+            value = settings.cloudShadowStrength,
+            valueRange = 0f..0.6f,
+            onValueChange = { onUpdate(settings.copy(cloudShadowStrength = it)) }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_cloud_drift),
+            value = settings.cloudDriftSpeed,
+            valueRange = 0f..2.5f,
+            onValueChange = { onUpdate(settings.copy(cloudDriftSpeed = it)) }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_sun_rays),
+            value = settings.sunRaysIntensity,
+            valueRange = 0f..0.5f,
+            onValueChange = { onUpdate(settings.copy(sunRaysIntensity = it)) }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_low_fog),
+            value = settings.lowFogIntensity,
+            valueRange = 0f..1.5f,
+            onValueChange = { onUpdate(settings.copy(lowFogIntensity = it)) }
+        )
+    }
+
+    // 6. Water, Surface Relief & Particles
+    ZeldaSectionCard(
+        title = stringResource(R.string.sec_water_particles),
+        initiallyExpanded = false,
+        compact = compact
+    ) {
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.toggle_water),
+            checked = settings.waterEffectEnabled,
+            onCheckedChange = { onUpdate(settings.copy(waterEffectEnabled = it)) }
+        )
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.toggle_particles),
+            checked = settings.particlesEnabled,
+            onCheckedChange = { onUpdate(settings.copy(particlesEnabled = it)) }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_micro_tex),
+            value = settings.microTextureStrength,
+            valueRange = 0f..1.5f,
+            onValueChange = { onUpdate(settings.copy(microTextureStrength = it)) }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_normal_strength),
+            value = settings.normalStrength,
+            valueRange = 0f..1.5f,
+            onValueChange = { onUpdate(settings.copy(normalStrength = it)) }
+        )
+    }
+
+    // 7. Live 50/50 Split Compare
+    ZeldaSectionCard(
+        title = stringResource(R.string.sec_compare),
+        initiallyExpanded = false,
+        compact = compact
+    ) {
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.toggle_split_compare),
+            checked = settings.splitCompareEnabled,
+            onCheckedChange = { onUpdate(settings.copy(splitCompareEnabled = it)) }
+        )
+        if (settings.splitCompareEnabled) {
+            ZeldaLabeledSlider(
+                label = stringResource(R.string.slider_split_divider),
+                value = settings.splitDivider,
+                valueRange = 0.05f..0.95f,
+                valueFormat = "%.0f%%",
+                displayMultiplier = 100f,
+                onValueChange = { onUpdate(settings.copy(splitDivider = it)) }
+            )
+        }
+    }
+
+    // 8. Display & Audio
+    ZeldaSectionCard(
+        title = stringResource(R.string.sec_display_audio),
+        initiallyExpanded = false,
+        compact = compact
+    ) {
+        Text(
+            text = stringResource(R.string.ws_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = ZeldaColors.TextSecondary
+        )
+        ZeldaChoiceRow(
+            options = listOf(
+                Hd2dSettings.WIDESCREEN_16_9 to stringResource(R.string.ws_16_9),
+                Hd2dSettings.WIDESCREEN_FULL to stringResource(R.string.ws_full),
+                Hd2dSettings.WIDESCREEN_GBA_3_2 to stringResource(R.string.ws_gba)
+            ),
+            selectedValue = settings.widescreenMode,
+            onSelected = { onUpdate(settings.copy(widescreenMode = it)) }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_master_volume),
+            value = settings.audioMasterVolume,
+            valueRange = 0f..1.0f,
+            onValueChange = { onUpdate(settings.copy(audioMasterVolume = it)) }
+        )
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.toggle_fps_pill),
+            checked = settings.showFpsPill,
+            onCheckedChange = { onUpdate(settings.copy(showFpsPill = it)) }
+        )
+    }
+
+    // 9. Touch & Gamepad Controls
+    ZeldaSectionCard(
+        title = stringResource(R.string.sec_controls),
+        initiallyExpanded = false,
+        compact = compact
+    ) {
+        Text(
+            text = stringResource(R.string.touch_mode_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = ZeldaColors.TextSecondary
+        )
+        ZeldaChoiceRow(
+            options = listOf(
+                Hd2dSettings.TOUCH_AUTO to stringResource(R.string.touch_mode_auto),
+                Hd2dSettings.TOUCH_ALWAYS to stringResource(R.string.touch_mode_always),
+                Hd2dSettings.TOUCH_HIDDEN to stringResource(R.string.touch_mode_hidden)
+            ),
+            selectedValue = settings.touchMode,
+            onSelected = { onUpdate(settings.copy(touchMode = it)) }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_touch_opacity),
+            value = settings.touchOpacity,
+            valueRange = 0.25f..1.0f,
+            onValueChange = { onUpdate(settings.copy(touchOpacity = it)) }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_touch_scale),
+            value = settings.touchScale,
+            valueRange = 0.75f..1.35f,
+            onValueChange = { onUpdate(settings.copy(touchScale = it)) }
+        )
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.toggle_haptics),
+            checked = settings.hapticsEnabled,
+            onCheckedChange = { onUpdate(settings.copy(hapticsEnabled = it)) }
+        )
+        Text(
+            text = stringResource(R.string.button_layout_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = ZeldaColors.TextSecondary
+        )
+        ZeldaChoiceRow(
+            options = listOf(
+                Hd2dSettings.LAYOUT_NINTENDO to stringResource(R.string.layout_nintendo),
+                Hd2dSettings.LAYOUT_XBOX to stringResource(R.string.layout_xbox)
+            ),
+            selectedValue = settings.buttonLayout,
+            onSelected = { onUpdate(settings.copy(buttonLayout = it)) }
+        )
+    }
+
+    // Restore frozen launch calibration button
+    OutlinedButton(
+        onClick = onResetVisualDefaults,
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, ZeldaColors.PicoriGold.safeAlpha(0.55f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = ZeldaColors.PicoriGoldBright)
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.RestartAlt,
+            contentDescription = null,
+            modifier = Modifier.padding(end = 8.dp)
+        )
+        Text(
+            text = stringResource(R.string.action_reset_defaults),
+            style = MaterialTheme.typography.labelLarge
+        )
+    }
+}
