@@ -101,7 +101,8 @@ float fadeKeep() {
             break;
         }
         vec3 feet = u.actors[i].xyz;
-        if (vWorld.y <= feet.y + 1.5) {
+        /* Only fade walls strictly in front of the actor toward the camera (never beside/behind). */
+        if (vWorld.y <= feet.y + 3.0 || vWorld.z <= feet.z + 3.5) {
             continue;
         }
         vec3 a = feet + vec3(0.0, u.fadeParams.w, 0.0) - u.camAndFade.xyz;
@@ -293,15 +294,21 @@ void main() {
     if (wInt > 0.01) {
         vec2 qW = floor(vWorld.xz * 2.0) * 0.5;
         if (isWater) {
-            /* Flowing cellular caustics + subtle horizontal wave-crest sparkles */
+            /* Counter GBA gamma purple shift on deep water -> true Minish Cap sapphire blue! */
+            if (albedo.b > albedo.r * 1.05) {
+                albedo.r *= 0.44;
+                albedo.g = mix(albedo.g, albedo.b * 0.54, 0.42);
+                albedo.b = min(albedo.b * 1.18, 1.0);
+            }
+            /* Flowing cellular caustics + delicate horizontal wave-crest sparkles */
             vec2 p1 = vec2(qW.x * 0.10, qW.y * 0.14) + vec2(t * 0.32, t * 0.18);
             vec2 p2 = vec2(qW.x * 0.13, qW.y * 0.18) + vec2(-t * 0.24, t * 0.28);
             float ridge = pow(clamp(1.0 - abs(vNoise(p1) - vNoise(p2)) * 2.1, 0.0, 1.0), 3.0);
-            albedo += vec3(0.36, 0.84, 0.96) * (ridge * 0.15 * wInt);
+            albedo += vec3(0.24, 0.78, 0.98) * (ridge * 0.14 * wInt);
 
             vec2 gc = vec2(qW.x * 0.15, qW.y * 0.55) + vec2(t * 0.36, sin(qW.x * 0.08 + t) * 0.3);
-            float glint = smoothstep(0.76, 0.92, vNoise(gc) * vNoise(gc * 1.65 - vec2(t * 0.45, 0.0)));
-            albedo += vec3(1.10, 1.18, 1.25) * (glint * 0.45 * wInt);
+            float glint = smoothstep(0.78, 0.93, vNoise(gc) * vNoise(gc * 1.65 - vec2(t * 0.45, 0.0)));
+            albedo += vec3(0.95, 1.12, 1.25) * (glint * 0.40 * wInt);
         } else if (isIce) {
             float diag = sin((qW.x + qW.y * 0.7) * 0.18 + t * 0.7) * 0.5 + 0.5;
             float cr = smoothstep(0.74, 0.95, diag * vNoise(qW * 0.35));
@@ -350,7 +357,8 @@ void main() {
     /* Combine ambient + cool slate-blue shadowed fill + bright warm sunlit key! */
     vec3 ambRgb = u.ambientAndBiome.rgb * faceShade * contactAo;
     vec3 shadowFill = ambRgb * mix(vec3(1.0), u.shadowTintAndAO.rgb, 0.58);
-    vec3 sunlit = ambRgb + u.sunColorAndShadow.rgb * (ndotl * 1.15);
+    vec3 keyRgb = isWater ? (u.sunColorAndShadow.rgb * vec3(0.78, 0.96, 1.18)) : u.sunColorAndShadow.rgb;
+    vec3 sunlit = ambRgb + keyRgb * (ndotl * 1.15);
     vec3 totalLight = mix(shadowFill, sunlit, shadowVis);
 
     /* Subtle warm sun bounce on bright sunlit paths & roofs (preserves emerald grass). */

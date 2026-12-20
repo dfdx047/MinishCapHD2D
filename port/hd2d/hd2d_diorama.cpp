@@ -506,6 +506,19 @@ void EmitQuadUv(DioramaVert* out, int cap, int& n, const float c[4][3], const fl
 
 void EmitQuad(DioramaVert* out, int cap, int& n, const float c[4][3], const float norm[3], float u0, float v0, float u1,
               float v1, Uint32 p0, Uint32 p1, Uint32 p2, Uint32 p3) {
+    /* 0.22-texel inset on map quads guarantees floor(vUv) stays strictly inside
+     * the 16x16 tile and eliminates 1px hairline seams on roofs, trees & walls. */
+    if ((p0 & 15u) == 0u) {
+        constexpr float kInset = 0.22f;
+        if (std::fabs(u1 - u0) > 1.0f) {
+            if (u1 > u0) { u0 += kInset; u1 -= kInset; }
+            else         { u0 -= kInset; u1 += kInset; }
+        }
+        if (std::fabs(v1 - v0) > 1.0f) {
+            if (v1 > v0) { v0 += kInset; v1 -= kInset; }
+            else         { v0 -= kInset; v1 += kInset; }
+        }
+    }
     const float uv[4][2] = { { u0, v0 }, { u1, v0 }, { u0, v1 }, { u1, v1 } };
     EmitQuadUv(out, cap, n, c, norm, uv, p0, p1, p2, p3);
 }
@@ -573,10 +586,35 @@ void BuildDioramaMap(float heightScale) {
     };
     auto sinkDepth = [&](int x, int y) -> float {
         switch (gMapBottom.actTiles[y * 64 + x]) {
-            case 0x10: case 0x11: case 0x5A: return -3.0f;
+            case 0x10: case 0x11: return -6.0f; /* crisp sunken Lake Hylia / river shoreline bank */
+            case 0x5A: return -4.0f;            /* sunken lava basin */
             case 0x19: case 0xF0: return -8.0f;
             default: return 0.0f;
         }
+    };
+    auto isWaterOrPit = [&](int x, int y) -> bool {
+        if (!inRoom(x, y)) return false;
+        const uint8_t act = gMapBottom.actTiles[y * 64 + x];
+        return (act >= 0x0E && act <= 0x13) || act == 0x19 || act == 0x5A || act == 0xF0;
+    };
+    auto isWalkableLand = [&](int x, int y) -> bool {
+        if (!inRoom(x, y)) return false;
+        const int t = y * 64 + x;
+        return gMapBottom.collisionData[t] == 0x00 && !isWaterOrPit(x, y);
+    };
+    auto touchesWater = [&](int x, int y) -> bool {
+        return isWaterOrPit(x - 1, y) || isWaterOrPit(x + 1, y) || isWaterOrPit(x, y - 1) || isWaterOrPit(x, y + 1);
+    };
+    auto touchesWalkableLand = [&](int x, int y) -> bool {
+        for (int dy = -2; dy <= 2; ++dy)
+            for (int dx = -2; dx <= 2; ++dx)
+                if ((dx || dy) && isWalkableLand(x + dx, y + dy)) return true;
+        return false;
+    };
+    auto isLowTileType = [&](int x, int y) -> bool {
+        const int tt = BottomTileType(y * 64 + x);
+        return tt == TILE_TYPE_28 || tt == TILE_TYPE_29 || tt == TILE_TYPE_30 || tt == TILE_TYPE_85 ||
+               tt == TILE_TYPE_115 || tt == TILE_TYPE_116;
     };
     auto botIdx = [&](int x, int y, int px, int py) {
         return MapIndex(gMapDataBottomSpecial, x, y, px, py, bChar, b8 != 0);
@@ -589,6 +627,8 @@ void BuildDioramaMap(float heightScale) {
         return i < 0 ? -1 : (int)gBgPltt[i];
     };
 
+    /* Keep island / water-edge cliff borders level with their walkable interior
+     * grass (no hollow shoebox walls sticking up above islands in Lake Hylia!). */
     static Uint8 cover[64 * 64], solid[64 * 64], geom[64 * 64];
     for (int y = 0; y < H; ++y) {
         for (int x = 0; x < W; ++x) {
@@ -598,8 +638,40 @@ void BuildDioramaMap(float heightScale) {
                 for (int i = 0; i < 256; i += 3) op += (topIdx(x, y, i & 15, i >> 4) >= 0);
             }
             cover[t] = op >= 70 ? 2 : (op > 0 ? 1 : 0);
-            solid[t] = solidTile(x, y) ? 1 : 0;
+            bool isSol = solidTile(x, y);
+            if (isSol && outdoors && cover[t] == 0 && !isLowTileType(x, y) && touchesWater(x, y) &&
+                touchesWalkableLand(x, y)) {
+                /* Terrain shoreline bank: stays flush at Y=0 above sunken water (-6px). */
+                isSol = false;
+            }
+            solid[t] = isSol ? 1 : 0;
             geom[t] = solid[t];
+        }
+    }
+    /* Second pass for 2-tile-thick south island cliffs (e.g. cave wall right above water). */
+    if (outdoors) {
+        static Uint8 bankFlush[64 * 64];
+        std::memset(bankFlush, 0, sizeof(bankFlush));
+        for (int y = 0; y < H; ++y) {
+            for (int x = 0; x < W; ++x) {
+                const int t = y * 64 + x;
+                if (!solid[t] || cover[t] != 0 || isLowTileType(x, y)) continue;
+                /* If south neighbor is water OR already a flushed shoreline bank, and north
+                 * neighbor is walkable grass (island interior), keep this cliff face flush! */
+                const bool waterSouth = isWaterOrPit(x, y + 1) ||
+                                        (inRoom(x, y + 1) && gMapBottom.collisionData[(y + 1) * 64 + x] == 0x0F &&
+                                         !solid[(y + 1) * 64 + x]);
+                const bool landNorth = isWalkableLand(x, y - 1) || isWalkableLand(x, y - 2);
+                if (waterSouth && landNorth) {
+                    bankFlush[t] = 1;
+                }
+            }
+        }
+        for (int i = 0; i < 64 * 64; ++i) {
+            if (bankFlush[i]) {
+                solid[i] = 0;
+                geom[i] = 0;
+            }
         }
     }
     for (int pass = 0; pass < 2; ++pass) {
@@ -783,13 +855,24 @@ void BuildDioramaMap(float heightScale) {
         int x, yt, yb, face, foot;
         float faceH, topH;
         bool ledge;
+        bool lowBlock;
+        bool foliageCanopy;
     };
     std::vector<Run> runs;
-    static Uint8 kind[64 * 64];
+    static Uint8 kind[64 * 64]; /* 0 floor, 1 prop, 2 box, 3 trunk, 4 low obstacle, 5 foliage canopy */
     static Uint32 propSlot[64 * 64];
     static float hmap[64 * 64];
     std::memset(kind, 0, sizeof(kind));
     std::memset(hmap, 0, sizeof(hmap));
+
+    auto isLowObstacle = [&](int x, int y) -> bool {
+        if (isLowTileType(x, y)) return true;
+        /* Ground bushes/hedges (outdoor green without overhead canopy) */
+        if (outdoors && Cover(x, y) == 0 && Foliage(x, y)) return true;
+        /* Isolated rocks sitting in water */
+        if (outdoors && Cover(x, y) == 0 && touchesWater(x, y) && !touchesWalkableLand(x, y)) return true;
+        return false;
+    };
 
     for (int x = 0; x < W; ++x) {
         int y = H - 1;
@@ -801,21 +884,77 @@ void BuildDioramaMap(float heightScale) {
                 --y;
                 continue;
             }
+            /* Low obstacles (bushes, water rocks, pots, signs): ALWAYS individual compact
+             * low blocks (0.42 tile, single UV 0..1 — never stacked into 2-tile tall cubes!). */
+            if (isLowObstacle(x, y)) {
+                Run rn{};
+                rn.x = x; rn.yt = y; rn.yb = y;
+                rn.face = 1;
+                rn.faceH = 6.8f * heightScale;
+                rn.topH = rn.faceH;
+                rn.foot = y;
+                rn.ledge = true;
+                rn.lowBlock = true;
+                kind[y * 64 + x] = 4;
+                hmap[y * 64 + x] = rn.topH;
+                runs.push_back(rn);
+                --y;
+                continue;
+            }
             int yb = y;
-            while (y >= 0 && Geom(x, y)) --y;
+            while (y >= 0 && Geom(x, y) && !isLowObstacle(x, y)) --y;
             const int yt = y + 1;
             while (outdoors && yb > yt && DarkTile(x, yb) && Foliage(x, yb - 1)) {
                 kind[yb * 64 + x] = 3;
                 --yb;
             }
-            Run rn;
-            rn.x = x; rn.yt = yt; rn.yb = yb;
+
+            /* Detect overhead tree / forest canopy runs (Minish Woods & Hyrule trees):
+             * render as clean elevated alpha-cutout canopy layers with ZERO glass-box sides! */
+            int folCount = 0, covCount = 0;
             const int len = yb - yt + 1;
-            rn.ledge = (len == 1) && (Geom(x - 1, yb) || Geom(x + 1, yb)) && !Cover(x, yb);
-            rn.face = std::min(len, wallTiles);
-            rn.faceH = (rn.ledge ? 9.0f : 16.0f) * heightScale;
-            rn.topH = rn.face * rn.faceH;
-            rn.foot = (len > rn.face) ? (yt == 0 ? 0 : yt + rn.face) : yb;
+            for (int r = yt; r <= yb; ++r) {
+                if (Cover(x, r) > 0) covCount++;
+                if (Foliage(x, r)) folCount++;
+            }
+            const bool isTreeCanopy = outdoors && (covCount > 0) && (folCount * 2 >= len);
+
+            Run rn{};
+            rn.x = x; rn.yt = yt; rn.yb = yb;
+            rn.foliageCanopy = isTreeCanopy;
+            if (isTreeCanopy) {
+                rn.face = 1;
+                rn.faceH = 12.5f * heightScale;
+                rn.topH = rn.faceH;
+                rn.foot = yt;
+                for (int r = yt; r <= yb; ++r) kind[r * 64 + x] = 5;
+                /* Canopy floats cleanly without forcing rectangular wall height into neighbors */
+                runs.push_back(rn);
+                continue;
+            }
+
+            /* Outdoor small 1-2 row bush clusters (even if partially on top layer) */
+            const bool bushCluster = outdoors && len <= 2 && !isTreeCanopy && Foliage(x, yb);
+            /* Indoor/dungeon small interior pillars, pots, woodpiles or narrow lava ledges
+             * (not touching room borders): keep compact (~0.55 tile) so they never stretch into monoliths! */
+            const bool nearBorder = (x <= 1 || x >= W - 2 || yt <= 1 || yb >= H - 2);
+            const bool smallObstacle = (!outdoors && len <= 2 && !nearBorder && Cover(x, yb) == 0);
+            rn.ledge = bushCluster || smallObstacle ||
+                       ((len == 1) && (Geom(x - 1, yb) || Geom(x + 1, yb)) && !Cover(x, yb));
+            rn.lowBlock = bushCluster || smallObstacle || (len == 1 && !Cover(x, yb));
+
+            if (rn.lowBlock) {
+                rn.face = 1;
+                rn.faceH = (bushCluster ? 6.8f : (smallObstacle ? 8.5f : 7.5f)) * heightScale;
+                rn.topH = rn.faceH;
+                rn.foot = yt;
+            } else {
+                rn.face = std::min(len, std::min(wallTiles, 2));
+                /* Compact, unstretched miniature diorama wall/house height (~1.35 tile max). */
+                rn.faceH = (rn.face >= 2 ? 11.0f : 14.0f) * heightScale;
+                rn.topH = rn.face * rn.faceH;
+                rn.foot = (len > rn.face) ? (yt == 0 ? 0 : yt + rn.face) : yb;
+            }
             for (int r = yt; r <= yb; ++r) kind[r * 64 + x] = 2;
             for (int b = rn.foot; b <= yb; ++b) hmap[b * 64 + x] = rn.topH;
             runs.push_back(rn);
@@ -830,7 +969,7 @@ void BuildDioramaMap(float heightScale) {
             const Uint32 mf = TileMatFlags(t);
             if (kind[t] == 1) {
                 underlay(x, y);
-                wallV(x, y, y * 16.0f + 10.0f, 0.0f, 16.0f * heightScale, propSlot[t], 0, kNormSouth, 128u | mf);
+                wallV(x, y, y * 16.0f + 10.0f, 0.0f, 9.5f * heightScale, propSlot[t], 0, kNormSouth, 128u | mf);
             } else if (kind[t] == 3) {
                 underlay(x, y);
                 flatV(x, y, 0.2f, y * 16.0f, y * 16.0f + 16.0f, 0, 0, mf);
@@ -858,15 +997,34 @@ void BuildDioramaMap(float heightScale) {
         }
     }
 
-    /* Pass 3: Extruded Closed 3D Boxes (Front + North Back + Top + East/West Sides) */
+    /* Pass 3: Extruded Closed 3D Boxes, Low Obstacles & Clean Organic Tree Canopies */
     for (const Run& rn : runs) {
         const int x = rn.x, yt = rn.yt, yb = rn.yb, face = rn.face;
         const float topH = rn.topH, zFace = (yb + 1) * 16.0f;
-        const bool thin = (yb - yt + 1 <= face);
+
+        /* Organic Tree Canopies (Minish Woods & Hyrule trees):
+         * Clean grass floor underneath + crisp elevated alpha-cutout canopy art ONLY
+         * (zero rectangular glass-box walls, zero grass wrapped on sides, real leafy 3D shadows!). */
+        if (rn.foliageCanopy) {
+            for (int r = yt; r <= yb; ++r) {
+                underlay(x, r);
+                if (Cover(x, r) > 0) {
+                    /* Uniform seamless canopy plane (zero horizontal step gaps between rows!). */
+                    flatL(true, x, x, r, topH, r * 16.0f, r * 16.0f + 16.0f, 0u, 64u);
+                } else {
+                    /* Bottom-layer trunk/shrub base with crisp silhouette cutout if available. */
+                    const Uint32 m = silhouette(x, r);
+                    flatV(x, r, 0.25f, r * 16.0f, r * 16.0f + 16.0f, m, 0u, 0u);
+                }
+            }
+            continue;
+        }
+
+        const bool thin = (yb - yt + 1 <= face) && !rn.lowBlock;
 
         Uint32 rowMask[64] = {};
         bool anyMask = false;
-        if (outdoors && !rn.ledge) {
+        if (outdoors && !rn.ledge && !rn.lowBlock) {
             for (int r = yt; r <= yb; ++r) {
                 anyMask |= (rowMask[r] = Foliage(x, r) ? silhouette(x, r) : 0u) != 0;
             }
@@ -889,12 +1047,26 @@ void BuildDioramaMap(float heightScale) {
         const Uint32 fillP = fillN ? (Uint32)fill + 1u : 0u;
         const Uint32 runEmissive = TileMatFlags(yb * 64 + x) & 16u;
 
-        /* South front wall */
+        /* Compact low obstacles (bushes, boulders, pots, low ledges): single tile
+         * UV 0..1 on front/back/top/sides — never stacked twice vertically! */
+        if (rn.lowBlock) {
+            const float z0 = yt * 16.0f, z1 = (yb + 1) * 16.0f;
+            wallV(x, yb, z1, 0.0f, topH, 0u, fillP, kNormSouth, 64u | runEmissive);
+            if (hAt(x, yt - 1) < topH) {
+                wallV(x, yt, z0, 0.0f, topH, 0u, fillP, kNormNorth, 64u);
+            }
+            for (int b = yt; b <= yb; ++b) {
+                flatV(x, b, topH, b * 16.0f, b * 16.0f + 16.0f, 0u, fillP, 64u | runEmissive);
+                if (hAt(x - 1, b) < topH && x > 0) sideV(x, b, false, b * 16.0f, b * 16.0f + 16.0f, topH, (Uint32)fill, 0u);
+                if (hAt(x + 1, b) < topH && x < W - 1) sideV(x, b, true, b * 16.0f, b * 16.0f + 16.0f, topH, (Uint32)fill, 0u);
+            }
+            continue;
+        }
+
+        /* Architectural Walls, Houses & Cliffs */
         for (int i = 0; i < face; ++i) {
             wallV(x, yb - i, zFace, i * rn.faceH, rn.faceH, rowMask[yb - i], fillP, kNormSouth, 64u | runEmissive);
         }
-        /* Watertight North back wall for architectural boxes (skip on masked
-         * round tree canopies so foliage doesn't grow rectangular side slabs). */
         const float zBack = thin ? (zFace - 8.0f) : (rn.foot * 16.0f);
         if (!anyMask && hAt(x, thin ? (yb - 1) : (rn.foot - 1)) < topH) {
             wallV(x, yt, zBack, 0.0f, topH, 0u, fillP, kNormNorth, 64u);
@@ -914,7 +1086,7 @@ void BuildDioramaMap(float heightScale) {
             const float z0 = thin ? (zFace - 8.0f) : (b * 16.0f);
             const float z1 = thin ? zFace : (b * 16.0f + 16.0f);
             const int r = artRow(b);
-            if (rowMask[r] != 0u) continue; /* keep round tree canopies organic */
+            if (rowMask[r] != 0u) continue;
             if (hAt(x - 1, b) < topH && x > 0) sideV(x, r, false, z0, z1, topH, (Uint32)fill, 0u);
             if (hAt(x + 1, b) < topH && x < W - 1) sideV(x, r, true, z0, z1, topH, (Uint32)fill, 0u);
         }
@@ -1618,7 +1790,8 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         DioramaSceneUbo su{};
         su.camAndFade[0] = eye[0]; su.camAndFade[1] = eye[1]; su.camAndFade[2] = eye[2];
         su.camAndFade[3] = cfg->diorama_wall_fade ? 1.0f : 0.0f;
-        su.fadeParams[0] = 0.22f; su.fadeParams[1] = 20.0f; su.fadeParams[2] = 14.0f; su.fadeParams[3] = 12.0f;
+        /* Tight sightline tunnel: only fade geometry strictly blocking Link's center. */
+        su.fadeParams[0] = 0.28f; su.fadeParams[1] = 10.0f; su.fadeParams[2] = 6.0f; su.fadeParams[3] = 8.0f;
 
         /* Directional sun + shadow strength calibrated per biome (bold sunny in
          * Overworld/Forest, atmospheric directional + dynamic torches in Dungeons). */
