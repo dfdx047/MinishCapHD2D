@@ -1,6 +1,9 @@
-Project Picori — a native PC port of The Legend of Zelda: The Minish Cap.
+Minish Cap HD-2D Remaster — a native Linux & Android HD-2D engine for
+The Legend of Zelda: The Minish Cap, built upon Project Picori (999sian/tmc)
+and the zeldaret/tmc decompilation.
 
-Copyright (C) 2026 Project Picori contributors
+Copyright (C) 2026 DFD (dfdx047) — HD-2D Diorama Mirage renderer, Android port & launcher
+Copyright (C) 2026 Project Picori contributors (https://github.com/999sian/tmc)
 
 This program is free software: you can redistribute it and/or modify it under
 the terms of the GNU General Public License as published by the Free Software

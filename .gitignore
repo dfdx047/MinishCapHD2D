@@ -162,9 +162,17 @@ android/build/
 android/app/build/
 APK/
 *.apk
+*.aab
 *.keystore
 *.jks
+*.p12
+*.pem
+signing.properties
 *.bps
 *.ips
 *.ups
+*.tar.gz
+
+# Third-party reference captures & local staging
+DOCS/refs/
 
