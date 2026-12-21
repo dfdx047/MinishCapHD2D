@@ -4,7 +4,7 @@
 
 ## v1.0.0 — Minish Cap HD-2D Remaster (*Diorama Mirage*) (2026-12-21)
 
-First public release of **The Legend of Zelda: The Minish Cap — HD-2D Remaster (*Diorama Mirage*)** for **Linux (`x86_64`)** and **Android (`arm64-v8a` + ARM NEON + Vulkan 1.1)**.
+First public release of **The Legend of Zelda: The Minish Cap — HD-2D Remaster (*Diorama Mirage*)** for **Windows (`x86_64`)**, **Linux (`x86_64`)**, and **Android (`arm64-v8a` + ARM NEON + Vulkan 1.1)**.
 
 ### HD-2D *Diorama Mirage* Vulkan 1.1 Engine
 - Full multi-pass Vulkan 1.1 HD-2D pipeline (20+ SPIR-V shaders validated with `spirv-val --target-env vulkan1.1`) built directly over the native PPU MRT layer output (`BG0..BG3`, `OBJ`, isolated HUD).

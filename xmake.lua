@@ -1139,7 +1139,8 @@ target("tmc_pc")
     --     same serial mode1 path as macOS to guarantee the build links.
     --     Re-enable once a CI run confirms libomp links cleanly.
     local openmp_ok = not is_plat("macosx")
-    if is_plat("windows", "mingw") and not is_x86_target() then
+    local mingw_sdk = get_config("mingw") or ""
+    if is_plat("windows", "mingw") and (not is_x86_target() or mingw_sdk:lower():find("llvm")) then
         openmp_ok = false
     end
     if openmp_ok then

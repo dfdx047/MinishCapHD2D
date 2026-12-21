@@ -11,7 +11,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Version-v1.0.0-2ecc71?style=for-the-badge" alt="Version v1.0.0">
   <img src="https://img.shields.io/badge/Graphics-Vulkan%201.1%20HD--2D-f1c40f?style=for-the-badge" alt="Vulkan 1.1 HD-2D">
-  <img src="https://img.shields.io/badge/Platforms-Linux%20x86__64%20%7C%20Android%20arm64-3498db?style=for-the-badge" alt="Linux & Android">
+  <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20Android-3498db?style=for-the-badge" alt="Windows, Linux & Android">
   <img src="https://img.shields.io/badge/Performance-Up%20to%20120%2F144%2B%20FPS-9b59b6?style=for-the-badge" alt="120/144+ FPS">
   <img src="https://img.shields.io/badge/Languages-EN%20%7C%20PT--BR%20%7C%20ES-e67e22?style=for-the-badge" alt="EN / PT-BR / ES">
   <img src="https://img.shields.io/badge/License-GPL--3.0-27ae60?style=for-the-badge" alt="GPL-3.0">
@@ -21,7 +21,7 @@
 
 ## Overview
 
-**The Legend of Zelda: The Minish Cap — HD-2D Remaster (*Diorama Mirage*)** is a native **Linux (`x86_64`)** and **Android (`arm64-v8a` + ARM NEON)** open-source engine built on **C/C++**, **SDL3**, and **Vulkan 1.1**.
+**The Legend of Zelda: The Minish Cap — HD-2D Remaster (*Diorama Mirage*)** is a native **Windows (`x86_64`)**, **Linux (`x86_64`)**, and **Android (`arm64-v8a` + ARM NEON)** open-source engine built on **C/C++**, **SDL3**, and **Vulkan 1.1**.
 
 It preserves every crisp pixel and faithful color of the 2004 Game Boy Advance classic while introducing a full modern GPU **HD-2D Diorama Mirage** pipeline — organic real-time shadows, dynamic cloud cover, sunbeams, HDR water & lava shaders, atmospheric fog, floating particles, live 50/50 split comparison, up to **120/144+ FPS** with live VSync toggling, classic retro screen filters, and a modern **Jetpack Compose Android Launcher & Live Side Overlay**.
 
@@ -90,6 +90,13 @@ You must provide your own legally dumped **USA** copy of *The Legend of Zelda: T
 3. Tap **Import USA ROM (`.gba` / `.zip`)** and select your legally dumped USA ROM — SHA-1 validation runs 100% locally.
 4. *(Optional — PT-BR / External Translation)* In the same tab, tap **Apply Patch (`.bps` / `.ips` / `.ups`)** to generate a non-destructive patched ROM locally. You can toggle between Original USA and Translated ROM anytime.
 5. Go to **Play** and tap **Enter Hyrule**! Press **Back** (or `L3+R3` / `Select+L1` on a gamepad) during gameplay to open the Live HD-2D Studio Overlay.
+
+### Windows (`x86_64` — Pre-built Release)
+1. Download and extract `MinishCapHD2D-v1.0.0-windows-x86_64.zip` from [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0).
+2. Copy your legally dumped USA ROM into the extracted folder as `baserom.gba`.
+3. Double-click **`run.bat`** (or `tmc_pc.exe`) — zero extra DLLs needed.
+   - Press **`F2`** to toggle **Original GBA ↔ HD-2D** live.
+   - Press **`F8`** to open the desktop settings & HD-2D studio menu.
 
 ### Linux (`x86_64` — Pre-built Release)
 1. Download and extract `MinishCapHD2D-v1.0.0-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0):

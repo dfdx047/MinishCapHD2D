@@ -11,7 +11,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Versi%C3%B3n-v1.0.0-2ecc71?style=for-the-badge" alt="Versión v1.0.0">
   <img src="https://img.shields.io/badge/Gr%C3%A1ficos-Vulkan%201.1%20HD--2D-f1c40f?style=for-the-badge" alt="Vulkan 1.1 HD-2D">
-  <img src="https://img.shields.io/badge/Plataformas-Linux%20x86__64%20%7C%20Android%20arm64-3498db?style=for-the-badge" alt="Linux & Android">
+  <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Linux%20%7C%20Android-3498db?style=for-the-badge" alt="Windows, Linux & Android">
   <img src="https://img.shields.io/badge/Rendimiento-Hasta%20120%2F144%2B%20FPS-9b59b6?style=for-the-badge" alt="Hasta 120/144+ FPS">
   <img src="https://img.shields.io/badge/Idiomas-ES%20%7C%20EN%20%7C%20PT--BR-e67e22?style=for-the-badge" alt="ES / EN / PT-BR">
   <img src="https://img.shields.io/badge/Licencia-GPL--3.0-27ae60?style=for-the-badge" alt="GPL-3.0">
@@ -21,7 +21,7 @@
 
 ## Descripción General
 
-**The Legend of Zelda: The Minish Cap — Remaster HD-2D (*Diorama Mirage*)** es un motor nativo de código abierto para **Linux (`x86_64`)** y **Android (`arm64-v8a` + ARM NEON)** desarrollado en **C/C++**, **SDL3** y **Vulkan 1.1**.
+**The Legend of Zelda: The Minish Cap — Remaster HD-2D (*Diorama Mirage*)** es un motor nativo de código abierto para **Windows (`x86_64`)**, **Linux (`x86_64`)** y **Android (`arm64-v8a` + ARM NEON)** desarrollado en **C/C++**, **SDL3** y **Vulkan 1.1**.
 
 Conserva el pixel art nítido y la paleta fiel del clásico de Game Boy Advance (2004), añadiendo un pipeline gráfico moderno en GPU **HD-2D Diorama Mirage**: sombras orgánicas en tiempo real, nubes dinámicas, rayos de sol, shaders de agua y lava en HDR, niebla baja, partículas flotantes, comparación 50/50 en vivo, hasta **120/144+ FPS** con VSync en tiempo real, filtros clásicos de pantalla y un **Launcher Android en Jetpack Compose con Overlay Lateral en vivo**.
 
@@ -90,6 +90,13 @@ Debes proporcionar tu propia copia extraída legalmente de la versión **USA** d
 3. Pulsa **Importar ROM USA (`.gba` / `.zip`)** y elige tu ROM USA legalmente extraída (la verificación SHA-1 es 100% local).
 4. *(Opcional — Traducción Externa)* En la misma pestaña, pulsa **Aplicar Parche (`.bps` / `.ips` / `.ups`)** para crear una copia parcheada sin modificar la original.
 5. Vuelve a **Jugar** y pulsa **Entrar en Hyrule**. Pulsa **Atrás** (o `L3+R3` / `Select+L1` en mando) para abrir el Estudio HD-2D en vivo.
+
+### Windows (`x86_64` — Binario de Release)
+1. Descarga y extrae `MinishCapHD2D-v1.0.0-windows-x86_64.zip` desde [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0).
+2. Copia tu ROM USA extraída legalmente dentro de la carpeta con el nombre `baserom.gba`.
+3. Haz doble clic en **`run.bat`** (o `tmc_pc.exe`) — binario autónomo sin DLLs externas.
+   - Pulsa **`F2`** para alternar **GBA Original ↔ HD-2D** en tiempo real.
+   - Pulsa **`F8`** para abrir los ajustes y el estudio HD-2D.
 
 ### Linux (`x86_64` — Binario de Release)
 1. Descarga y extrae `MinishCapHD2D-v1.0.0-linux-x86_64.tar.gz` desde [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0):
