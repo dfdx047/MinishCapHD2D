@@ -1,274 +1,155 @@
 <p align="center">
-  <img src="docs/picori-logo.png" alt="Project Picori" width="240">
+  <img src="docs/media/banner_hero.png" alt="The Legend of Zelda: The Minish Cap — HD-2D Remaster (Diorama Mirage)" width="100%">
 </p>
 
-# Project Picori — Minish Cap PC Port
+<p align="center">
+  <strong>🇺🇸 English</strong> &nbsp;|&nbsp;
+  <a href="README.pt-BR.md">🇧🇷 Português (Brasil)</a> &nbsp;|&nbsp;
+  <a href="README.es.md">🇪🇸 Español</a>
+</p>
 
-A native PC port of *The Legend of Zelda: The Minish Cap* (GBA, 2004) built on
-SDL3, a vendored software PPU renderer (`port/ppu`), and the agbplay audio engine.
-Targets **x86-64 Linux, Windows, and macOS** (Apple Silicon and Intel).
+<p align="center">
+  <img src="https://img.shields.io/badge/Version-v1.0.0-2ecc71?style=for-the-badge" alt="Version v1.0.0">
+  <img src="https://img.shields.io/badge/Graphics-Vulkan%201.1%20HD--2D-f1c40f?style=for-the-badge" alt="Vulkan 1.1 HD-2D">
+  <img src="https://img.shields.io/badge/Platforms-Linux%20x86__64%20%7C%20Android%20arm64-3498db?style=for-the-badge" alt="Linux & Android">
+  <img src="https://img.shields.io/badge/Performance-Up%20to%20120%2F144%2B%20FPS-9b59b6?style=for-the-badge" alt="120/144+ FPS">
+  <img src="https://img.shields.io/badge/Languages-EN%20%7C%20PT--BR%20%7C%20ES-e67e22?style=for-the-badge" alt="EN / PT-BR / ES">
+  <img src="https://img.shields.io/badge/License-GPL--3.0-27ae60?style=for-the-badge" alt="GPL-3.0">
+</p>
 
-The port is **work in progress** — many rendering and gameplay paths are still
-rough; please file issues for anything that breaks.
+---
 
-## Supported ROMs
+## Overview
 
-A copy of the original game is required. This repository does **not** ship ROMs.
+**The Legend of Zelda: The Minish Cap — HD-2D Remaster (*Diorama Mirage*)** is a native **Linux (`x86_64`)** and **Android (`arm64-v8a` + ARM NEON)** open-source engine built on **C/C++**, **SDL3**, and **Vulkan 1.1**.
 
-| Version | Filename         | SHA1                                       |
-|---------|------------------|--------------------------------------------|
-| USA     | `baserom.gba`    | `b4bd50e4131b027c334547b4524e2dbbd4227130` |
-| EU      | `baserom_eu.gba` | `cff199b36ff173fb6faf152653d1bccf87c26fb7` |
-| JP      | `baserom_jp.gba` | `6c5404a1effb17f481f352181d0f1c61a2765c5d` |
+It preserves every crisp pixel and faithful color of the 2004 Game Boy Advance classic while introducing a full modern GPU **HD-2D Diorama Mirage** pipeline — organic real-time shadows, dynamic cloud cover, sunbeams, HDR water & lava shaders, atmospheric fog, floating particles, live 50/50 split comparison, up to **120/144+ FPS** with live VSync toggling, classic retro screen filters, and a modern **Jetpack Compose Android Launcher & Live Side Overlay**.
 
-Current release builds are multi-region: the same `tmc_pc` binary validates
-the loaded ROM by SHA-1 and selects USA, EU, or JP data at runtime. The
-filenames above are the easiest setup path.
+> **Official Announcement Trailer (1080p60):** Available on [YouTube (@DFDX47)](https://www.youtube.com/@DFDX47) and attached to the [GitHub Release v1.0.0](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0).
+>
+> **Important Legal Notice:** This repository and its releases contain **ZERO copyrighted ROMs, BIOS, or translation files**. You must supply your own legally dumped **USA (`BZME`)** ROM of *The Legend of Zelda: The Minish Cap* (`SHA-1: b4bd50e4131b027c334547b4524e2dbbd4227130`). See [DISCLAIMER.md](DISCLAIMER.md).
 
-## Pre-built releases (recommended)
+---
 
-Pre-built tarballs are published on the [Releases page](https://github.com/999sian/tmc/releases).
-Each tarball contains:
+## Before × After Gallery (Original GBA vs. HD-2D Diorama Mirage)
 
-```
-tmc_pc      sounds.json      assets/      assets_src/
-```
+| Hyrule Field — Organic Sunlight & Cast Shadows | Minish Woods — Volumetric Canopy & Sunbeams |
+| :---: | :---: |
+| ![Hyrule Field Comparison](docs/media/compare_hyrule_field.jpg) | ![Minish Woods Comparison](docs/media/compare_minish_woods.jpg) |
 
-The extracted asset cache under `assets/` (and the editable `assets_src/`) is keyed
-per region in a subfolder — `assets/usa/`, `assets/eu/`, `assets/jp/` — so running
-more than one regional ROM from the same install never mixes or corrupts another
-region's data. The cache for each region is built automatically on first launch of
-that ROM. `sounds.json` is shared across regions and stays at the top level.
+| Lake Hylia — Animated HDR Water & Caustics | Deepwood Shrine — Atmospheric Dungeon Depth |
+| :---: | :---: |
+| ![Lake Hylia Comparison](docs/media/compare_lake_hylia.jpg) | ![Deepwood Shrine Showcase](docs/media/showcase_deepwood.jpg) |
 
-Setup, once:
+| Cave of Flames — Incandescent Magma & Torches | Link's House — 100% Faithful Clean Interiors |
+| :---: | :---: |
+| ![Cave of Flames Showcase](docs/media/showcase_cave_flames.jpg) | ![Link's House Interior](docs/media/showcase_interior.jpg) |
 
-1. Download the platform tarball
-   (`tmc-*-{linux,windows,macos}-<version>.tar.gz`) and unpack it anywhere.
-2. Drop your own supported ROM next to the binary (`baserom.gba`,
-   `baserom_eu.gba`, or `baserom_jp.gba`).
-3. Run the game:
+---
 
-   ```sh
-   ./tmc_pc                   # Linux / macOS
-   tmc_pc.exe                 # Windows (double-click works)
+## Android Launcher & Live In-Game Studio
+
+| Hyrule Emerald & Picori Gold Launcher | Live Side Overlay at 120 FPS (Vulkan 1.1) | Local USA ROM Validator & PT-BR Patcher |
+| :---: | :---: | :---: |
+| ![Android Launcher](docs/media/android_launcher.jpg) | ![Live Side Overlay](docs/media/android_overlay_live.jpg) | ![ROM & PT-BR Patcher](docs/media/android_ptbr_showcase.jpg) |
+
+---
+
+## Key Features
+
+### HD-2D *Diorama Mirage* Vulkan 1.1 Engine
+- **Pixel-Silhouette Organic Shadows:** True multi-layer outdoor shadows cast from `BG1` & `OBJ` silhouettes with deterministic 5-tap smoothing — zero blocky artifacts, zero grain, zero pop-in.
+- **Dynamic Atmosphere:** Moving cloud shadows, directional sunbeams, low ground mist, and floating `✦` firefly/ember particles tuned per biome (Hyrule Field, Hyrule Town, Minish Woods, Lake Hylia, Deepwood Shrine, Cave of Flames).
+- **HDR Water & Magma Shaders:** Specular reflections, shoreline foam, and incandescent lava bloom in RGBA16F HDR (with automatic `R11G11B10F` / `RGBA8` fallback for all mobile GPUs).
+- **100% Faithful Interiors:** Clean, warm lighting inside houses and interiors with zero unwanted outdoor cloud/shadow bleed.
+- **Dedicated Tilt-Shift Toggle:** Optional Diorama Tilt-Shift depth-of-field with true **zero-cost GPU bypass** when disabled.
+- **Live 50/50 Split Comparison & Instant Original ↔ HD-2D Toggle:** Compare Original GBA and HD-2D side-by-side live without restarting (`F2` on Linux, Live Overlay on Android).
+
+### Performance, Frame Pacing & Classic Screen Filters
+- **Up to 120 / 144+ FPS + Live VSync:** Independent frame pacing (`30`, `60`, `90`, `120`, `144`, `Auto (Display)`, `Unlimited`) with live Vulkan swapchain switching (`FIFO` ↔ `IMMEDIATE`/`MAILBOX`) without speeding up game logic.
+- **Full Classic Retro Shader Suite (PC & Android):** `LCD Grid`, `GBA Handheld`, `Scanlines`, `CRT Composite`, `CRT RF`, `Vignette`, and `GBA Color Correction`, with zero-cost GPU bypass when disabled.
+- **ARM64 NEON Optimizations & 16 KB Page Alignment:** NEON-accelerated stereo PCM audio and height-map processing; `libmain.so` built with `-Wl,-z,max-page-size=16384` for full Android 15+ compatibility.
+
+### Android Experience, Controls & External Translation Support
+- **Jetpack Compose Launcher & Translucent Side Overlay:** 5 clean tabs (*Play*, *Graphics*, *Controls*, *ROM*, *About*), live trilingual UI switching (**EN / PT-BR / ES**), and a right-hand translucent in-game studio overlay (~40% width) so you watch every slider update the game in real time.
+- **Liquid-Glass Touch Controls + Physical Gamepads:** Context-aware gameplay/menu touch icons, real-time on-screen button layout editor, `2x`/`3x` fast-forward toggle, quick save/load shortcuts, and automatic touch hide when a physical controller is connected (`L3+R3` or `Select+L1` opens the overlay).
+- **Non-Destructive External Patcher (`.bps` / `.ips` / `.ups`):** Apply community translations (such as **PT-BR** with full accented glyph support and expanded 32 MB ROMs) locally without modifying your verified USA ROM, plus SAF `.sav` backup/restore.
+
+---
+
+## Installation & Usage
+
+### Required Base ROM (Not Included)
+You must provide your own legally dumped **USA** copy of *The Legend of Zelda: The Minish Cap*:
+- **Region Code (`0xAC`):** `BZME` (USA)
+- **Expected SHA-1:** `b4bd50e4131b027c334547b4524e2dbbd4227130`
+
+### Android (`arm64-v8a` — Android 9.0+ / Vulkan 1.1)
+1. Download `MinishCapHD2D-v1.0.0-android-arm64.apk` from the [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0) page and install it.
+2. Open **Minish Cap HD-2D** and go to the **ROM** tab.
+3. Tap **Import USA ROM (`.gba` / `.zip`)** and select your legally dumped USA ROM — SHA-1 validation runs 100% locally.
+4. *(Optional — PT-BR / External Translation)* In the same tab, tap **Apply Patch (`.bps` / `.ips` / `.ups`)** to generate a non-destructive patched ROM locally. You can toggle between Original USA and Translated ROM anytime.
+5. Go to **Play** and tap **Enter Hyrule**! Press **Back** (or `L3+R3` / `Select+L1` on a gamepad) during gameplay to open the Live HD-2D Studio Overlay.
+
+### Linux (`x86_64` — Pre-built Release)
+1. Download and extract `MinishCapHD2D-v1.0.0-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0):
+   ```bash
+   tar -xzf MinishCapHD2D-v1.0.0-linux-x86_64.tar.gz
+   cd MinishCapHD2D-v1.0.0-linux-x86_64
    ```
+2. Copy your legally dumped USA ROM into that folder as `baserom.gba`.
+3. Launch with:
+   ```bash
+   ./run.sh
+   ```
+   - Press **`F2`** to toggle **Original GBA ↔ HD-2D** live.
+   - Press **`F8`** to open the desktop settings & HD-2D studio menu.
 
-On first launch, the binary self-extracts the runtime asset cache (≈3–5 s,
-with a progress bar). Subsequent launches are instant. The binary resolves
-the ROM, `sounds.json`, and asset trees relative to its own location, so the
-install directory can live anywhere — no `cd` dance.
-
-## Build from source
-
-Place your ROM in the repository root, then run:
-
-```sh
-python3 build.py
+### Linux (Building from Source)
+Prerequisites: `python3`, `xmake`, `cmake`, `clang`/`gcc`, `sdl3`, `vulkan-headers`, `glslang`/`shaderc`, `libpng`, `fmt`, `nlohmann-json`.
+```bash
+git clone https://github.com/dfdx047/MinishCapHD2D.git
+cd MinishCapHD2D
+# Place your legally dumped USA ROM at ./baserom.gba
+python3 build.py --usa
+cd dist/USA && ./tmc_pc
 ```
+For Android source builds (NDK r28 + Java 17 + Gradle), see [DOCS/ANDROID_PORT.md](DOCS/ANDROID_PORT.md).
 
-The script will:
+---
 
-- Check and prompt to install missing dependencies (xmake, SDL3, libpng,
-  fmt, nlohmann-json)
-- Initialize git submodules automatically
-- Scan ROM files and verify checksums
-- Let you choose USA, EU, JP, or all configured versions
-- Compile the native multi-region binary for your platform
-- Place everything under `dist/<VERSION>/`
+## Performance Presets & Tested Devices
 
-Run the result:
+| Preset | Shadow Map | Particles | Target Hardware |
+| :--- | :---: | :---: | :--- |
+| **Light (*Leve*)** | `512 × 512` | 32 | Entry-level / older mid-range phones & handhelds |
+| **Balanced (*Equilibrado*)** *(Default)* | `1024 × 1024` | 64 | Mid-range Snapdragon / Mali / Dimensity devices |
+| **Maximum (*Máximo*)** | `2048 × 2048` | 128 | Flagship phones, high-end handhelds & Linux GPUs |
 
-```sh
-cd dist/USA
-./tmc_pc
-```
+### Validated Hardware
+- **Linux Desktop:** CachyOS (Wayland) · AMD Ryzen 9 7900X3D · NVIDIA RTX 4080 SUPER — locked 120–144+ FPS @ Maximum.
+- **AYN Odin 3** *(Snapdragon 8 Elite / Adreno)* — locked **120 FPS** (`8.3 ms`, RGBA16F HDR) @ Maximum.
+- **Retroid Pocket 5** *(Snapdragon 865 / Adreno 650)* — smooth **60 FPS** @ Balanced / Maximum.
+- **POCO X6 Pro** *(Dimensity 8300-Ultra / Mali-G615)* — smooth **60–120 FPS** @ Balanced / Maximum.
+- **Anbernic RG Cube** *(Unisoc T820 / Mali-G57)* — playable **60 FPS** @ Light / Balanced.
+- **Xiaomi Mi A3** *(Snapdragon 665 / Adreno 610)* — playable **60 FPS** @ Light.
 
-Saves are written to `tmc.sav` in the working directory, in the same byte
-order mGBA/VBA-M use — a Minish Cap `.sav` from those emulators can be dropped
-in as `tmc.sav` (and `tmc.sav` works in them, renamed to match the ROM).
-Saves created by older Picori builds are migrated automatically on first
-load; the original is kept as `tmc.sav.bak`.
+---
 
-### Dependencies
+## Community & Support
 
-**Linux (Arch / CachyOS):**
-```sh
-sudo pacman -S xmake sdl3 libpng fmt nlohmann-json git curl
-```
+- **Author:** DFD (`dfdx047`) — [GitHub](https://github.com/dfdx047)
+- **Discord Community:** [discord.gg/6XXxT547Qx](https://discord.gg/6XXxT547Qx)
+- **Telegram Group:** [t.me/DFDX47](https://t.me/DFDX47)
+- **YouTube:** [youtube.com/@DFDX47](https://www.youtube.com/@DFDX47)
+- **Support on Ko-fi:** [ko-fi.com/dfdx047](https://ko-fi.com/dfdx047)
 
-**Linux (Ubuntu / Debian):**
-```sh
-sudo apt install xmake libsdl3-dev libpng-dev libfmt-dev nlohmann-json3-dev libcurl4-openssl-dev git curl
-```
+---
 
-**macOS (Apple Silicon or Intel):**
-```sh
-xcode-select --install                                                                            # Apple's compiler + git
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"   # Homebrew, if you don't have it
-brew install xmake pkg-config fmt nlohmann-json libpng libomp
-```
+## Credits, Legal & License
 
-What each piece does, in plain English:
-
-- **Xcode Command Line Tools** — Apple's C/C++ compiler (`clang`), linker, and
-  `git`. You can't build any native code on a Mac without them, and Homebrew
-  won't install them for you.
-- **Homebrew** — the package manager that fetches everything else. If you've
-  never used a Mac for development, this is the one prerequisite you'll
-  always end up installing.
-- **xmake** — the build system that drives the whole compile (think
-  `make`/`cmake`, but it auto-downloads any C/C++ libraries that aren't
-  already on your system).
-- **pkg-config** — a tiny tool xmake uses to ask "where did Homebrew put
-  libpng?". Without it, xmake can't find the brew-installed libraries and
-  will rebuild them itself (slow and sometimes broken).
-- **fmt** and **nlohmann-json** — small C++ helper libraries the asset tools
-  and game code use for text formatting and JSON parsing.
-- **libpng** — needed by the graphics tools to read and write PNG sprite
-  sheets.
-- **libomp** — Apple Clang doesn't ship with an OpenMP runtime, so VirtuaPPU's
-  parallel scanline renderer needs Homebrew's `libomp`. If it's missing, the
-  build still works but falls back to a single-threaded path.
-- **SDL3** — the cross-platform window/input/audio layer. Not in the brew
-  list because xmake builds its own copy automatically on macOS (the Linux
-  path uses the system one when available, but on macOS the bundled build
-  is the default and Just Works).
-
-**Windows:** Install [xmake](https://xmake.io) and [git](https://git-scm.com).
-SDL3 and other libraries are downloaded automatically by xmake.
-
-See [INSTALL.md](INSTALL.md) for slim builds, the `xmake build tmc_pc`
-single-target invocation, and other build options.
-
-## Tested platforms
-
-* Linux (Wayland preferred, X11 fallback)
-* Windows via MinGW static link
-* macOS (Apple Silicon and Intel) — builds cleanly with Homebrew + Xcode
-  Command Line Tools; lightly tested compared to Linux/Windows.
-
-## Controls
-
-| Action                         | Keyboard         | Gamepad        |
-|--------------------------------|------------------|----------------|
-| Fast-forward (hold)            | Tab              | —              |
-| Soft reset to title            | A+B+Start+Select | A+B+Start+Select |
-| Toggle fullscreen              | F11 / Alt+Enter  | —              |
-| Cycle upscaler                 | F12              | —              |
-| Toggle text-to-speech          | F7               | —              |
-| Open debug menu                | F8               | —              |
-| Capture bug report             | F9               | —              |
-| Quicksave                      | F5               | —              |
-| Quickload (also stops speech)  | F6               | —              |
-| Roll attack macro              | D                | R3 (RS click)  |
-
-Hold a direction, then press the roll-attack bind for a start-of-roll sword
-attack (uses your best sword regardless of A/B equip). Toggle in **F8 →
-Controls**. Rebindable there.
-
-The **F8** debug menu also covers warp, items, heal, internal render scale,
-the renderer/shader toggles (see *Renderer & shaders*) and an Accessibility tab
-(see *Accessibility*).
-
-Default upscaler is nearest-neighbor (sharp pixels). **F12** cycles through:
-nearest-raw → xBRZ 4× (linear, smooth) → xBRZ 4× (nearest, sharp) → linear-raw.
-
-The window title shows the running port version — please include it when
-filing issues.
-
-## Renderer & shaders
-
-The default renderer is the vendored software PPU (`port/ppu`) presented through
-SDL. An optional **SDL_GPU** backend adds post-processing shader presets (CRT,
-LCD, scanline looks, …). In the **F8** menu:
-
-- **Renderer** toggles software ↔ GPU.
-- **CRT filter** cycles the stock CPU/GPU presentation filters.
-- **Shader Preset** picks a `.glslp` preset when the SPIR-V/Vulkan GPU backend is active.
-
-The GPU backend is compiled into the pre-built releases and `build.py` builds
-it by default. A bare `xmake` configure needs `--gpu_renderer=y` — without it
-the GPU options are present but show "GPU backend required". On macOS the GPU
-backend uses Metal for the stock filters; runtime `.glslp` shader presets still
-require the SPIR-V/Vulkan backend.
-
-**F8 → Display → HD dialogue (original glyphs)** optionally draws smooth
-contours from the ROM's original lettering at the window's resolution. It
-preserves the game's text layout and reveal timing without replacing its font.
-It is off by default. Small windows, scrolling, translucent or obscured text,
-and unsupported dialogue layouts retain the original rendering.
-
-**Widescreen menu artwork** extends the decorative backgrounds of file select,
-Items, Quest Status, Kinstones and Sword Techniques into the side margins.
-It requires widescreen to be enabled; the original menu content stays centered.
-Other screens retain the selected background fill. LCD persistence disables
-the decoration. Presentation filters, custom shader presets, the experimental
-3D view and Console-Parity retain the original presentation instead of applying
-these overlays.
-
-Named dialogue and menu rendering checks are documented in
-[docs/render-scene-checks.md](docs/render-scene-checks.md).
-
-## Accessibility
-
-The port has built-in text-to-speech for screen-reader users. Press **F7** to
-toggle it on or off; dialog text, figurine descriptions, file-select hints and
-other text surfaces are read aloud. While TTS is on, plain **F6** silences the
-current utterance, and the **F8 → Accessibility** tab has rate / pitch / volume
-sliders.
-
-The speech backend is selected automatically per platform:
-
-- **Windows** — the NVDA Controller Client if NVDA is running (using your
-  configured NVDA voice; the F8 sliders are ignored while NVDA owns the queue),
-  otherwise SAPI.
-- **Linux / macOS** — the first available of `spd-say`, `espeak-ng`, `espeak`,
-  or macOS `say`.
-
-See [CHANGELOG.md](CHANGELOG.md) for per-release notes.
-
-## Nix
-
-A `flake.nix` is provided with all dependencies. Run the port directly with:
-
-```sh
-nix run
-```
-
-Or enter a development shell:
-
-```sh
-nix develop
-```
-
-## Contributing
-
-Issues and pull requests are welcome — port improvements, tools, and
-documentation. Open an issue describing the bug or proposed change before
-larger work so we can coordinate.
-
-## License
-
-Project Picori is released under the **GNU General Public License v3.0
-(GPL-3.0)** — see [`LICENSE`](LICENSE). You are free to use, study, modify, and
-redistribute it; derivative works must remain under the GPL-3.0 and ship their
-source.
-
-The project as a whole is distributed under the GPL-3.0. Bundled, linked, and
-invoked third-party components keep their own (GPL-compatible) licenses — see
-[`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md) for the full list.
-Notably:
-
-- **agbplay** (`libs/agbplay_core`, derived from
-  https://github.com/ipatix/agbplay) is **LGPL-3.0**; those files remain under
-  the LGPL and the larger work is not relicensed by linking it.
-
-The in-game randomizer (`port/rando/`) uses a bundled `.logic` file and runs
-inside the PC port. It derives from GPL-3.0 work, as do the Reborn-parity QoL
-features. Both are distributed here under the GPL-3.0, with attribution in
-[`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md) and
-[`docs/reborn-parity.md`](docs/reborn-parity.md).
-
-This project also builds on the zeldaret/tmc decompilation of a copyrighted
-game. All Nintendo intellectual property remains owned by Nintendo; a
-legitimately-owned ROM is required.
+- **Upstream Native Port:** [Project Picori (`999sian/tmc`)](https://github.com/999sian/tmc)
+- **GBA Decompilation:** [zeldaret/tmc](https://github.com/zeldaret/tmc)
+- **Changelogs:** [CHANGELOG.md](CHANGELOG.md) · [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md) · [CHANGELOG.es.md](CHANGELOG.es.md)
+- **Legal Disclaimer:** [DISCLAIMER.md](DISCLAIMER.md)
+- **License:** Distributed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE) and [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).

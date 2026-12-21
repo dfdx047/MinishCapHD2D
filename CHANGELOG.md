@@ -1,5 +1,36 @@
 # Changelog
 
+> 🌐 **Languages:** **🇺🇸 English** | [🇧🇷 Português (Brasil)](CHANGELOG.pt-BR.md) | [🇪🇸 Español](CHANGELOG.es.md)
+
+## v1.0.0 — Minish Cap HD-2D Remaster (*Diorama Mirage*) (2026-12-21)
+
+First public release of **The Legend of Zelda: The Minish Cap — HD-2D Remaster (*Diorama Mirage*)** for **Linux (`x86_64`)** and **Android (`arm64-v8a` + ARM NEON + Vulkan 1.1)**.
+
+### HD-2D *Diorama Mirage* Vulkan 1.1 Engine
+- Full multi-pass Vulkan 1.1 HD-2D pipeline (20+ SPIR-V shaders validated with `spirv-val --target-env vulkan1.1`) built directly over the native PPU MRT layer output (`BG0..BG3`, `OBJ`, isolated HUD).
+- True pixel-silhouette 3-layer organic outdoor shadows (`BG1` + anchored `OBJ` foot shadow) with deterministic 5-tap smoothing — eliminating blocky 16×16 artifacts, grain, tall-grass seams, and screen-edge shadow pop-in.
+- Dynamic cloud shadows, directional sunbeams, low atmospheric mist, and biome-tuned `✦` floating particles (Hyrule Field, Hyrule Town, Minish Woods, Lake Hylia, Deepwood Shrine, Cave of Flames).
+- Animated HDR water & incandescent magma shaders (`RGBA16F` with automatic `R11G11B10F` / `RGBA8` fallback across Adreno, Mali, PowerVR, and Xclipse GPUs).
+- 100% faithful clean house & building interiors with zero outdoor cloud/shadow bleed and hue-invariant color preservation.
+- Dedicated **Tilt-Shift Blur** toggle with real zero-cost GPU bypass when disabled.
+- Live **50/50 split comparison** and instant **Original GBA ↔ HD-2D** toggle (`F2` on Linux, Live Side Overlay on Android).
+
+### Performance, Frame Pacing & Classic Retro Shaders
+- Native **30 / 60 / 90 / 120 / 144 / Auto / Unlimited FPS** with live **VSync** toggle (`FIFO` ↔ `IMMEDIATE`/`MAILBOX`) and decoupled frame pacing that keeps gameplay speed 100% accurate.
+- Full classic screen-filter suite ported to both PC and Android (`LCD Grid`, `GBA Handheld`, `Scanlines`, `CRT Composite`, `CRT RF`, `Vignette`, `GBA Color Correction`) with zero-cost GPU bypass when disabled.
+- Three calibrated performance profiles (**Light `512`**, **Balanced `1024`**, **Maximum `2048`**).
+- ARM64 NEON optimizations for stereo PCM audio and height-map blur; `libmain.so` built with `-Wl,-z,max-page-size=16384` (full Android 15+ 16 KB page alignment).
+
+### Android Jetpack Compose Launcher, Live Overlay & External PT-BR Support
+- Modern **Hyrule Emerald & Picori Gold** Jetpack Compose Launcher with 5 tabs (*Play*, *Graphics*, *Controls*, *ROM*, *About*), animated hero card, DataStore persistence, and live trilingual UI (**EN / PT-BR / ES**).
+- Translucent **Live Side Overlay** (~40% width, no dark full-screen scrim) allowing live adjustment of all HD-2D sliders, shaders, aspect ratio (`Original 3:2`, `16:9`, `Ultrawide`), FPS, and VSync while watching the game update in real time.
+- **Liquid-Glass** context-aware touch controls (gameplay sword/item icons vs. compact menu buttons), live on-screen button layout editor, `2x`/`3x` fast-forward, quick save/load shortcuts, and physical gamepad auto-hide (`L3+R3` / `Select+L1` opens overlay).
+- Local SHA-1 USA ROM (`BZME`) validator, non-destructive external patcher (`.bps` / `.ips` / `.ups`, up to 32 MB expanded ROMs with full accented glyph support for PT-BR translations), and SAF `.sav` backup/restore.
+
+---
+
+### Upstream Project Picori History
+
 ## v0.9.6 (2026-10-20)
 
 - Quicksaves replace disk snapshots atomically and preserve the previous save

@@ -1,0 +1,155 @@
+<p align="center">
+  <img src="docs/media/banner_hero.png" alt="The Legend of Zelda: The Minish Cap — Remaster HD-2D (Diorama Mirage)" width="100%">
+</p>
+
+<p align="center">
+  <a href="README.md">🇺🇸 English</a> &nbsp;|&nbsp;
+  <strong>🇧🇷 Português (Brasil)</strong> &nbsp;|&nbsp;
+  <a href="README.es.md">🇪🇸 Español</a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Vers%C3%A3o-v1.0.0-2ecc71?style=for-the-badge" alt="Versão v1.0.0">
+  <img src="https://img.shields.io/badge/Gr%C3%A1ficos-Vulkan%201.1%20HD--2D-f1c40f?style=for-the-badge" alt="Vulkan 1.1 HD-2D">
+  <img src="https://img.shields.io/badge/Plataformas-Linux%20x86__64%20%7C%20Android%20arm64-3498db?style=for-the-badge" alt="Linux & Android">
+  <img src="https://img.shields.io/badge/Desempenho-At%C3%A9%20120%2F144%2B%20FPS-9b59b6?style=for-the-badge" alt="Até 120/144+ FPS">
+  <img src="https://img.shields.io/badge/Idiomas-PT--BR%20%7C%20EN%20%7C%20ES-e67e22?style=for-the-badge" alt="PT-BR / EN / ES">
+  <img src="https://img.shields.io/badge/Licen%C3%A7a-GPL--3.0-27ae60?style=for-the-badge" alt="GPL-3.0">
+</p>
+
+---
+
+## Visão Geral
+
+**The Legend of Zelda: The Minish Cap — Remaster HD-2D (*Diorama Mirage*)** é um motor nativo de código aberto para **Linux (`x86_64`)** e **Android (`arm64-v8a` + ARM NEON)** construído em **C/C++**, **SDL3** e **Vulkan 1.1**.
+
+O projeto mantém intacta a pixel art nítida e as cores fiéis do clássico de Game Boy Advance (2004), adicionando um pipeline gráfico moderno em GPU **HD-2D Diorama Mirage** — sombras orgânicas em tempo real, nuvens dinâmicas, raios de sol, shaders de água e lava em HDR, névoa baixa, partículas flutuantes, comparação 50/50 ao vivo, até **120/144+ FPS** com VSync ao vivo, filtros/shaders clássicos de tela e uma **Launcher Android em Jetpack Compose + Overlay Lateral ao Vivo**.
+
+> **Trailer Oficial de Anúncio (1080p60):** Disponível no [YouTube (@DFDX47)](https://www.youtube.com/@DFDX47) e anexado na [GitHub Release v1.0.0](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0).
+>
+> **Aviso Legal Importante:** Este repositório e suas Releases contêm **ZERO ROMs, BIOS ou arquivos de tradução protegidos por direitos autorais**. Você precisa fornecer sua própria ROM **USA (`BZME`)** legalmente extraída de *The Legend of Zelda: The Minish Cap* (`SHA-1: b4bd50e4131b027c334547b4524e2dbbd4227130`). Leia [DISCLAIMER.md](DISCLAIMER.md).
+
+---
+
+## Comparativo Antes × Depois (Original GBA vs. HD-2D Diorama Mirage)
+
+| Hyrule Field — Luz Solar e Sombras Orgânicas | Minish Woods — Copa Volumétrica e Raios de Sol |
+| :---: | :---: |
+| ![Comparativo Hyrule Field](docs/media/compare_hyrule_field.jpg) | ![Comparativo Minish Woods](docs/media/compare_minish_woods.jpg) |
+
+| Lake Hylia — Água HDR Animada e Cáusticas | Deepwood Shrine — Atmosfera de Dungeon |
+| :---: | :---: |
+| ![Comparativo Lake Hylia](docs/media/compare_lake_hylia.jpg) | ![Deepwood Shrine](docs/media/showcase_deepwood.jpg) |
+
+| Cave of Flames — Magma Incandescente e Tochas | Casa do Link — Interiores 100% Fiéis e Limpos |
+| :---: | :---: |
+| ![Cave of Flames](docs/media/showcase_cave_flames.jpg) | ![Interior da Casa do Link](docs/media/showcase_interior.jpg) |
+
+---
+
+## Launcher Android & Estúdio HD-2D ao Vivo
+
+| Launcher *Hyrule Emerald & Picori Gold* | Overlay Lateral ao Vivo a 120 FPS (Vulkan 1.1) | Validador Local de ROM USA & Patcher PT-BR |
+| :---: | :---: | :---: |
+| ![Launcher Android](docs/media/android_launcher.jpg) | ![Overlay Lateral ao Vivo](docs/media/android_overlay_live.jpg) | ![ROM e Tradução PT-BR](docs/media/android_ptbr_showcase.jpg) |
+
+---
+
+## Recursos Principais
+
+### Motor Gráfico HD-2D *Diorama Mirage* (Vulkan 1.1)
+- **Sombras Orgânicas por Silhueta Real:** Sombras externas em múltiplas camadas geradas diretamente das silhuetas de `BG1` e `OBJ` com suavização determinística de 5 taps — zero blocos 16×16, zero granulado e zero pop-in nas bordas.
+- **Atmosfera Dinâmica por Bioma:** Sombras de nuvens em movimento, raios de sol direcionais, névoa baixa e partículas `✦` calibradas por região (Hyrule Field, Hyrule Town, Minish Woods, Lake Hylia, Deepwood Shrine, Cave of Flames).
+- **Shaders de Água e Lava em HDR:** Reflexos especulares, espuma nas margens e bloom incandescente em RGBA16F (com fallback automático `R11G11B10F` / `RGBA8` para qualquer GPU mobile).
+- **Interiores 100% Fiéis:** Iluminação quente e limpa dentro de casas e ambientes internos, sem vazamento de nuvens ou sombras externas.
+- **Toggle Dedicado de Desfoque Tilt-Shift:** Desfoque Diorama opcional com **bypass real na GPU (custo zero)** quando desativado.
+- **Comparação 50/50 ao Vivo e Troca Instantânea Original ↔ HD-2D:** Compare sem reiniciar (`F2` no Linux ou direto no Overlay Lateral no Android).
+
+### Desempenho, Taxa de Quadros e Filtros Clássicos
+- **Até 120 / 144+ FPS + VSync ao Vivo:** Opções de FPS (`30`, `60`, `90`, `120`, `144`, `Auto (Tela)`, `Ilimitado`) com troca instantânea do swapchain Vulkan (`FIFO` ↔ `IMMEDIATE`/`MAILBOX`) sem acelerar a lógica do jogo.
+- **Pacote Completo de Shaders/Filtros Clássicos (PC e Android):** `Grade LCD`, `GBA Portátil`, `Scanlines`, `CRT Compósito`, `CRT RF`, `Vinheta` e `Correção de Cor GBA`, com bypass total na GPU quando desligado.
+- **Otimizações ARM64 NEON e Alinhamento 16 KB:** Áudio PCM estéreo e mapa de altura acelerados em NEON; `libmain.so` compilado com `-Wl,-z,max-page-size=16384` (compatibilidade total com Android 15+).
+
+### Experiência Android, Controles e Tradução Externa PT-BR
+- **Launcher Jetpack Compose e Overlay Lateral Translúcido:** 5 abas organizadas (*Jogar*, *Gráficos*, *Controles*, *ROM*, *Sobre*), seletor de idioma ao vivo (**PT-BR / EN / ES**) e painel lateral translúcido (~40% da tela) para ajustar tudo assistindo o jogo mudar em tempo real.
+- **Controles Touch *Liquid Glass* + Controles Físicos:** Ícones contextuais para gameplay e menus, editor de posição dos botões em tempo real na tela, acelerador `2x`/`3x`, atalhos de Save/Load State e ocultação automática ao conectar controle físico (`L3+R3` ou `Select+L1` abre o overlay).
+- **Patcher Não Destrutivo de Tradução Externa (`.bps` / `.ips` / `.ups`):** Aplique traduções da comunidade (como **PT-BR** com suporte completo a acentos e ROMs expandidas até 32 MB) localmente sem alterar sua ROM USA original, além de backup/restauração de saves `.sav`.
+
+---
+
+## Instalação e Uso
+
+### ROM Base Obrigatória (Não Incluída)
+Forneça sua própria cópia legalmente extraída da versão **USA** de *The Legend of Zelda: The Minish Cap*:
+- **Código de Região (`0xAC`):** `BZME` (USA)
+- **SHA-1 esperado:** `b4bd50e4131b027c334547b4524e2dbbd4227130`
+
+### Android (`arm64-v8a` — Android 9.0+ / Vulkan 1.1)
+1. Baixe `MinishCapHD2D-v1.0.0-android-arm64.apk` na página de [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0) e instale no aparelho.
+2. Abra o **Minish Cap HD-2D** e acesse a aba **ROM**.
+3. Toque em **Importar ROM USA (`.gba` / `.zip`)** e selecione sua ROM legalmente extraída — a validação SHA-1 ocorre 100% localmente.
+4. *(Opcional — Tradução Externa PT-BR)* Na mesma aba, toque em **Aplicar Patch (`.bps` / `.ips` / `.ups`)** para gerar a versão traduzida de forma não destrutiva. Você pode alternar entre Original e Traduzida quando quiser.
+5. Volte para a aba **Jogar** e toque em **Entrar em Hyrule**! Pressione **Voltar** (ou `L3+R3` / `Select+L1` no controle) durante o jogo para abrir o Estúdio HD-2D ao Vivo.
+
+### Linux (`x86_64` — Binário Pronto da Release)
+1. Baixe e extraia `MinishCapHD2D-v1.0.0-linux-x86_64.tar.gz` na aba [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0):
+   ```bash
+   tar -xzf MinishCapHD2D-v1.0.0-linux-x86_64.tar.gz
+   cd MinishCapHD2D-v1.0.0-linux-x86_64
+   ```
+2. Copie sua ROM USA legalmente extraída para dentro dessa pasta com o nome `baserom.gba`.
+3. Execute:
+   ```bash
+   ./run.sh
+   ```
+   - Pressione **`F2`** para alternar **GBA Original ↔ HD-2D** ao vivo.
+   - Pressione **`F8`** para abrir o menu completo de configurações e Estúdio HD-2D.
+
+### Linux (Compilação a partir do Código-Fonte)
+Pré-requisitos: `python3`, `xmake`, `cmake`, `clang`/`gcc`, `sdl3`, `vulkan-headers`, `glslang`/`shaderc`, `libpng`, `fmt`, `nlohmann-json`.
+```bash
+git clone https://github.com/dfdx047/MinishCapHD2D.git
+cd MinishCapHD2D
+# Coloque sua ROM USA legalmente extraída em ./baserom.gba
+python3 build.py --usa
+cd dist/USA && ./tmc_pc
+```
+Para compilar a versão Android (NDK r28 + Java 17 + Gradle), consulte [DOCS/ANDROID_PORT.md](DOCS/ANDROID_PORT.md) e [DOCS/TRANSLATION_PTBR.md](DOCS/TRANSLATION_PTBR.md).
+
+---
+
+## Presets de Desempenho e Dispositivos Testados
+
+| Perfil | Shadow Map | Partículas | Hardware Recomendado |
+| :--- | :---: | :---: | :--- |
+| **Leve** | `512 × 512` | 32 | Celulares de entrada / intermediários antigos e portáteis leves |
+| **Equilibrado** *(Padrão)* | `1024 × 1024` | 64 | Intermediários Snapdragon / Mali / Dimensity |
+| **Máximo** | `2048 × 2048` | 128 | Topos de linha, portáteis high-end e GPUs Linux |
+
+### Dispositivos Validados
+- **Linux Desktop:** CachyOS (Wayland) · AMD Ryzen 9 7900X3D · NVIDIA RTX 4080 SUPER — 120–144+ FPS travados no Máximo.
+- **AYN Odin 3** *(Snapdragon 8 Elite / Adreno)* — **120 FPS** cravados (`8.3 ms`, RGBA16F HDR) no Máximo.
+- **Retroid Pocket 5** *(Snapdragon 865 / Adreno 650)* — **60 FPS** fluidos em Equilibrado / Máximo.
+- **POCO X6 Pro** *(Dimensity 8300-Ultra / Mali-G615)* — **60–120 FPS** fluidos em Equilibrado / Máximo.
+- **Anbernic RG Cube** *(Unisoc T820 / Mali-G57)* — **60 FPS** jogáveis em Leve / Equilibrado.
+- **Xiaomi Mi A3** *(Snapdragon 665 / Adreno 610)* — **60 FPS** jogáveis em Leve.
+
+---
+
+## Comunidade e Apoio
+
+- **Autor:** DFD (`dfdx047`) — [GitHub](https://github.com/dfdx047)
+- **Comunidade no Discord:** [discord.gg/6XXxT547Qx](https://discord.gg/6XXxT547Qx)
+- **Grupo no Telegram:** [t.me/DFDX47](https://t.me/DFDX47)
+- **YouTube:** [youtube.com/@DFDX47](https://www.youtube.com/@DFDX47)
+- **Apoie no Ko-fi:** [ko-fi.com/dfdx047](https://ko-fi.com/dfdx047)
+
+---
+
+## Créditos, Aviso Legal e Licença
+
+- **Port Nativo Upstream:** [Project Picori (`999sian/tmc`)](https://github.com/999sian/tmc)
+- **Descompilação GBA:** [zeldaret/tmc](https://github.com/zeldaret/tmc)
+- **Changelogs:** [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md) · [CHANGELOG.md](CHANGELOG.md) · [CHANGELOG.es.md](CHANGELOG.es.md)
+- **Aviso Legal:** [DISCLAIMER.md](DISCLAIMER.md)
+- **Licença:** Distribuído sob a **GNU General Public License v3.0** — veja [LICENSE](LICENSE) e [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).
