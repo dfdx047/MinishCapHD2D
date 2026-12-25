@@ -28,6 +28,7 @@ typedef struct Hd2dDioramaSharedGpu {
     SDL_GPUGraphicsPipeline* pipe_particle;
     SDL_GPUSampler* sampler_nearest;
     SDL_GPUSampler* sampler_linear;
+    bool low_end_mobile;
 } Hd2dDioramaSharedGpu;
 
 /* True when the current room can render in 2.5D Diorama mode (not title/menu/subtask/barrel). */

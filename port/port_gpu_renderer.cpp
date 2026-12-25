@@ -639,7 +639,13 @@ extern "C" bool Port_GPU_PresentFrame(const uint32_t* fb, int fb_w, int fb_h, in
      * dims, regardless of InternalScale.  Don't republish here. */
     if (!sWindowClaimed || !sPipelines[sActiveFilter])
         return false;
-    if (!fb || fb_w <= 0 || fb_h <= 0 || fb_pitch_bytes < fb_w * (int)sizeof(uint32_t)) {
+    if (fb_w <= 0 || fb_h <= 0) {
+        return false;
+    }
+    if (fb != nullptr && fb_pitch_bytes < fb_w * (int)sizeof(uint32_t)) {
+        return false;
+    }
+    if (fb == nullptr && !Port_HD2D_IsEnabled()) {
         return false;
     }
 
@@ -707,37 +713,38 @@ extern "C" bool Port_GPU_PresentFrame(const uint32_t* fb, int fb_w, int fb_h, in
         return false;
     }
 
-    /* Upload the framebuffer via transfer buffer. VirtuaPPU may render a
-     * 240-wide visible viewport inside a wider fixed-pitch framebuffer; pack
-     * rows into the upload buffer so the GPU source texture stays tight. */
-    void* mapped = SDL_MapGPUTransferBuffer(sDevice, sTransferBuffer, /*cycle=*/true);
-    if (mapped) {
-        uint8_t* dst_bytes = static_cast<uint8_t*>(mapped);
-        const uint8_t* src_bytes = reinterpret_cast<const uint8_t*>(fb);
-        const size_t row_bytes = (size_t)fb_w * sizeof(uint32_t);
-        if (fb_pitch_bytes == (int)row_bytes) {
-            std::memcpy(dst_bytes, src_bytes, row_bytes * (size_t)fb_h);
-        } else {
-            for (int y = 0; y < fb_h; ++y) {
-                std::memcpy(dst_bytes + (size_t)y * row_bytes, src_bytes + (size_t)y * (size_t)fb_pitch_bytes,
-                            row_bytes);
+    /* Upload the framebuffer via transfer buffer (skipped when fb == nullptr because
+     * HD-2D renders directly from VRAM/OAM and does not sample sSourceTexture this frame!). */
+    if (fb != nullptr) {
+        void* mapped = SDL_MapGPUTransferBuffer(sDevice, sTransferBuffer, /*cycle=*/true);
+        if (mapped) {
+            uint8_t* dst_bytes = static_cast<uint8_t*>(mapped);
+            const uint8_t* src_bytes = reinterpret_cast<const uint8_t*>(fb);
+            const size_t row_bytes = (size_t)fb_w * sizeof(uint32_t);
+            if (fb_pitch_bytes == (int)row_bytes) {
+                std::memcpy(dst_bytes, src_bytes, row_bytes * (size_t)fb_h);
+            } else {
+                for (int y = 0; y < fb_h; ++y) {
+                    std::memcpy(dst_bytes + (size_t)y * row_bytes, src_bytes + (size_t)y * (size_t)fb_pitch_bytes,
+                                row_bytes);
+                }
             }
-        }
-        SDL_UnmapGPUTransferBuffer(sDevice, sTransferBuffer);
+            SDL_UnmapGPUTransferBuffer(sDevice, sTransferBuffer);
 
-        SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
-        SDL_GPUTextureTransferInfo src = {};
-        src.transfer_buffer = sTransferBuffer;
-        src.offset = 0;
-        src.pixels_per_row = (Uint32)fb_w;
-        src.rows_per_layer = (Uint32)fb_h;
-        SDL_GPUTextureRegion dst = {};
-        dst.texture = sSourceTexture;
-        dst.w = (Uint32)fb_w;
-        dst.h = (Uint32)fb_h;
-        dst.d = 1;
-        SDL_UploadToGPUTexture(copy, &src, &dst, /*cycle=*/false);
-        SDL_EndGPUCopyPass(copy);
+            SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+            SDL_GPUTextureTransferInfo src = {};
+            src.transfer_buffer = sTransferBuffer;
+            src.offset = 0;
+            src.pixels_per_row = (Uint32)fb_w;
+            src.rows_per_layer = (Uint32)fb_h;
+            SDL_GPUTextureRegion dst = {};
+            dst.texture = sSourceTexture;
+            dst.w = (Uint32)fb_w;
+            dst.h = (Uint32)fb_h;
+            dst.d = 1;
+            SDL_UploadToGPUTexture(copy, &src, &dst, /*cycle=*/false);
+            SDL_EndGPUCopyPass(copy);
+        }
     }
 
     /* ImGui draw-data preparation must run BEFORE BeginGPURenderPass —

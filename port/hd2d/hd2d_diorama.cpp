@@ -77,6 +77,9 @@ static const unsigned char kMirageSceneVertSpv[] = {
 static const unsigned char kMirageSceneFragSpv[] = {
 #include "hd2d_mirage_scene.frag.spv.h"
 };
+static const unsigned char kMirageMobileFragSpv[] = {
+#include "hd2d_mirage_mobile.frag.spv.h"
+};
 static const unsigned char kDioramaBloomPreFragSpv[] = {
 #include "hd2d_diorama_bloom_pre.frag.spv.h"
 };
@@ -85,6 +88,9 @@ static const unsigned char kDioramaDofFragSpv[] = {
 };
 static const unsigned char kDioramaCompFragSpv[] = {
 #include "hd2d_diorama_composite.frag.spv.h"
+};
+static const unsigned char kDioramaCompMobileFragSpv[] = {
+#include "hd2d_diorama_comp_mobile.frag.spv.h"
 };
 
 namespace {
@@ -292,17 +298,21 @@ struct DioramaState {
     SDL_GPUShader* fs_scene = nullptr;
     SDL_GPUShader* vs_mirage = nullptr;
     SDL_GPUShader* fs_mirage = nullptr;
+    SDL_GPUShader* fs_mirage_mobile = nullptr;
     SDL_GPUShader* fs_bloom_pre = nullptr;
     SDL_GPUShader* fs_dof = nullptr;
     SDL_GPUShader* fs_comp = nullptr;
+    SDL_GPUShader* fs_comp_mobile = nullptr;
 
     SDL_GPUGraphicsPipeline* pipe_shadow = nullptr;
     SDL_GPUGraphicsPipeline* pipe_scene = nullptr;
     SDL_GPUGraphicsPipeline* pipe_sprite = nullptr;
     SDL_GPUGraphicsPipeline* pipe_mirage = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_mirage_mobile = nullptr;
     SDL_GPUGraphicsPipeline* pipe_bloom_pre = nullptr;
     SDL_GPUGraphicsPipeline* pipe_dof = nullptr;
     SDL_GPUGraphicsPipeline* pipe_comp = nullptr;
+    SDL_GPUGraphicsPipeline* pipe_comp_mobile = nullptr;
 
     SDL_GPUSampler* sampler_shadow = nullptr;
 
@@ -1732,12 +1742,16 @@ bool EnsureInit(const Hd2dDioramaSharedGpu& sh) {
                               "mirage_scene.vert");
     sD.fs_mirage = MakeShader(dev, kMirageSceneFragSpv, sizeof(kMirageSceneFragSpv), SDL_GPU_SHADERSTAGE_FRAGMENT, 5,
                               2, "mirage_scene.frag");
+    sD.fs_mirage_mobile = MakeShader(dev, kMirageMobileFragSpv, sizeof(kMirageMobileFragSpv),
+                                     SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 2, "mirage_mobile.frag");
     sD.fs_bloom_pre = MakeShader(dev, kDioramaBloomPreFragSpv, sizeof(kDioramaBloomPreFragSpv),
                                  SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1, "diorama_bloom_pre.frag");
     sD.fs_dof = MakeShader(dev, kDioramaDofFragSpv, sizeof(kDioramaDofFragSpv), SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1,
                            "diorama_dof.frag");
     sD.fs_comp = MakeShader(dev, kDioramaCompFragSpv, sizeof(kDioramaCompFragSpv), SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 1,
                             "diorama_comp.frag");
+    sD.fs_comp_mobile = MakeShader(dev, kDioramaCompMobileFragSpv, sizeof(kDioramaCompMobileFragSpv),
+                                   SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1, "diorama_comp_mobile.frag");
 
     if (!sD.vs_shadow || !sD.fs_shadow || !sD.vs_scene || !sD.fs_scene || !sD.vs_mirage || !sD.fs_mirage ||
         !sD.fs_bloom_pre || !sD.fs_dof || !sD.fs_comp) {
@@ -1825,6 +1839,10 @@ bool EnsureInit(const Hd2dDioramaSharedGpu& sh) {
         pci.target_info.num_color_targets = 1;
         pci.target_info.color_target_descriptions = &ctd;
         sD.pipe_mirage = SDL_CreateGPUGraphicsPipeline(dev, &pci);
+        if (sD.fs_mirage_mobile) {
+            pci.fragment_shader = sD.fs_mirage_mobile;
+            sD.pipe_mirage_mobile = SDL_CreateGPUGraphicsPipeline(dev, &pci);
+        }
     }
 
     /* 3. Fullscreen post-processing pipelines (Bloom prefilter, DoF, Final Composite). */
@@ -1842,6 +1860,9 @@ bool EnsureInit(const Hd2dDioramaSharedGpu& sh) {
     sD.pipe_bloom_pre = makeQuad(sD.fs_bloom_pre, sh.hdr_fmt);
     sD.pipe_dof = makeQuad(sD.fs_dof, sh.hdr_fmt);
     sD.pipe_comp = makeQuad(sD.fs_comp, sh.swap_fmt);
+    if (sD.fs_comp_mobile) {
+        sD.pipe_comp_mobile = makeQuad(sD.fs_comp_mobile, sh.swap_fmt);
+    }
 
     /* Shadow sampler (nearest clamp-to-edge for manual PCF comparisons). */
     {
@@ -1895,11 +1916,12 @@ bool EnsureInit(const Hd2dDioramaSharedGpu& sh) {
 bool EnsureTargets(const Hd2dDioramaSharedGpu& sh, int swapW, int swapH, int preset) {
 #ifdef __ANDROID__
     /* Multi-GPU Android scalability:
-     * Low (Adreno 610 / Mali entry): 512 shadow, 0.38x scene, 0.25x DoF (still >1.5x GBA res!)
+     * Low (Adreno 610 / Mali entry): 512 shadow, 0.34x-0.38x scene, 0.25x DoF
      * Medium (POCO X6 Pro Mali-G615 / RP5): 1024 shadow, 0.72x scene, 0.45x DoF
      * High (Odin 3 Adreno 830 / flagships): 2048 shadow, 1.00x scene, 0.65x DoF */
     const int wantShadow = (preset <= HD2D_PRESET_LOW) ? 512 : (preset == HD2D_PRESET_MEDIUM ? 1024 : 2048);
-    const float sceneScale = (preset <= HD2D_PRESET_LOW) ? 0.38f : (preset == HD2D_PRESET_MEDIUM ? 0.72f : 1.0f);
+    const float lowScale = sh.low_end_mobile ? 0.34f : 0.38f;
+    const float sceneScale = (preset <= HD2D_PRESET_LOW) ? lowScale : (preset == HD2D_PRESET_MEDIUM ? 0.72f : 1.0f);
     const float dofScale = (preset <= HD2D_PRESET_LOW) ? 0.25f : (preset == HD2D_PRESET_MEDIUM ? 0.45f : 0.65f);
 #else
     const int wantShadow = (preset >= HD2D_PRESET_HIGH) ? 2048 : 1024;
@@ -2006,10 +2028,11 @@ void Hd2d_Diorama_Shutdown(SDL_GPUDevice* dev) {
             if (s) { SDL_ReleaseGPUShader(dev, s); s = nullptr; }
         };
         relP(sD.pipe_shadow); relP(sD.pipe_scene); relP(sD.pipe_sprite); relP(sD.pipe_mirage);
-        relP(sD.pipe_bloom_pre); relP(sD.pipe_dof); relP(sD.pipe_comp);
+        relP(sD.pipe_mirage_mobile); relP(sD.pipe_bloom_pre); relP(sD.pipe_dof); relP(sD.pipe_comp);
+        relP(sD.pipe_comp_mobile);
         relS(sD.vs_shadow); relS(sD.fs_shadow); relS(sD.vs_scene); relS(sD.fs_scene);
-        relS(sD.vs_mirage); relS(sD.fs_mirage);
-        relS(sD.fs_bloom_pre); relS(sD.fs_dof); relS(sD.fs_comp);
+        relS(sD.vs_mirage); relS(sD.fs_mirage); relS(sD.fs_mirage_mobile);
+        relS(sD.fs_bloom_pre); relS(sD.fs_dof); relS(sD.fs_comp); relS(sD.fs_comp_mobile);
     }
     sD.dev = nullptr;
     sD.ready = false;
@@ -2441,7 +2464,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         SDL_GPUColorTargetInfo ct{};
         ct.texture = sD.scene_tex;
         ct.clear_color = { 0.0f, 0.0f, 0.0f, 0.0f };
-        ct.load_op = SDL_GPU_LOADOP_CLEAR;
+        ct.load_op = sh.low_end_mobile ? SDL_GPU_LOADOP_DONT_CARE : SDL_GPU_LOADOP_CLEAR;
         ct.store_op = SDL_GPU_STOREOP_STORE;
 
         const bool isOutdoor = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
@@ -2641,8 +2664,19 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         };
         SDL_GPUBufferBinding vb{ sD.vert_buf, 0 };
 
-        SDL_BindGPUGraphicsPipeline(rp, sD.pipe_mirage);
-        SDL_BindGPUFragmentSamplers(rp, 0, binds, 5);
+        const bool useMirageMobile = (sh.low_end_mobile && cfg->preset <= HD2D_PRESET_LOW && sD.pipe_mirage_mobile);
+        if (useMirageMobile) {
+            SDL_GPUTextureSamplerBinding mbinds[3] = {
+                { world_color, sh.sampler_linear },
+                { world_meta, sh.sampler_nearest },
+                { mat_tex, sh.sampler_nearest },
+            };
+            SDL_BindGPUGraphicsPipeline(rp, sD.pipe_mirage_mobile);
+            SDL_BindGPUFragmentSamplers(rp, 0, mbinds, 3);
+        } else {
+            SDL_BindGPUGraphicsPipeline(rp, sD.pipe_mirage);
+            SDL_BindGPUFragmentSamplers(rp, 0, binds, 5);
+        }
         SDL_BindGPUVertexBuffers(rp, 0, &vb, 1);
         SDL_PushGPUVertexUniformData(cmd, 0, &mcu, sizeof(mcu));
         SDL_PushGPUFragmentUniformData(cmd, 0, &mu, sizeof(mu));
@@ -2795,9 +2829,13 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
 
     /* =========================================================================
      * PASS C: Selective Sun Bloom & Emissive Glow (Dual-Kawase, 2-4 mips)
+     * On entry-level mobile GPUs (Adreno 600-619) in Low preset, skip the multi-mip
+     * bloom pyramid so total GPU work stays at 2 passes (Mirage + Composite) for ~60 FPS!
      * ========================================================================= */
+    const bool mobileTwoPass = (sh.low_end_mobile && cfg->preset <= HD2D_PRESET_LOW);
+    const bool runBloom = !world->is_clean_interior && cfg->bloom_enabled && !mobileTwoPass;
     const int bloomLevels = (cfg->preset <= HD2D_PRESET_LOW) ? 2 : ((cfg->preset >= HD2D_PRESET_HIGH) ? 4 : 3);
-    if (!world->is_clean_interior) {
+    if (runBloom) {
         const bool sunnyBiome = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
         BloomPreUbo bp{};
         /* Surgical ALTTP Core Bloom threshold (0.90, knee 0.14):
@@ -2859,8 +2897,8 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
      * True GPU bypass: when diorama_dof_enabled == false, skip BOTH blur passes
      * completely (zero GPU cost, 100% razor-sharp edge-to-edge image).
      * ========================================================================= */
-    const bool runDof = !world->is_clean_interior && cfg->tilt_shift_enabled && cfg->diorama_dof_enabled &&
-                        (cfg->diorama_dof_strength > 0.001f);
+    const bool runDof = !world->is_clean_interior && !mobileTwoPass && cfg->tilt_shift_enabled &&
+                        cfg->diorama_dof_enabled && (cfg->diorama_dof_strength > 0.001f);
     if (runDof) {
         const float maxRad = (cfg->preset >= HD2D_PRESET_HIGH) ? 16.0f
                            : (cfg->preset == HD2D_PRESET_MEDIUM) ? 13.5f : 6.5f;
@@ -2951,7 +2989,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         const bool sunnyBiomeComp = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
         cu.postParams[0] = runDof ? cfg->diorama_dof_strength : 0.0f;
         cu.postParams[1] =
-            cfg->bloom_enabled ? (cfg->diorama_sun_bloom * (sunnyBiomeComp ? 0.72f : 0.78f)) : 0.0f;
+            runBloom ? (cfg->diorama_sun_bloom * (sunnyBiomeComp ? 0.72f : 0.78f)) : 0.0f;
         cu.postParams[2] = cfg->color_grading;
         cu.postParams[3] = world->vignette_strength * cfg->vignette_intensity * 0.75f;
         cu.splitAndState[0] = cfg->split_screen ? 1.0f : 0.0f;
@@ -2959,10 +2997,14 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         cu.splitAndState[2] = world->is_clean_interior ? 0.0f : world->effect_weight;
         cu.splitAndState[3] = (float)world->biome;
 
+        const bool useCompMobile = (mobileTwoPass && !cfg->split_screen && !world->is_clean_interior &&
+                                    world->effect_weight > 0.98f && sD.pipe_comp_mobile);
         SDL_GPUColorTargetInfo ct{};
         ct.texture = swap_tex;
         ct.clear_color = { 0.0f, 0.0f, 0.0f, 1.0f };
-        ct.load_op = SDL_GPU_LOADOP_CLEAR;
+        ct.load_op = (useCompMobile && vpX == 0.0f && vpY == 0.0f && vpW >= (float)swap_w && vpH >= (float)swap_h)
+                         ? SDL_GPU_LOADOP_DONT_CARE
+                         : SDL_GPU_LOADOP_CLEAR;
         ct.store_op = SDL_GPU_STOREOP_STORE;
 
         SDL_GPUTextureSamplerBinding binds[5] = {
@@ -2977,8 +3019,17 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         SDL_GPUViewport vp{ vpX, vpY, vpW, vpH, 0, 1 };
         SDL_SetGPUViewport(rp, &vp);
 
-        SDL_BindGPUGraphicsPipeline(rp, sD.pipe_comp);
-        SDL_BindGPUFragmentSamplers(rp, 0, binds, 5);
+        if (useCompMobile) {
+            SDL_GPUTextureSamplerBinding mbinds[2] = {
+                { sD.scene_tex, sh.sampler_linear },
+                { hud_color, sh.sampler_nearest },
+            };
+            SDL_BindGPUGraphicsPipeline(rp, sD.pipe_comp_mobile);
+            SDL_BindGPUFragmentSamplers(rp, 0, mbinds, 2);
+        } else {
+            SDL_BindGPUGraphicsPipeline(rp, sD.pipe_comp);
+            SDL_BindGPUFragmentSamplers(rp, 0, binds, 5);
+        }
         SDL_PushGPUFragmentUniformData(cmd, 0, &cu, sizeof(cu));
         SDL_DrawGPUPrimitives(rp, 4, 1, 0, 0);
 

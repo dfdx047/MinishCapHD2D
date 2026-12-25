@@ -19,6 +19,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -67,6 +68,9 @@ class GameActivity : SDLActivity() {
     private val editLayoutModeState = mutableStateOf(false)
     private val pausedState = mutableStateOf(false)
     private val telemetryState = mutableStateOf(TelemetrySnapshot())
+    private val inMenuState = mutableStateOf(false)
+    private val gamepadActiveState = mutableStateOf(false)
+    private val ffSpeedState = mutableIntStateOf(1)
     private val toastState = mutableStateOf<String?>(null)
 
     private var lastChordSeq: Int = 0
@@ -146,7 +150,9 @@ class GameActivity : SDLActivity() {
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
                 val settings by settingsRepo.settingsFlow.collectAsState(initial = initialSettingsSnapshot)
-                val telemetry by telemetryState
+                val inMenu by inMenuState
+                val gamepadActive by gamepadActiveState
+                val ffSpeed by ffSpeedState
                 val overlayOpen by overlayOpenState
                 val editLayoutMode by editLayoutModeState
                 val isPaused by pausedState
@@ -162,7 +168,10 @@ class GameActivity : SDLActivity() {
                 MinishZeldaTheme {
                     InGameHudAndSideOverlay(
                         settings = settings,
-                        telemetry = telemetry,
+                        telemetryState = telemetryState,
+                        inMenu = inMenu,
+                        gamepadActive = gamepadActive,
+                        ffSpeed = ffSpeed,
                         overlayOpen = overlayOpen,
                         editLayoutMode = editLayoutMode,
                         isPaused = isPaused,
@@ -252,6 +261,9 @@ class GameActivity : SDLActivity() {
         uiScope.launch {
             while (isActive) {
                 val snap = NativeBridge.readTelemetry()
+                if (inMenuState.value != snap.inMenu) inMenuState.value = snap.inMenu
+                if (gamepadActiveState.value != snap.gamepad) gamepadActiveState.value = snap.gamepad
+                if (ffSpeedState.intValue != snap.ffSpeed) ffSpeedState.intValue = snap.ffSpeed
                 telemetryState.value = snap
                 if (snap.toastSeq != lastToastSeq) {
                     lastToastSeq = snap.toastSeq

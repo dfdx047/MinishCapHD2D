@@ -45,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,7 +80,10 @@ import java.util.Locale
 @Composable
 fun InGameHudAndSideOverlay(
     settings: Hd2dSettings,
-    telemetry: TelemetrySnapshot,
+    telemetryState: State<TelemetrySnapshot>,
+    inMenu: Boolean,
+    gamepadActive: Boolean,
+    ffSpeed: Int,
     overlayOpen: Boolean,
     editLayoutMode: Boolean,
     isPaused: Boolean,
@@ -99,18 +103,17 @@ fun InGameHudAndSideOverlay(
     val showTouch = editLayoutMode || (!overlayOpen && when (settings.touchMode) {
         Hd2dSettings.TOUCH_ALWAYS -> true
         Hd2dSettings.TOUCH_HIDDEN -> false
-        else -> !telemetry.gamepad
+        else -> !gamepadActive
     })
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 1. Touch controls layer (auto-hides when physical gamepad active or overlay open;
-        //    auto-morphs between Gameplay icons and compact Menu icons via telemetry.inMenu;
-        //    supports real-time drag repositioning when editLayoutMode == true)
+        // 1. Touch controls layer (isolated from telemetryState so FPS ticks NEVER trigger
+        //    recomposition of the touch controls during gameplay!)
         if (showTouch) {
             ZeldaTouchControls(
                 settings = settings,
-                inMenu = telemetry.inMenu,
-                ffActiveSpeed = telemetry.ffSpeed,
+                inMenu = inMenu,
+                ffActiveSpeed = ffSpeed,
                 editLayoutMode = editLayoutMode,
                 onMaskChanged = onTouchMaskChanged,
                 onSetFastForward = onSetFastForward,
@@ -121,66 +124,17 @@ fun InGameHudAndSideOverlay(
             )
         }
 
-        // 2. Discreet Top-Center FPS, Frametime & Active Fast-Forward badge (clear of Hearts & L/R!)
-        if ((settings.showFpsPill || telemetry.ffSpeed > 1) && !editLayoutMode) {
-            Surface(
+        // 2. Discreet Top-Center FPS, Frametime & Active Fast-Forward badge (isolated recomposition scope)
+        if ((settings.showFpsPill || ffSpeed > 1) && !editLayoutMode) {
+            FpsTelemetryPill(
+                telemetryState = telemetryState,
+                showFpsPill = settings.showFpsPill,
+                ffSpeed = ffSpeed,
+                gamepadActive = gamepadActive,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 6.dp),
-                shape = RoundedCornerShape(50),
-                color = ZeldaColors.ForestDeep.safeAlpha(0.68f),
-                border = BorderStroke(
-                    1.dp,
-                    if (telemetry.ffSpeed > 1) ZeldaColors.PicoriGoldBright.safeAlpha(0.85f)
-                    else ZeldaColors.PicoriGold.safeAlpha(0.38f)
-                )
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (settings.showFpsPill) {
-                        Text(
-                            text = String.format(
-                                Locale.US,
-                                "%.0f FPS • %.1f ms • %s",
-                                telemetry.fps,
-                                telemetry.frametimeMs,
-                                telemetry.hdr
-                            ),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = ZeldaColors.HyruleEmerald
-                        )
-                    }
-                    if (telemetry.ffSpeed > 1) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.FastForward,
-                                contentDescription = null,
-                                tint = ZeldaColors.PicoriGoldBright,
-                                modifier = Modifier.height(14.dp)
-                            )
-                            Text(
-                                text = "${telemetry.ffSpeed}×",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = ZeldaColors.PicoriGoldBright
-                            )
-                        }
-                    }
-                    if (telemetry.gamepad && settings.showFpsPill) {
-                        Icon(
-                            imageVector = Icons.Rounded.Gamepad,
-                            contentDescription = stringResource(R.string.gamepad_connected_badge),
-                            tint = ZeldaColors.PicoriGoldBright,
-                            modifier = Modifier.height(14.dp)
-                        )
-                    }
-                }
-            }
+                    .padding(top = 6.dp)
+            )
         }
 
         // 3. Subtle right-edge pull handle when overlay is closed (>= 48dp touch target)
@@ -271,12 +225,7 @@ fun InGameHudAndSideOverlay(
                                 style = MaterialTheme.typography.titleMedium,
                                 color = ZeldaColors.PicoriGoldBright
                             )
-                            Text(
-                                text = "${telemetry.gpu} • ${String.format(Locale.US, "%.0f FPS", telemetry.fps)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = ZeldaColors.HyruleEmerald,
-                                maxLines = 1
-                            )
+                            OverlayHeaderTelemetryLine(telemetryState = telemetryState)
                         }
                         var closeFocused by remember { mutableStateOf(false) }
                         IconButton(
@@ -452,4 +401,82 @@ fun InGameHudAndSideOverlay(
             }
         }
     }
+}
+
+@Composable
+private fun FpsTelemetryPill(
+    telemetryState: State<TelemetrySnapshot>,
+    showFpsPill: Boolean,
+    ffSpeed: Int,
+    gamepadActive: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val telemetry = telemetryState.value
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(50),
+        color = ZeldaColors.ForestDeep.safeAlpha(0.68f),
+        border = BorderStroke(
+            1.dp,
+            if (ffSpeed > 1) ZeldaColors.PicoriGoldBright.safeAlpha(0.85f)
+            else ZeldaColors.PicoriGold.safeAlpha(0.38f)
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (showFpsPill) {
+                Text(
+                    text = String.format(
+                        Locale.US,
+                        "%.0f FPS • %.1f ms • %s",
+                        telemetry.fps,
+                        telemetry.frametimeMs,
+                        telemetry.hdr
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ZeldaColors.HyruleEmerald
+                )
+            }
+            if (ffSpeed > 1) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FastForward,
+                        contentDescription = null,
+                        tint = ZeldaColors.PicoriGoldBright,
+                        modifier = Modifier.height(14.dp)
+                    )
+                    Text(
+                        text = "${ffSpeed}×",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ZeldaColors.PicoriGoldBright
+                    )
+                }
+            }
+            if (gamepadActive && showFpsPill) {
+                Icon(
+                    imageVector = Icons.Rounded.Gamepad,
+                    contentDescription = stringResource(R.string.gamepad_connected_badge),
+                    tint = ZeldaColors.PicoriGoldBright,
+                    modifier = Modifier.height(14.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverlayHeaderTelemetryLine(telemetryState: State<TelemetrySnapshot>) {
+    val telemetry = telemetryState.value
+    Text(
+        text = "${telemetry.gpu} • ${String.format(Locale.US, "%.0f FPS", telemetry.fps)}",
+        style = MaterialTheme.typography.labelMedium,
+        color = ZeldaColors.HyruleEmerald,
+        maxLines = 1
+    )
 }

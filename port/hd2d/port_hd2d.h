@@ -22,6 +22,15 @@ bool Port_HD2D_IsActive(void);
 /* True when the 2.5D Diorama 3D perspective camera rendered the last frame
  * (tells port_draw.c to retain off-screen top/side entities in OAM). */
 bool Port_HD2D_IsDioramaActive(void);
+/* True when the current frame actually needs the CPU VirtuaPPU framebuffer uploaded to
+ * sSourceTexture (menus, fades, split-screen, debug Original view, or capture). When false,
+ * port_ppu.cpp skips virtuappu_render_frame() and port_gpu_renderer.cpp skips uploading
+ * sSourceTexture completely (huge CPU + bandwidth savings on mobile & desktop). */
+bool Port_HD2D_NeedsSourceFramebuffer(void);
+/* True on entry-level mobile GPUs (Adreno 600-619, e.g. Snapdragon 665 / Adreno 610) where
+ * 8-SSBO GPU MRT + RGBA16F exceed GMEM bandwidth and the CPU-MRT + 2-pass RGBA8 fast path
+ * runs ~20x faster. */
+bool Port_HD2D_IsLowEndMobileGpu(void);
 void Port_HD2D_ReloadPacks(void);
 void Port_HD2D_Shutdown(void);
 

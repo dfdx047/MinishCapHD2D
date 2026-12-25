@@ -23,8 +23,29 @@ import java.io.OutputStream
  * Safe across LauncherActivity (main process) and GameActivity (:game process) with POSIX flock
  * synchronization and automatic cross-process change observation.
  */
+private fun detectLowEndAdrenoGpu(): Boolean {
+    return try {
+        val model = File("/sys/class/kgsl/kgsl-3d0/gpu_model").takeIf { it.canRead() }?.readText()?.trim().orEmpty()
+        val idx = model.indexOf("Adreno", ignoreCase = true)
+        if (idx >= 0) {
+            val digits = model.substring(idx + 6).takeWhile { it.isDigit() }.toIntOrNull()
+            if (digits != null && digits in 400..619) return true
+        }
+        val soc = android.os.Build.HARDWARE.lowercase()
+        soc.contains("trinket") || soc.contains("bengal") || soc.contains("sm6125")
+    } catch (_: Throwable) {
+        false
+    }
+}
+
 private object Hd2dSettingsJsonSerializer : Serializer<Hd2dSettings> {
-    override val defaultValue: Hd2dSettings = Hd2dSettings()
+    override val defaultValue: Hd2dSettings by lazy {
+        if (detectLowEndAdrenoGpu()) {
+            Hd2dSettings(qualityPreset = Hd2dSettings.PRESET_LIGHT)
+        } else {
+            Hd2dSettings()
+        }
+    }
 
     override suspend fun readFrom(input: InputStream): Hd2dSettings {
         return try {

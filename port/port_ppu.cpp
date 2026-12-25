@@ -1443,6 +1443,24 @@ extern "C" void Port_PPU_PresentFrame(void) {
     virtuappu_mode1_bg2x_hdma_strobe = port_hdma_dest_overlaps(gIoMem + 0x28, gIoMem + 0x2C) != 0;
     virtuappu_mode1_bg2y_hdma_strobe = port_hdma_dest_overlaps(gIoMem + 0x2C, gIoMem + 0x30) != 0;
 
+#ifdef TMC_GPU_RENDERER
+    /* Fast skip of redundant CPU VirtuaPPU rasterization + post-process + sSourceTexture
+     * upload when the HD-2D GPU pipeline renders directly from VRAM/OAM (no split-screen,
+     * no menu fast-blit, no Original debug view, no presentation capture). */
+    {
+        extern bool Port_HD2D_IsEnabled(void);
+        extern bool Port_HD2D_NeedsSourceFramebuffer(void);
+        extern int Port_Shm_IsActive(void);
+        if (sBackend == RenderBackend::Gpu && Port_HD2D_IsEnabled() && !Port_HD2D_NeedsSourceFramebuffer() &&
+            !Port_PPU_PresentationCapturePath() && !Port_Shm_IsActive() && !Port_Profile_Enabled()) {
+            Port_ImGui_Render();
+            const int visW = virtuappu_mode1_frame_width();
+            Port_GPU_PresentFrame(nullptr, visW > 0 ? visW : MODE1_GBA_WIDTH, MODE1_GBA_HEIGHT, 0);
+            return;
+        }
+    }
+#endif
+
     {
         bool gpu_ok = false;
 #ifdef TMC_GPU_RENDERER
