@@ -2,6 +2,43 @@
 
 > 🌐 **Languages:** **🇺🇸 English** | [🇧🇷 Português (Brasil)](CHANGELOG.pt-BR.md) | [🇪🇸 Español](CHANGELOG.es.md)
 
+## v1.1.0 — Living World, Embedded PT-BR, Manual Graphics Studio & Mali-G615/Adreno 610 Overhaul (2026-12-25)
+
+Major multiplatform release for **Android (`arm64-v8a`, Android 10–17 / API 29–37)**, **Linux (`x86_64`)**, and **Windows (`x86_64`)**, validated on real hardware across **POCO X6 Pro (Arm Mali-G615)**, **Xiaomi Mi A3 (Snapdragon 665 / Adreno 610 / Android 17)**, and **AYN Odin 3 (Snapdragon 8 Elite / Adreno 830 / 120 Hz)**.
+
+### Major New Features
+- **Complete Embedded PT-BR Translation + Pixel-Art HUD (`assets/lang/pt_br/`):**
+  - 100% of all 80 text tables embedded natively (`texts_ptbr.bin`: 3,699 slots, 2,909 non-empty, 0 control-code errors, 0 invalid glyphs, full Portuguese accents) + 15 custom 4bpp pixel-art HUD action sprites (`hud_actions_ptbr.bin`: `Rolar`, `Falar`, `Abrir`, `Ler`, `Erguer`, `OPÇÕES`, etc.), verified by `tools/validate_ptbr_translation.py`.
+  - Dedicated **Game Language** selector right on the Android Launcher Main Tab and in the PC F8 menu (`Original USA` ↔ `Português (Brasil)`), preserving priority for external `.bps` / `.ips` / `.ups` patches.
+- **Full Manual Graphics Studio & Auto-Custom Profile:**
+  - Every HD-2D knob exposed individually in both the Android Launcher and the Live Side Overlay (`Light`, `Balanced`, `Maximum`, auto-`Custom`), with per-section and global reset buttons, synchronized via `MultiProcessDataStore`.
+  - Added manual **Internal Scale (`Auto / 1×–4×`)**, toggles for **Shadows**, **Contact AO**, **Dynamic Lighting**, **Selective Bloom**, and **Interior Remaster**, **Shadow Quality (`512 / 1024 / 2048`)**, **Character Normal Map**, **Water Intensity**, **Vignette**, **HD Particle Limit (`Off / 32 / 64 / 96 / 128 / 160 / Auto`)**, and **Interior Darkness / Interior Light Strength** sliders.
+- **Physical Interior Remaster + Full Day/Night Cycle Inside Rooms:**
+  - Intimate dimmed interior baseline where real physical light sources (Smith's House forge at the brick furnace mouth with embers, hearths, ovens, lamps, sunlit/moonlit windows and doorways) cast directional shadows and 8-tap Contact AO — responding continuously to all 6 phases of the Day/Night cycle.
+  - Hardened shop/bakery anti-blowout lighting calibration (strict ember-only fire detection + interior highlight rolloff at `0.86`) so bright shops like Hyrule Bakery never clip.
+- **Living World — Intermittent Gusting Wind & 24-Minute 6-Phase Day/Night Cycle:**
+  - Natural outdoor wind gusts swaying tree canopies, tall grass, and subtle wind streaks (`Subtle / Normal / Strong`).
+  - Smooth 6-phase Day/Night spline (Dawn, Morning, Noon, Golden Hour, Dusk, Silver-Blue Moonlight Night with fireflies) with `12 / 24 / 48 min`, `System Clock`, and `Fixed Hour` presets.
+- **Organic World-Space Dappled Sunlight (*Pokémon-Style*):**
+  - Eliminated artificial diagonal straight sunbeam stripes across the screen, replacing them with soft rotated 2-octave world-space sunlit clearings (broad cloud-gap pools in Overworld, finer leaf-filtered pools in Minish Woods, disabled indoors/dungeons).
+- **Native Expanded Portrait 1:1 Mode & Stretch-Free Ultrawide (20:9 / 21:9):**
+  - True 1:1 vertical viewport expansion with dedicated ergonomic portrait touch bar, bottom-drawer Live Overlay, live Landscape ↔ Portrait rotation without restarting, and explicit `3:2` / `16:9` / `Ultrawide` / `Stretch` modes.
+
+### Critical Stability & Performance Fixes (Arm Mali-G615, Adreno 610 & Android 10–17)
+- **Zero Freezes on Live Side Overlay Switches (10/10 Stress-Tested on Mali-G615):**
+  - Moved `Port_Android_ApplyPendingCommands()` strictly to the start of `Port_PPU_PresentFrame()` (outside any open `SDL_GPUCommandBuffer` / swapchain image), added `Port_HD2D_PrepareTargetsBeforeCmd()` / `Hd2d_Diorama_PrepareTargetsBeforeCmd()` with `SDL_WaitForGPUIdle()` before releasing/recreating textures, and guarded `Port_GPU_SetVSync()` against redundant swapchain recreations.
+- **Live Aspect Ratio Switching & Widescreen Right-Edge Seam Fix:**
+  - Updated `virtuappu_mode1_set_frame_geometry()` before the HD-2D fast-skip so `3:2`, `16:9`, `Ultrawide`, and `Stretch` switch instantaneously live without freezing; kept `Port_Widescreen_UpdateShadows()` strictly VBlank-locked to eliminate right-edge horizontal jumps at >60 FPS.
+- **Arm Mali-G615 Continuous Movement Optimization (POCO X6 Pro `2712×1220`):**
+  - Throttled Compose telemetry updates to 2 Hz (only when visible/changed), isolated `LiquidGlassDpad` drawing strictly to `Canvas` scope with 240 Hz `ACTION_MOVE` / JNI deduplication, switched bloom pyramids to compact 32-bit `R11G11B10_UFLOAT`, tuned ultra-high-res `Balanced` `sceneScale` to `0.50×` (`1356×610`), and streamlined outdoor shadow raymarch taps.
+  - Real 32s continuous D-Pad walking benchmark improved from **33.17 FPS (139.19 ms worst stutter)** to **91.54 FPS (85.58 FPS min, 0 crashes)**!
+- **Adreno 610 Extreme Fast Path & Artifact Immunity (Xiaomi Mi A3 / Android 17):**
+  - CPU-MRT + 2-pass `RGBA8` zero-spill mobile shader (`hd2d_mirage_mobile.frag`) locked across all presets on entry-level Adreno 600–619 GPUs — boosting Mi A3 from **1.9 FPS → locked 60.0 FPS (16.6 ms)** with zero floor artifacts.
+- **Android 10 to Android 17 Native Support:**
+  - Updated Android build configuration to **`minSdk = 29` (Android 10)**, **`compileSdk = 37` (Android 17)**, **`targetSdk = 37` (Android 17)**, with 16 KB ELF page alignment (`Align 0x4000`) and APK Signature Scheme v2 verified.
+
+---
+
 ## v1.0.0 — Minish Cap HD-2D Remaster (*Diorama Mirage*) (2026-12-21)
 
 First public release of **The Legend of Zelda: The Minish Cap — HD-2D Remaster (*Diorama Mirage*)** for **Windows (`x86_64`)**, **Linux (`x86_64`)**, and **Android (`arm64-v8a` + ARM NEON + Vulkan 1.1)**.

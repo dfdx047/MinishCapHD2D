@@ -11,7 +11,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Version-v1.1.0-2ecc71?style=for-the-badge" alt="Version v1.1.0">
   <img src="https://img.shields.io/github/downloads/dfdx047/MinishCapHD2D/total?style=for-the-badge&color=27ae60" alt="Total Downloads">
-  <img src="https://img.shields.io/badge/Android-9%20--%2017%20(arm64)-3ddc84?style=for-the-badge" alt="Android 9-17">
+  <img src="https://img.shields.io/badge/Android-10%20--%2017%20(API%2029--37)-3ddc84?style=for-the-badge" alt="Android 10-17">
   <img src="https://img.shields.io/badge/Graphics-Vulkan%201.1%20HD--2D-f1c40f?style=for-the-badge" alt="Vulkan 1.1 HD-2D">
   <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20Android-3498db?style=for-the-badge" alt="Windows, Linux & Android">
   <img src="https://img.shields.io/badge/Performance-Up%20to%20120%2F144%2B%20FPS-9b59b6?style=for-the-badge" alt="120/144+ FPS">
@@ -29,7 +29,9 @@ It preserves every crisp pixel and faithful color of the 2004 Game Boy Advance c
 
 > **Official Announcement Trailer (1080p60):** Available on [YouTube (@DFDX47)](https://www.youtube.com/@DFDX47) and attached to the [GitHub Release v1.0.0](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0).
 >
-> **Important Legal Notice:** This repository and its releases contain **ZERO copyrighted ROMs, BIOS, or translation files**. You must supply your own legally dumped **USA (`BZME`)** ROM of *The Legend of Zelda: The Minish Cap* (`SHA-1: b4bd50e4131b027c334547b4524e2dbbd4227130`). See [DISCLAIMER.md](DISCLAIMER.md).
+> **Full Release Notes:** Read the trilingual changelog in [CHANGELOG.md](CHANGELOG.md) | [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md) | [CHANGELOG.es.md](CHANGELOG.es.md).
+>
+> **Important Legal Notice:** This repository and its releases contain **ZERO copyrighted ROMs or BIOS files**. You must supply your own legally dumped **USA (`BZME`)** ROM of *The Legend of Zelda: The Minish Cap* (`SHA-1: b4bd50e4131b027c334547b4524e2dbbd4227130`). Built-in PT-BR text assets (`assets/lang/pt_br/`) are open-source community localization tables applied cleanly at runtime without bundling any Nintendo ROM. See [DISCLAIMER.md](DISCLAIMER.md).
 
 ---
 
@@ -49,6 +51,26 @@ It preserves every crisp pixel and faithful color of the 2004 Game Boy Advance c
 
 ---
 
+## What's New in v1.1.0 — Real Hardware Showcase
+
+| Organic Dappled Sunlight (Ultrawide 20:9 • 95 FPS Mali-G615) | Embedded PT-BR Translation & Pixel-Art HUD (Hyrule Town • 103 FPS) |
+| :---: | :---: |
+| ![Dappled Sunlight Ultrawide](docs/media/v110_dappled_sunlight_field.jpg) | ![Hyrule Town PT-BR](docs/media/v110_hyrule_town_ptbr.jpg) |
+
+| Physical Interior Remaster + Live Day/Night Inside Rooms | Live 2.5D Extruded Mode Switch (0 Freezes • 108 FPS) |
+| :---: | :---: |
+| ![Smith's Forge Night Interior](docs/media/v110_interior_forge_night.jpg) | ![2.5D Extruded Live Mode](docs/media/v110_mode_25d_extruded.jpg) |
+
+| Live Aspect Ratio & Custom Studio Overlay (105 FPS) | Xiaomi Mi A3 (Android 17 / Adreno 610 • Locked 60 FPS) |
+| :---: | :---: |
+| ![Live Side Overlay Aspect Ratio](docs/media/v110_side_overlay_live.jpg) | ![Xiaomi Mi A3 60 FPS](docs/media/v110_mia3_android17_60fps.jpg) |
+
+| Native Expanded Portrait 1:1 Mode | Main-Tab PT-BR Selector (Android 10–17 Launcher) |
+| :---: | :---: |
+| <img src="docs/media/v110_portrait_expanded.jpg" width="280" alt="Native Expanded Portrait"> | <img src="docs/media/v110_launcher_ptbr.jpg" width="280" alt="PT-BR Launcher Selector"> |
+
+---
+
 ## Android Launcher & Live In-Game Studio
 
 | Hyrule Emerald & Picori Gold Launcher | Live Side Overlay at 120 FPS (Vulkan 1.1) | Local USA ROM Validator & PT-BR Patcher |
@@ -61,7 +83,7 @@ It preserves every crisp pixel and faithful color of the 2004 Game Boy Advance c
 
 ### HD-2D *Diorama Mirage* Vulkan 1.1 Engine
 - **Pixel-Silhouette Organic Shadows:** True multi-layer outdoor shadows cast from `BG1` & `OBJ` silhouettes with deterministic 5-tap smoothing — zero blocky artifacts, zero grain, zero pop-in.
-- **Dynamic Atmosphere:** Moving cloud shadows, directional sunbeams, low ground mist, and floating `✦` firefly/ember particles tuned per biome (Hyrule Field, Hyrule Town, Minish Woods, Lake Hylia, Deepwood Shrine, Cave of Flames).
+- **Dynamic Atmosphere & Organic Dappled Sunlight:** Moving cloud shadows, world-space Pokémon-style dappled sunlight clearings (zero straight artificial lines; automatically off indoors/dungeons), low ground mist, and floating `✦` firefly/ember particles tuned per biome.
 - **HDR Water & Magma Shaders:** Specular reflections, shoreline foam, and incandescent lava bloom in RGBA16F HDR (with automatic `R11G11B10F` / `RGBA8` fallback for all mobile GPUs).
 - **Physical Interior Remaster + Full Day/Night Inside Rooms:** Atmospheric dimmed interiors where real physical sources (Smith's House forge + sparks, hearths, ovens, lamps, sunlit/moonlit windows & doorways) illuminate rooms with directional shadows and 8-tap Contact AO — fully synchronized with the live 6-phase Day/Night cycle.
 - **Living World (Gusting Wind & 24-Min Day/Night Cycle):** Intermittent outdoor wind gusts swaying foliage canopies, tall grass, and ground wind streaks, plus a continuous 6-phase Day/Night spline (Dawn, Morning, Noon, Golden Hour, Dusk, Silver-Blue Moonlight Night with fireflies) with quick time presets.

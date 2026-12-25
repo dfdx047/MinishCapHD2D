@@ -11,7 +11,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Versi%C3%B3n-v1.1.0-2ecc71?style=for-the-badge" alt="Versión v1.1.0">
   <img src="https://img.shields.io/github/downloads/dfdx047/MinishCapHD2D/total?style=for-the-badge&color=27ae60" alt="Total Downloads">
-  <img src="https://img.shields.io/badge/Android-9%20--%2017%20(arm64)-3ddc84?style=for-the-badge" alt="Android 9-17">
+  <img src="https://img.shields.io/badge/Android-10%20--%2017%20(API%2029--37)-3ddc84?style=for-the-badge" alt="Android 10-17">
   <img src="https://img.shields.io/badge/Gr%C3%A1ficos-Vulkan%201.1%20HD--2D-f1c40f?style=for-the-badge" alt="Vulkan 1.1 HD-2D">
   <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Linux%20%7C%20Android-3498db?style=for-the-badge" alt="Windows, Linux & Android">
   <img src="https://img.shields.io/badge/Rendimiento-Hasta%20120%2F144%2B%20FPS-9b59b6?style=for-the-badge" alt="Hasta 120/144+ FPS">
@@ -29,7 +29,9 @@ Conserva el pixel art nítido y la paleta fiel del clásico de Game Boy Advance 
 
 > **Tráiler Oficial de Anuncio (1080p60):** Disponible en [YouTube (@DFDX47)](https://www.youtube.com/@DFDX47) y adjunto en [GitHub Release v1.0.0](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0).
 >
-> **Aviso Legal Importante:** Este repositorio y sus lanzamientos contienen **CERO ROMs, BIOS ni parches de traducción con derechos de autor**. Debes aportar tu propia ROM **USA (`BZME`)** extraída legalmente de *The Legend of Zelda: The Minish Cap* (`SHA-1: b4bd50e4131b027c334547b4524e2dbbd4227130`). Consulta [DISCLAIMER.md](DISCLAIMER.md).
+> **Notas Completas de Versión:** Consulta el changelog trilingüe en [CHANGELOG.es.md](CHANGELOG.es.md) | [CHANGELOG.md](CHANGELOG.md) | [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md).
+>
+> **Aviso Legal Importante:** Este repositorio y sus lanzamientos contienen **CERO ROMs ni BIOS con derechos de autor**. Debes aportar tu propia ROM **USA (`BZME`)** extraída legalmente de *The Legend of Zelda: The Minish Cap* (`SHA-1: b4bd50e4131b027c334547b4524e2dbbd4227130`). Los archivos de localización PT-BR integrados (`assets/lang/pt_br/`) se aplican en tiempo de ejecución sin incluir ninguna ROM de Nintendo. Consulta [DISCLAIMER.md](DISCLAIMER.md).
 
 ---
 
@@ -49,6 +51,26 @@ Conserva el pixel art nítido y la paleta fiel del clásico de Game Boy Advance 
 
 ---
 
+## Novedades de v1.1.0 — Galería en Hardware Real
+
+| Claros Orgánicos de Sol (Ultrawide 20:9 • 95 FPS Mali-G615) | Traducción PT-BR Integrada + HUD Pixel Art (Ciudad de Hyrule • 103 FPS) |
+| :---: | :---: |
+| ![Claros Orgánicos Ultrawide](docs/media/v110_dappled_sunlight_field.jpg) | ![Ciudad de Hyrule PT-BR](docs/media/v110_hyrule_town_ptbr.jpg) |
+
+| Remaster Físico de Interiores + Día/Noche Interno (Fragua de Noche) | Cambio en Vivo a 2.5D Extruido (0 Congelaciones • 108 FPS) |
+| :---: | :---: |
+| ![Fragua de Smith de Noche](docs/media/v110_interior_forge_night.jpg) | ![Modo 2.5D Extruido en Vivo](docs/media/v110_mode_25d_extruded.jpg) |
+
+| Cambio de Proporción de Pantalla y Estudio en Vivo (105 FPS) | Xiaomi Mi A3 (Android 17 / Adreno 610 • 60 FPS Fijos) |
+| :---: | :---: |
+| ![Overlay Lateral Proporción en Vivo](docs/media/v110_side_overlay_live.jpg) | ![Xiaomi Mi A3 60 FPS](docs/media/v110_mia3_android17_60fps.jpg) |
+
+| Modo Retrato Nativo Expandido 1:1 | Selector de Idioma en Pestaña Principal (Android 10–17) |
+| :---: | :---: |
+| <img src="docs/media/v110_portrait_expanded.jpg" width="280" alt="Modo Retrato Expandido"> | <img src="docs/media/v110_launcher_ptbr.jpg" width="280" alt="Launcher PT-BR"> |
+
+---
+
 ## Launcher Android y Estudio HD-2D en Vivo
 
 | Launcher *Hyrule Emerald & Picori Gold* | Overlay Lateral en Vivo a 120 FPS (Vulkan 1.1) | Validador Local de ROM USA y Parcheador Externo |
@@ -61,7 +83,7 @@ Conserva el pixel art nítido y la paleta fiel del clásico de Game Boy Advance 
 
 ### Motor HD-2D *Diorama Mirage* (Vulkan 1.1)
 - **Sombras Orgánicas por Silueta Real:** Sombras exteriores multicapa proyectadas desde las siluetas reales de `BG1` y `OBJ` con suavizado determinista de 5 muestras — sin bloques 16×16, sin ruido y sin cortes en los bordes.
-- **Atmósfera Dinámica por Bioma:** Sombras de nubes en movimiento, rayos solares direccionales, niebla baja y partículas `✦` ajustadas por zona (Hyrule Field, Hyrule Town, Minish Woods, Lake Hylia, Deepwood Shrine, Cave of Flames).
+- **Atmósfera Dinámica y Claros Orgánicos de Sol (*Dappled Sunlight*):** Sombras de nubes en movimiento, claros irregulares de sol en *world-space* estilo Pokémon (cero líneas rectas artificiales; desactivado en interiores/mazmorras), niebla baja y partículas `✦` ajustadas por bioma.
 - **Shaders de Agua y Magma en HDR:** Reflejos especulares, espuma costera y bloom de lava en RGBA16F (con respaldo automático `R11G11B10F` / `RGBA8` para todas las GPUs móviles).
 - **Remaster Físico de Interiores + Día/Noche Interno:** Interiores más íntimos donde fuentes reales (fragua de Smith con chispas, chimeneas, hornos, lámparas y ventanas/puertas solares o bajo luz de luna) iluminan la sala con sombras direccionales y Contact AO en sincronía con el ciclo Día/Noche.
 - **Mundo Vivo (Viento en Ráfagas y Ciclo Día/Noche de 24 min):** Ráfagas intermitentes que mecen copas de árboles y hierba alta + ciclo continuo de 6 fases con atajos rápidos.
