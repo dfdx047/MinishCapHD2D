@@ -44,13 +44,12 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.LocalCafe
+import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SdStorage
-import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
@@ -86,6 +85,7 @@ import dev.picori.tmc.data.AuthorLinks
 import dev.picori.tmc.data.Hd2dSettings
 import dev.picori.tmc.rom.RomStatus
 import dev.picori.tmc.ui.components.AnimatedHyrulePlayButton
+import dev.picori.tmc.ui.components.CommunityHomeCard
 import dev.picori.tmc.ui.components.Hd2dGraphicsControlsList
 import dev.picori.tmc.ui.components.MinishHeroBanner
 import dev.picori.tmc.ui.components.TouchAndGamepadControlsList
@@ -95,6 +95,7 @@ import dev.picori.tmc.ui.components.ZeldaSectionCard
 import dev.picori.tmc.ui.ingame.LiquidGlassControlsPreview
 import dev.picori.tmc.ui.theme.ZeldaColors
 import dev.picori.tmc.ui.theme.safeAlpha
+import dev.picori.tmc.update.ReleaseUpdateInfo
 
 @Composable
 fun LauncherScreen(
@@ -103,6 +104,8 @@ fun LauncherScreen(
     selectedTab: Int,
     onSelectTab: (Int) -> Unit,
     busyMessage: String?,
+    availableUpdate: ReleaseUpdateInfo?,
+    checkingUpdates: Boolean,
     snackbarHostState: SnackbarHostState,
     onPlayClick: () -> Unit,
     onImportRomClick: () -> Unit,
@@ -112,7 +115,9 @@ fun LauncherScreen(
     onImportSramClick: () -> Unit,
     onUpdateSettings: (Hd2dSettings) -> Unit,
     onResetVisualDefaults: () -> Unit,
-    onLanguageSelected: (String) -> Unit
+    onLanguageSelected: (String) -> Unit,
+    onCheckUpdatesClick: () -> Unit,
+    onOpenUpdateDialog: () -> Unit
 ) {
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
@@ -219,12 +224,14 @@ fun LauncherScreen(
                                 settings = settings,
                                 romStatus = romStatus,
                                 compactHero = isLandscape,
+                                availableUpdate = availableUpdate,
                                 onPlayClick = onPlayClick,
                                 onImportRomClick = onImportRomClick,
                                 onOpenRomTab = { onSelectTab(3) },
                                 onSelectGameLanguage = { lang ->
                                     onUpdateSettings(settings.copy(gameLanguage = lang))
-                                }
+                                },
+                                onOpenUpdateDialog = onOpenUpdateDialog
                             )
                             1 -> Hd2dGraphicsControlsList(
                                 settings = settings,
@@ -249,7 +256,16 @@ fun LauncherScreen(
                                 onImportSramClick = onImportSramClick,
                                 onLanguageSelected = onLanguageSelected
                             )
-                            4 -> AboutTabContent()
+                            4 -> AboutTabContent(
+                                settings = settings,
+                                checkingUpdates = checkingUpdates,
+                                availableUpdate = availableUpdate,
+                                onToggleAutoCheck = { enabled ->
+                                    onUpdateSettings(settings.copy(autoCheckUpdates = enabled))
+                                },
+                                onCheckUpdatesClick = onCheckUpdatesClick,
+                                onOpenUpdateDialog = onOpenUpdateDialog
+                            )
                         }
                         Spacer(modifier = Modifier.height(16.dp))
                     }
@@ -292,12 +308,55 @@ private fun PlayTabContent(
     settings: Hd2dSettings,
     romStatus: RomStatus,
     compactHero: Boolean,
+    availableUpdate: ReleaseUpdateInfo?,
     onPlayClick: () -> Unit,
     onImportRomClick: () -> Unit,
     onOpenRomTab: () -> Unit,
-    onSelectGameLanguage: (String) -> Unit
+    onSelectGameLanguage: (String) -> Unit,
+    onOpenUpdateDialog: () -> Unit
 ) {
+    val context = LocalContext.current
+    fun openExternal(url: String) {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+    }
+
     MinishHeroBanner(compact = compactHero)
+
+    if (availableUpdate != null) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onOpenUpdateDialog),
+            shape = RoundedCornerShape(14.dp),
+            color = ZeldaColors.HyruleEmerald.safeAlpha(0.16f),
+            border = BorderStroke(1.2.dp, ZeldaColors.HyruleEmerald.safeAlpha(0.65f))
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.NewReleases,
+                    contentDescription = null,
+                    tint = ZeldaColors.PicoriGoldBright
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.update_banner_title, availableUpdate.tagName),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = ZeldaColors.HyruleEmerald
+                    )
+                    Text(
+                        text = stringResource(R.string.update_banner_subtitle),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ZeldaColors.TextSecondary
+                    )
+                }
+            }
+        }
+    }
 
     if (!romStatus.hasValidUsaRom) {
         Surface(
@@ -493,6 +552,12 @@ private fun PlayTabContent(
             Text(stringResource(R.string.patch_section_title))
         }
     }
+
+    // Official Community footer card (GitHub, Discord, Ko-fi, YouTube)
+    CommunityHomeCard(
+        isLandscape = compactHero,
+        onOpenUrl = { url -> openExternal(url) }
+    )
 }
 
 @Composable
@@ -510,7 +575,14 @@ private fun ControlsTabContent(
 }
 
 @Composable
-private fun AboutTabContent() {
+private fun AboutTabContent(
+    settings: Hd2dSettings,
+    checkingUpdates: Boolean,
+    availableUpdate: ReleaseUpdateInfo?,
+    onToggleAutoCheck: (Boolean) -> Unit,
+    onCheckUpdatesClick: () -> Unit,
+    onOpenUpdateDialog: () -> Unit
+) {
     val context = LocalContext.current
 
     fun openExternal(url: String) {
@@ -563,46 +635,61 @@ private fun AboutTabContent() {
         }
     }
 
-    // Community & Support Links Section
+    // In-App Auto-Updater Section
     ZeldaSectionCard(
-        title = stringResource(R.string.about_links_title),
+        title = stringResource(R.string.update_section_title),
         initiallyExpanded = true
     ) {
-        AboutLinkRow(
-            icon = Icons.Rounded.Code,
-            accent = Color(0xFFE6EDF3),
-            title = stringResource(R.string.about_github_title),
-            subtitle = AuthorLinks.GITHUB_HANDLE,
-            onClick = { openExternal(AuthorLinks.GITHUB_URL) }
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.update_auto_check_label),
+            subtitle = stringResource(R.string.update_auto_check_sub),
+            checked = settings.autoCheckUpdates,
+            onCheckedChange = onToggleAutoCheck
         )
-        AboutLinkRow(
-            icon = Icons.Rounded.Forum,
-            accent = Color(0xFF7289FF),
-            title = stringResource(R.string.about_discord_title),
-            subtitle = AuthorLinks.DISCORD_HANDLE,
-            onClick = { openExternal(AuthorLinks.DISCORD_URL) }
-        )
-        AboutLinkRow(
-            icon = Icons.AutoMirrored.Rounded.Send,
-            accent = Color(0xFF34B7F1),
-            title = stringResource(R.string.about_telegram_title),
-            subtitle = AuthorLinks.TELEGRAM_HANDLE,
-            onClick = { openExternal(AuthorLinks.TELEGRAM_URL) }
-        )
-        AboutLinkRow(
-            icon = Icons.Rounded.LocalCafe,
-            accent = Color(0xFFFF6B6B),
-            title = stringResource(R.string.about_kofi_title),
-            subtitle = AuthorLinks.KOFI_HANDLE,
-            onClick = { openExternal(AuthorLinks.KOFI_URL) }
-        )
-        AboutLinkRow(
-            icon = Icons.Rounded.SmartDisplay,
-            accent = Color(0xFFFF4E45),
-            title = stringResource(R.string.about_youtube_title),
-            subtitle = AuthorLinks.YOUTUBE_HANDLE,
-            onClick = { openExternal(AuthorLinks.YOUTUBE_URL) }
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Button(
+                onClick = onCheckUpdatesClick,
+                enabled = !checkingUpdates,
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ZeldaColors.HyruleEmerald,
+                    contentColor = ZeldaColors.ForestDeep
+                )
+            ) {
+                if (checkingUpdates) {
+                    CircularProgressIndicator(
+                        color = ZeldaColors.ForestDeep,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                } else {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null)
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(
+                        if (checkingUpdates) R.string.update_checking else R.string.update_check_now
+                    )
+                )
+            }
+            if (availableUpdate != null) {
+                OutlinedButton(
+                    onClick = onOpenUpdateDialog,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, ZeldaColors.PicoriGold.safeAlpha(0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ZeldaColors.PicoriGoldBright)
+                ) {
+                    Text(availableUpdate.tagName)
+                }
+            }
+        }
     }
 
     // Open-Source Credits

@@ -110,6 +110,17 @@ std::optional<std::filesystem::path> GetExecutableDirectory() {
 }
 
 std::filesystem::path PreferredAssetRoot() {
+    const char* explicitDataDir = std::getenv("TMC_DATA_DIR");
+    if (explicitDataDir != nullptr && explicitDataDir[0] != '\0') {
+        return std::filesystem::path(explicitDataDir);
+    }
+    if (std::getenv("APPIMAGE") != nullptr) {
+        std::error_code appEc;
+        const auto appCwd = std::filesystem::current_path(appEc);
+        if (!appEc) {
+            return appCwd;
+        }
+    }
 #ifdef __ANDROID__
     const char* androidRuntimeDir = std::getenv("TMC_ANDROID_RUNTIME_DIR");
     if (androidRuntimeDir != nullptr && androidRuntimeDir[0] != '\0') {

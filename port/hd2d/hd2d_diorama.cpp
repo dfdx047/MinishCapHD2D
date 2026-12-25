@@ -860,7 +860,13 @@ void BuildDioramaMap(float heightScale, float zScale, float pitchRad, bool mirag
             const int c = VisPixel(x, y, i & 15, i >> 4);
             if (c >= 0 && !Dark555(c) && ++counts[c] > bestN) { bestN = counts[c]; best = c; }
         }
-        return best >= 0 && ((best >> 5) & 31) > (best & 31);
+        if (best < 0) return false;
+        const int r = best & 31, g = (best >> 5) & 31, b = (best >> 10) & 31;
+        if (g > r) return true;
+        /* Minish Village giant purple/magenta blossoms atop clover canopies belong to
+         * the exact same foliage canopy height (prevents slicing flowers in half in 2.5D!). */
+        if (gRoomControls.area == AREA_MINISH_VILLAGE && r > g && b > g) return true;
+        return false;
     };
     auto DarkTile = [&](int x, int y) -> bool {
         int dark = 0;
@@ -2102,9 +2108,14 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
 
     /* Compute sun direction early so Mirage OBJ shadow proxies can face the sun
      * horizontally and cast 100% full-width character shadows at ANY sun azimuth!
-     * When Day/Night Cycle is active outdoors, azimuth & elevation track the live sun/moon arc. */
-    const float effAzDeg = world->day_night_active ? world->day_sun_azimuth_deg : cfg->diorama_sun_azimuth;
-    const float effElDeg = world->day_night_active ? world->day_sun_elevation_deg : cfg->diorama_sun_elevation;
+     * When Day/Night Cycle is active outdoors, user Sun Azimuth / Elevation sliders
+     * apply live offsets on top of the Day/Night sun arc so sliders ALWAYS respond! */
+    const float azUserDelta = cfg->diorama_sun_azimuth - 33.0f;
+    const float elUserDelta = cfg->diorama_sun_elevation - 42.0f;
+    const float effAzDeg = world->day_night_active ? (world->day_sun_azimuth_deg + azUserDelta) : cfg->diorama_sun_azimuth;
+    const float effElDeg = world->day_night_active
+                               ? std::clamp(world->day_sun_elevation_deg + elUserDelta, 18.0f, 75.0f)
+                               : cfg->diorama_sun_elevation;
     const float azRad = effAzDeg * kPi / 180.0f;
     const float elRad = effElDeg * kPi / 180.0f;
     const float sunDir[3] = {
@@ -2424,8 +2435,17 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     const float sceneAspect = rawSceneAspect;
 #endif
     const float aspectGuard = std::max(1.0f, sceneAspect / std::max(0.1f, quadAspect));
-    const float mirageGuard = mirageMode ? (topWidthRatio * aspectGuard * 1.005f) : 1.0f;
-    const float camDist = (effHalfH / (std::max(0.5f, cfg->diorama_zoom) * mirageGuard)) / std::tan(fovRad * 0.5f);
+    /* Camera Zoom / Height (diorama_zoom: 0.75..1.45):
+     * - 2.5D Classic (!mirageMode): full 3D room mesh exists, so 0.75..1.45 freely raises/lowers camera!
+     * - Diorama Mirage (mirageMode): default 1.0 fits WorldColor with 0 black corners; >1.0 zooms in
+     *   closely; <1.0 relaxes tilted overscan guard cleanly without revealing black borders! */
+    const float rawZoom = std::clamp(cfg->diorama_zoom, 0.70f, 1.55f);
+    const float mirageGuard = mirageMode
+                                  ? std::max(1.0f, topWidthRatio * aspectGuard *
+                                                       (rawZoom < 1.0f ? (0.88f + 0.125f * rawZoom) : 1.005f))
+                                  : 1.0f;
+    const float effZoom = mirageMode ? std::max(1.0f, rawZoom) : rawZoom;
+    const float camDist = (effHalfH / (effZoom * mirageGuard)) / std::tan(fovRad * 0.5f);
     const float eye[3] = { target3[0], camDist * std::sin(pitchRad), target3[2] + camDist * std::cos(pitchRad) };
     const float upYAxis[3] = { 0.0f, 1.0f, 0.0f };
 
@@ -2520,7 +2540,18 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         mu.sunDirAndShadow[2] = sunDir[2];
         mu.sunDirAndShadow[3] = cfg->diorama_shadow_strength * biomeShadowMul;
 
-        if (isOutdoor && !world->is_twilight_area) {
+        if (!cfg->lighting_enabled) {
+            /* Dynamic Lighting explicitly disabled: clean flat neutral ambient (respects ambientIntensity). */
+            mu.sunColorAndSoft[0] = 0.0f;
+            mu.sunColorAndSoft[1] = 0.0f;
+            mu.sunColorAndSoft[2] = 0.0f;
+            mu.ambientAndBiome[0] = 0.92f * ambMul;
+            mu.ambientAndBiome[1] = 0.92f * ambMul;
+            mu.ambientAndBiome[2] = 0.92f * ambMul;
+            mu.shadowTintAndAO[0] = 0.55f;
+            mu.shadowTintAndAO[1] = 0.58f;
+            mu.shadowTintAndAO[2] = 0.66f;
+        } else if (isOutdoor && !world->is_twilight_area) {
             if (world->day_night_active) {
                 /* Continuous 6-phase Day/Night Cycle (Dawn -> Morning -> Noon -> Golden Hour -> Dusk -> Moonlight) */
                 const float forestTint = (world->biome == HD2D_BIOME_FOREST) ? 0.94f : 1.0f;
@@ -2667,8 +2698,8 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         mu.cloudAndRays[0] = atmOn ? (cfg->cloud_shadow_strength * presetAtmMul * (1.0f - world->night_factor * 0.45f)) : 0.0f;
         mu.cloudAndRays[1] = cfg->cloud_scale;
         mu.cloudAndRays[2] = world->time_sec * cfg->cloud_drift_speed;
-        /* Organic dappled sunlight: strictly open-sky outdoors only (0.0 in interiors/dungeons/caves!). */
-        mu.cloudAndRays[3] = atmOn ? (cfg->sun_rays_overworld * presetAtmMul * dayRayFactor) : 0.0f;
+        /* Organic dappled sunlight: strictly open-sky outdoors only (0.0 when lighting disabled or indoors). */
+        mu.cloudAndRays[3] = (atmOn && cfg->lighting_enabled) ? (cfg->sun_rays_overworld * presetAtmMul * dayRayFactor) : 0.0f;
         mu.worldOrigin[0] = (float)gRoomControls.origin_x;
         mu.worldOrigin[1] = (float)gRoomControls.origin_y;
         mu.worldOrigin[2] = world->player_valid ? (float)(gPlayerEntity.base.x.HALF.HI - gRoomControls.origin_x)
@@ -2725,7 +2756,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
                 mu.fogColorAndDensity[3] = 0.03f * fogScale;
             }
         }
-        mu.reliefAndWind[0] = cfg->surface_renewal_enabled ? cfg->normal_strength_bg : 0.0f;
+        mu.reliefAndWind[0] = (cfg->surface_renewal_enabled && cfg->lighting_enabled) ? cfg->normal_strength_bg : 0.0f;
         mu.reliefAndWind[1] = cfg->surface_renewal_enabled ? cfg->micro_texture_strength : 0.0f;
         mu.reliefAndWind[2] = world->wind_phase;
         mu.reliefAndWind[3] = world->wind_strength;
@@ -2810,16 +2841,38 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         /* Clean, bright sunlit miniature daylight in Overworld/Forest matching the
          * crisp, airy Pokemon 2.5D references (luminous paths, clean cool slate-blue shadows). */
         const float ambMul = cfg->ambient_intensity;
-        if (isOutdoor && !world->is_twilight_area) {
-            su.sunColorAndShadow[0] = 0.48f * ambMul;
-            su.sunColorAndShadow[1] = 0.46f * ambMul;
-            su.sunColorAndShadow[2] = 0.40f * ambMul;
-            su.ambientAndBiome[0] = world->ambient_rgb[0] * 0.94f * ambMul;
-            su.ambientAndBiome[1] = world->ambient_rgb[1] * 0.96f * ambMul;
-            su.ambientAndBiome[2] = world->ambient_rgb[2] * 0.99f * ambMul;
-            su.shadowTintAndAO[0] = 0.46f;
-            su.shadowTintAndAO[1] = 0.56f;
-            su.shadowTintAndAO[2] = 0.76f;
+        if (!cfg->lighting_enabled) {
+            su.sunColorAndShadow[0] = 0.0f;
+            su.sunColorAndShadow[1] = 0.0f;
+            su.sunColorAndShadow[2] = 0.0f;
+            su.ambientAndBiome[0] = 0.92f * ambMul;
+            su.ambientAndBiome[1] = 0.92f * ambMul;
+            su.ambientAndBiome[2] = 0.92f * ambMul;
+            su.shadowTintAndAO[0] = 0.55f;
+            su.shadowTintAndAO[1] = 0.58f;
+            su.shadowTintAndAO[2] = 0.66f;
+        } else if (isOutdoor && !world->is_twilight_area) {
+            if (world->day_night_active) {
+                su.sunColorAndShadow[0] = world->day_sun_rgb[0] * ambMul;
+                su.sunColorAndShadow[1] = world->day_sun_rgb[1] * ambMul;
+                su.sunColorAndShadow[2] = world->day_sun_rgb[2] * ambMul;
+                su.ambientAndBiome[0] = world->day_ambient_rgb[0] * ambMul;
+                su.ambientAndBiome[1] = world->day_ambient_rgb[1] * ambMul;
+                su.ambientAndBiome[2] = world->day_ambient_rgb[2] * ambMul;
+                su.shadowTintAndAO[0] = world->day_shadow_tint[0];
+                su.shadowTintAndAO[1] = world->day_shadow_tint[1];
+                su.shadowTintAndAO[2] = world->day_shadow_tint[2];
+            } else {
+                su.sunColorAndShadow[0] = 0.48f * ambMul;
+                su.sunColorAndShadow[1] = 0.46f * ambMul;
+                su.sunColorAndShadow[2] = 0.40f * ambMul;
+                su.ambientAndBiome[0] = world->ambient_rgb[0] * 0.94f * ambMul;
+                su.ambientAndBiome[1] = world->ambient_rgb[1] * 0.96f * ambMul;
+                su.ambientAndBiome[2] = world->ambient_rgb[2] * 0.99f * ambMul;
+                su.shadowTintAndAO[0] = 0.46f;
+                su.shadowTintAndAO[1] = 0.56f;
+                su.shadowTintAndAO[2] = 0.76f;
+            }
         } else {
             su.sunColorAndShadow[0] = world->sun_rgb[0] * 1.25f * ambMul;
             su.sunColorAndShadow[1] = world->sun_rgb[1] * 1.25f * ambMul;

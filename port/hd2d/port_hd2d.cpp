@@ -55,6 +55,7 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -2050,9 +2051,18 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
             ls.ambientAndInt[1] = sWorld.ambient_rgb[1];
             ls.ambientAndInt[2] = sWorld.ambient_rgb[2];
             ls.ambientAndInt[3] = cfg->ambient_intensity;
-            ls.sunDirAndDynInt[0] = sWorld.sun_dir[0];
-            ls.sunDirAndDynInt[1] = sWorld.sun_dir[1];
-            ls.sunDirAndDynInt[2] = sWorld.sun_dir[2];
+            const float flatAzRad =
+                (sWorld.day_night_active ? (sWorld.day_sun_azimuth_deg + (cfg->diorama_sun_azimuth - 33.0f))
+                                         : cfg->diorama_sun_azimuth) *
+                (3.14159265f / 180.0f);
+            const float flatElRad =
+                std::clamp(sWorld.day_night_active ? (sWorld.day_sun_elevation_deg + (cfg->diorama_sun_elevation - 42.0f))
+                                                   : cfg->diorama_sun_elevation,
+                           18.0f, 75.0f) *
+                (3.14159265f / 180.0f);
+            ls.sunDirAndDynInt[0] = std::cos(flatElRad) * std::cos(flatAzRad);
+            ls.sunDirAndDynInt[1] = std::cos(flatElRad) * std::sin(flatAzRad);
+            ls.sunDirAndDynInt[2] = std::sin(flatElRad);
             ls.sunDirAndDynInt[3] = cfg->dynamic_light_intensity;
             ls.sunRgbAndShadowStr[0] = sWorld.sun_rgb[0];
             ls.sunRgbAndShadowStr[1] = sWorld.sun_rgb[1];
@@ -2067,8 +2077,10 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
             ls.presetAndFlags[2] = (float)sWorld.biome;
             ls.presetAndFlags[3] = sWorld.effect_weight;
             ls.featureParams[0] = cfg->lighting_enabled ? 1.0f : 0.0f;
-            ls.featureParams[1] =
-                cfg->cast_sprite_shadows_enabled ? (sWorld.cast_shadow_opacity * cfg->cast_sprite_shadow_strength) : 0.0f;
+            ls.featureParams[1] = (cfg->cast_sprite_shadows_enabled && cfg->shadow_strength > 0.005f)
+                                      ? (sWorld.cast_shadow_opacity * cfg->cast_sprite_shadow_strength *
+                                         std::clamp(cfg->shadow_strength / 0.82f, 0.0f, 1.5f))
+                                      : 0.0f;
             ls.featureParams[2] = cfg->surface_renewal_enabled ? cfg->specular_strength : 0.0f;
             ls.featureParams[3] = cfg->surface_renewal_enabled ? 1.0f : 0.0f;
 

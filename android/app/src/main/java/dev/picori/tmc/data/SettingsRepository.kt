@@ -91,6 +91,7 @@ private object Hd2dSettingsJsonSerializer : Serializer<Hd2dSettings> {
             splitDivider = j.optFloat("splitDivider", d.splitDivider).coerceIn(0.05f, 0.95f),
             cameraPitchDeg = j.optFloat("cameraPitchDeg", d.cameraPitchDeg).coerceIn(38f, 78f),
             cameraFovDeg = j.optFloat("cameraFovDeg", d.cameraFovDeg).coerceIn(12f, 48f),
+            cameraZoom = j.optFloat("cameraZoom", d.cameraZoom).coerceIn(0.75f, 1.45f),
             tiltShiftEnabled = j.optBoolean("tiltShiftEnabled", d.tiltShiftEnabled),
             tiltShiftStrength = j.optFloat("tiltShiftStrength", d.tiltShiftStrength).coerceIn(0f, 2f),
             focusBandWidth = j.optFloat("focusBandWidth", d.focusBandWidth).coerceIn(0.14f, 0.44f),
@@ -159,7 +160,10 @@ private object Hd2dSettingsJsonSerializer : Serializer<Hd2dSettings> {
             hotkeyToggleHd2d = j.optInt("hotkeyToggleHd2d", d.hotkeyToggleHd2d),
             languageTag = j.optString("languageTag", d.languageTag),
             gameLanguage = j.optString("gameLanguage", d.gameLanguage),
-            useTranslatedRom = j.optBoolean("useTranslatedRom", d.useTranslatedRom)
+            useTranslatedRom = j.optBoolean("useTranslatedRom", d.useTranslatedRom),
+            autoCheckUpdates = j.optBoolean("autoCheckUpdates", d.autoCheckUpdates),
+            ignoredUpdateVersion = j.optString("ignoredUpdateVersion", d.ignoredUpdateVersion),
+            lastUpdateCheckMs = j.optLong("lastUpdateCheckMs", d.lastUpdateCheckMs)
         )
     }
 
@@ -183,6 +187,7 @@ private object Hd2dSettingsJsonSerializer : Serializer<Hd2dSettings> {
         put("splitDivider", s.splitDivider.toDouble())
         put("cameraPitchDeg", s.cameraPitchDeg.toDouble())
         put("cameraFovDeg", s.cameraFovDeg.toDouble())
+        put("cameraZoom", s.cameraZoom.toDouble())
         put("tiltShiftEnabled", s.tiltShiftEnabled)
         put("tiltShiftStrength", s.tiltShiftStrength.toDouble())
         put("focusBandWidth", s.focusBandWidth.toDouble())
@@ -252,6 +257,9 @@ private object Hd2dSettingsJsonSerializer : Serializer<Hd2dSettings> {
         put("languageTag", s.languageTag)
         put("gameLanguage", s.gameLanguage)
         put("useTranslatedRom", s.useTranslatedRom)
+        put("autoCheckUpdates", s.autoCheckUpdates)
+        put("ignoredUpdateVersion", s.ignoredUpdateVersion)
+        put("lastUpdateCheckMs", s.lastUpdateCheckMs)
     }
 }
 

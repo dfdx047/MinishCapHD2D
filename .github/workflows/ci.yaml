@@ -19,16 +19,10 @@
 
 name: CI Build
 
+# Official Android, Linux, AppImage, and Windows releases are built locally and
+# uploaded directly to GitHub Releases. Keep CI strictly manual (workflow_dispatch)
+# to avoid automated push/PR failure spam.
 on:
-  push:
-    branches:
-      - 'master'
-      - 'sync-matheo-release'
-      - 'CI-Test'
-  pull_request:
-  # Manual trigger to validate / build a specific slice. Push/PR runs leave
-  # os_filter empty, so _build.yaml's default "all" builds all six native
-  # targets: Linux/Windows/macOS x86_64 and Linux/Windows/macOS ARM64.
   workflow_dispatch:
     inputs:
       os_filter:

@@ -34,6 +34,7 @@ data class Hd2dSettings(
     // ---- Camera & Tilt-Shift ----
     val cameraPitchDeg: Float = 73.0f,             // 38..78 (1:1 high vertical framing, free to tilt lower!)
     val cameraFovDeg: Float = 14.0f,               // 12..48 (minimal overscan 1:1 framing, free to widen!)
+    val cameraZoom: Float = 1.00f,                 // 0.75..1.45 (camera height / zoom distance)
     val tiltShiftEnabled: Boolean = true,          // false = full GPU DoF pass bypass (100% sharp)
     val tiltShiftStrength: Float = 0.62f,          // 0..2 (refined edge bokeh, preserves top bushes/cliffs)
     val focusBandWidth: Float = 0.34f,             // 0.14..0.44 (~68% razor-sharp gameplay center)
@@ -120,7 +121,12 @@ data class Hd2dSettings(
     // ---- Language & Translation ----
     val languageTag: String = LANG_SYSTEM,         // "", "pt-BR", "en", "es" (Launcher UI)
     val gameLanguage: String = GAME_LANG_ORIGINAL, // "original" (USA EN) or "pt-BR" (Embedded PT-BR)
-    val useTranslatedRom: Boolean = true           // External BPS/IPS/UPS patch priority when installed
+    val useTranslatedRom: Boolean = true,          // External BPS/IPS/UPS patch priority when installed
+
+    // ---- In-App Auto-Updater ----
+    val autoCheckUpdates: Boolean = true,
+    val ignoredUpdateVersion: String = "",
+    val lastUpdateCheckMs: Long = 0L
 ) {
     /** Apply one of the calibrated quick profiles (Light / Balanced / Maximum), populating all knobs. */
     fun applyQualityPreset(preset: Int): Hd2dSettings {
@@ -233,6 +239,7 @@ data class Hd2dSettings(
             splitDivider = d.splitDivider,
             cameraPitchDeg = d.cameraPitchDeg,
             cameraFovDeg = d.cameraFovDeg,
+            cameraZoom = d.cameraZoom,
             tiltShiftEnabled = d.tiltShiftEnabled,
             tiltShiftStrength = d.tiltShiftStrength,
             focusBandWidth = d.focusBandWidth,

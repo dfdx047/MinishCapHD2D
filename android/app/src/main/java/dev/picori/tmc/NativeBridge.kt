@@ -151,7 +151,8 @@ object NativeBridge {
         particleLimit: Int,
         interiorRemasterEnabled: Boolean,
         interiorDarkness: Float,
-        interiorLightStrength: Float
+        interiorLightStrength: Float,
+        cameraZoom: Float
     )
 
     @JvmStatic
@@ -301,7 +302,8 @@ object NativeBridge {
                 particleLimit = settings.particleLimit,
                 interiorRemasterEnabled = settings.interiorRemasterEnabled,
                 interiorDarkness = settings.interiorDarkness,
-                interiorLightStrength = settings.interiorLightStrength
+                interiorLightStrength = settings.interiorLightStrength,
+                cameraZoom = settings.cameraZoom
             )
         } catch (t: Throwable) {
             Log.w(TAG, "applySettings ignored before native init", t)

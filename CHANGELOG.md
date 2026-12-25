@@ -2,6 +2,34 @@
 
 > 🌐 **Languages:** **🇺🇸 English** | [🇧🇷 Português (Brasil)](CHANGELOG.pt-BR.md) | [🇪🇸 Español](CHANGELOG.es.md)
 
+## v1.2.0 — Visual Artifacts Eradication, Complete Graphics Controls, Android Auto-Updater & Linux AppImage (2026-12-25)
+
+Focused polish, shader integrity, UX, and multiplatform distribution release for **Android (`arm64-v8a`, Android 10–17 / API 29–37)**, **Linux (`x86_64` AppImage & `.tar.gz`)**, and **Windows (`x86_64` `.zip`)**, validated on real hardware across **AYN Odin 3 (Adreno 830 / 120 Hz)**, **POCO X6 Pro (Arm Mali-G615)**, **Xiaomi Mi A3 (Adreno 610)**, and **CachyOS Linux**.
+
+### Critical Visual Bug Fixes (Validated on Real Hardware)
+- **Minish Village Giant Flowers & Clover Gate Arches Fixed (Zero Rectangular Boxes):**
+  - Giant purple/white flowers over trees in Minish Village (`BG2` canopy adjacent to `BG1` clovers) now share the exact canopy elevation and organic shading with zero dark rectangular cutout boxes, zero 16×16 bright dirt artifacts, and intact purple blossoms in *2.5D Classic*.
+  - Minish Village clover gate arches (`BG1` metatiles containing painted brown dirt road pixels) now filter out ground-dirt leakage from both shadow casting/receiving, Contact AO, and low forest mist (`bg1Lift` / `canopyLift`) — casting crisp curved clover-leaf shadows with zero horizontal 16×16 shadow/fog bands across the dirt path.
+- **Eliminated Moving Dark Translucent Rectangle Artifact Across All Outdoor Areas:**
+  - Replaced floating-point `fract()` inside `hash21()` and `vNoise()` across all 6 HD-2D shaders (`hd2d_mirage_scene`, `hd2d_mirage_mobile`, `hd2d_composite`, `hd2d_diorama_scene`, `hd2d_water`, `hd2d_surface`) with a pure unsigned integer PCG hash (`ivec2`/`uvec2`) and rotated non-orthogonal cloud octaves — completely eliminating Adreno 830 negative-coordinate FP discontinuity rectangles (`0/36` occurrences verified in 36s videos on Odin 3 and POCO X6 Pro).
+
+### End-to-End Graphics Controls Audit & Camera Height/Zoom
+- **Shadows, Lighting & Camera Controls Verified Live (Min × Max, 0 Freezes):**
+  - Added **Camera Height / Zoom (`0.75×–1.45×`)** end-to-end across Launcher, Live Side Overlay, `SettingsRepository`, JNI, and both *Diorama Mirage* and *2.5D Classic* camera matrices.
+  - Sun Azimuth & Elevation sliders now apply live offsets even when the Day/Night Cycle is enabled; disabling Dynamic Lighting cleanly disables directional sun bevel/rays; *2.5D Classic* now also responds to Day/Night Cycle; *HD-2D Flat* now respects shadow strength toggle, sun direction, and sun rays intensity; added clear 3D-camera hint in non-3D modes.
+  - Added outdoor pixel-silhouette Contact AO driven by the Contact AO slider and connected `microTextureStrength` in *Diorama Mirage*.
+
+### Android In-App Auto-Updater & Home Community Section
+- **Full Built-In Auto-Updater (Android):**
+  - Queries GitHub Releases API (`repos/dfdx047/MinishCapHD2D/releases`), compares SemVer cleanly, checks silently on Launcher startup (toggleable, ON by default) and manually via **"Check for updates"**.
+  - Dedicated Android notification channel (`POST_NOTIFICATIONS` support on Android 13+) + rich in-app update dialog featuring project icon, version transition, APK size, trilingual changelog (`PT-BR` / `EN` / `ES` with language chips & `EN` fallback), live download progress bar (MB + %), and in-place `FileProvider` APK install preserving all saves, ROM, and settings.
+- **Community Section on Main Launcher Tab:**
+  - Added responsive **Community** card at the bottom of the Home (*Play*) tab (4-column landscape, 2×2 portrait, gamepad-focusable) with crisp dedicated icons for **GitHub**, **Discord**, **Ko-fi**, and **YouTube**, removing duplicate links from the About tab.
+
+### Packaging & Infrastructure
+- **Universal Linux `AppImage` (`MinishCapHD2D-v1.2.0-x86_64.AppImage`):** Self-contained portable AppImage with `AppRun`, `.desktop`, PNG icon, Vulkan SPIR-V shaders, and bundled runtime assets — executed and verified on CachyOS Linux.
+- **Manual-Only GitHub Actions Workflows:** Removed automatic `push`/`pull_request` CI triggers (`workflow_dispatch:` only) to eliminate unsolicited CI failure emails.
+
 ## v1.1.0 — Living World, Embedded PT-BR, Manual Graphics Studio & Mali-G615/Adreno 610 Overhaul (2026-12-25)
 
 Major multiplatform release for **Android (`arm64-v8a`, Android 10–17 / API 29–37)**, **Linux (`x86_64`)**, and **Windows (`x86_64`)**, validated on real hardware across **POCO X6 Pro (Arm Mali-G615)**, **Xiaomi Mi A3 (Snapdragon 665 / Adreno 610 / Android 17)**, and **AYN Odin 3 (Snapdragon 8 Elite / Adreno 830 / 120 Hz)**.

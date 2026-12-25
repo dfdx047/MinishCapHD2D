@@ -94,14 +94,18 @@ vec3 sanitizeHdr(vec3 c) {
 }
 
 float hash21(vec2 p) {
-    vec2 q = fract(p * vec2(0.1031, 0.1030));
-    q += dot(q, q.yx + 33.33);
-    return fract((q.x + q.y) * q.x);
+    /* Pure unsigned integer PCG-style hash — ZERO fract() on negative coords,
+     * 100% immune to Adreno 830 / mobile FP fract discontinuity rectangles! */
+    ivec2 ip = ivec2(p);
+    uvec2 q = uvec2(ip) * uvec2(1597334677u, 3812015801u);
+    uint n = (q.x ^ q.y) * 1597334677u;
+    n ^= (n >> 16u);
+    return float(n & 0x00FFFFFFu) * (1.0 / 16777216.0);
 }
 
 float vNoise(vec2 p) {
     vec2 i = floor(p);
-    vec2 f = fract(p);
+    vec2 f = clamp(p - i, 0.0, 1.0);
     /* Quintic Hermite interpolation (C2 continuous) -> silky organic clouds, zero grid kinks! */
     vec2 s = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), s.x),
@@ -177,6 +181,16 @@ float sampleShadowMirage(vec3 samplePos, int preset) {
 float bg2StructContour(vec3 rgb) {
     float lum = dot(rgb, vec3(0.299, 0.587, 0.114));
     return 1.0 - smoothstep(0.14, 0.30, lum);
+}
+
+/* Reject opaque brown dirt-road & olive-moss ground pixels that Capcom painted onto
+ * BG1 metatiles in Minish Village clover gate arches (both receiver and shadow caster)
+ * so gate arches cast crisp organic leaf shadows with ZERO horizontal 16x16 bands! */
+bool isForestBg1Dirt(vec3 c) {
+    return (c.r > c.g * 0.82) &&
+           (c.g > c.b * 1.35) &&
+           (c.r < 0.92) && (c.b < 0.45) &&
+           ((c.r - c.g) < 0.24);
 }
 
 void main() {
@@ -301,6 +315,21 @@ void main() {
     int preset = int(u.focusAndDof.w + 0.5);
     int biome  = int(u.ambientAndBiome.w + 0.5);
 
+    bool isBg1DirtLeak = (biome == 1) && isForestBg1Dirt(albedo);
+    bool isTrueBg1Canopy = isBg1Canopy && !isBg1DirtLeak;
+
+    /* Solid elevated BG2 foliage/flower canopies in Forest / Minish Village (e.g., giant
+     * purple/white flowers & green clovers painted on BG2 right beside BG1 clovers) share
+     * the exact canopy elevation as BG1 so ZERO dark rectangular shadow/mist box forms
+     * around them — strictly hue-gated so brown dirt collision tiles NEVER show 16x16 boxes! */
+    bool isBlossomOrFoliageHue =
+        (albedo.g > albedo.r * 1.12 && albedo.g > albedo.b * 1.05 && albedo.g > 0.14) || /* emerald clover/canopy */
+        (albedo.b > albedo.g * 1.04 && albedo.r > albedo.g * 1.02) ||                    /* magenta/purple Minish flower */
+        (albedo.b > 0.40 && albedo.g > 0.42 && abs(albedo.r - albedo.b) < 0.14);         /* white/silver Minish flower */
+    bool isForestBg2Canopy = (biome == 1) && !isEntity && !isWater && !isIce && !isSwamp && !isLava &&
+                             !isTallGrass && (occVal > 0.5) && isBlossomOrFoliageHue;
+    bool isElevatedCanopy = isTrueBg1Canopy || isForestBg2Canopy;
+
     float recvY = 0.4 + smoothstep(0.08, 0.35, hNorm) * (hNorm * maxH + 3.0);
     if (isEntity) {
         recvY = max(recvY, 15.0);
@@ -373,16 +402,16 @@ void main() {
          *      shadow clearly reacting to Sun Angle, Sun Elevation & Shadow Strength (0.25x on tall grass!)
          *   3. BG2 pixel-contour relief (cliffs, fences, bridges, woodpiles, houses, bushes):
          *      continuous pixel-contour silhouette (never 16x16 tile boxes, excludes tall grass/roads/meadow!) */
-        float hScale = clamp(u.extraFlags.w, 0.45, 1.80);
-        float elevTan = clamp(u.sunDirAndShadow.y / max(sqrt(max(1.0 - u.sunDirAndShadow.y * u.sunDirAndShadow.y, 0.05)), 0.25), 0.30, 2.2);
-        float maxReachPx = clamp((24.0 / elevTan) * hScale, 13.0, 38.0);
-        float objReachPx = clamp((5.2 / elevTan) * hScale, 3.0, 7.0);
-        float bg2ReachPx = clamp((13.5 / elevTan) * hScale, 7.0, 21.0);
+        float hScale = clamp(u.extraFlags.w, 0.35, 2.00);
+        float elevTan = clamp(u.sunDirAndShadow.y / max(sqrt(max(1.0 - u.sunDirAndShadow.y * u.sunDirAndShadow.y, 0.05)), 0.25), 0.28, 2.2);
+        float maxReachPx = clamp((24.0 / elevTan) * hScale, 9.0, 46.0);
+        float objReachPx = clamp((5.2 / elevTan) * hScale, 2.4, 9.5);
+        float bg2ReachPx = clamp((13.5 / elevTan) * hScale, 5.0, 26.0);
 
-        float selfStruct = (!isEntity && !isBg1Canopy && !isTallGrass && !isWater && !isIce && !isSwamp && !isLava && occVal > 0.5)
+        float selfStruct = (!isEntity && !isElevatedCanopy && !isTallGrass && !isWater && !isIce && !isSwamp && !isLava && occVal > 0.5)
                                ? bg2StructContour(albedo) : 0.0;
 
-        if (!isBg1Canopy) {
+        if (!isElevatedCanopy) {
             /* Mali-G615 / mobile TBDR friendly step & tap budgets:
              * Low: 3 steps (1-tap); Balanced: 5 steps (3-tap BG1, 1-tap OBJ/BG2 -> ~4x faster!);
              * High: 8 steps (3-tap BG1, 3-tap OBJ, 1-tap BG2). Zero grid/stipple artifacts! */
@@ -415,15 +444,28 @@ void main() {
                 float rad = softPx * (0.45 + 1.00 * frac);
                 vec2 oP = perp2d * rad * invLog;
 
-                /* 1. BG1 tree canopies & roofs (with subtle gentle canopy breeze!) */
+                /* 1. BG1 tree canopies & roofs (with subtle gentle canopy breeze!)
+                 * Filter out Minish Village brown-dirt pixels painted onto clover-arch BG1 tiles. */
                 vec2 bg1Uv = clamp(baseUv + perp2d * (windSway * frac) * invLog, vec2(0.002), vec2(0.998));
                 float bg1Cov;
                 if (preset <= 0) {
-                    bg1Cov = step(0.5, texture(uWorldMeta, bg1Uv).a);
+                    float m0 = step(0.5, texture(uWorldMeta, bg1Uv).a);
+                    if (biome == 1 && m0 > 0.5 && isForestBg1Dirt(texture(uWorldColor, bg1Uv).rgb)) {
+                        m0 = 0.0;
+                    }
+                    bg1Cov = m0;
                 } else {
-                    bg1Cov = step(0.5, texture(uWorldMeta, bg1Uv).a) * 0.50
-                           + step(0.5, texture(uWorldMeta, clamp(bg1Uv + oP, vec2(0.002), vec2(0.998))).a) * 0.25
-                           + step(0.5, texture(uWorldMeta, clamp(bg1Uv - oP, vec2(0.002), vec2(0.998))).a) * 0.25;
+                    vec2 uvP = clamp(bg1Uv + oP, vec2(0.002), vec2(0.998));
+                    vec2 uvM = clamp(bg1Uv - oP, vec2(0.002), vec2(0.998));
+                    float m0 = step(0.5, texture(uWorldMeta, bg1Uv).a);
+                    float m1 = step(0.5, texture(uWorldMeta, uvP).a);
+                    float m2 = step(0.5, texture(uWorldMeta, uvM).a);
+                    if (biome == 1) {
+                        if (m0 > 0.5 && isForestBg1Dirt(texture(uWorldColor, bg1Uv).rgb)) m0 = 0.0;
+                        if (m1 > 0.5 && isForestBg1Dirt(texture(uWorldColor, uvP).rgb)) m1 = 0.0;
+                        if (m2 > 0.5 && isForestBg1Dirt(texture(uWorldColor, uvM).rgb)) m2 = 0.0;
+                    }
+                    bg1Cov = m0 * 0.50 + (m1 + m2) * 0.25;
                 }
 
                 float sampleOcc = 0.0;
@@ -458,8 +500,9 @@ void main() {
                 }
 
                 /* 3. BG2 pixel-contour relief shadow (cliffs, fences, bridges, woodpiles, bushes):
-                 * Driven smoothly by drawn pixel contour (skipped on Low preset for entry mobile GPUs). */
-                if (preset > 0 && !isEntity && selfStruct < 0.35 && distPx <= bg2ReachPx) {
+                 * Cast strictly onto walkable ground (occVal < 0.45) so solid BG2 canopies/flowers
+                 * NEVER self-shadow from their own dark outlines (skipped on Low preset). */
+                if (preset > 0 && !isEntity && occVal < 0.45 && selfStruct < 0.35 && distPx <= bg2ReachPx) {
                     vec2 sMatUv = ((basePx + u.occInfoAndWater.xy) * (1.0 / 8.0)) / u.occInfoAndWater.zw;
                     if (sMatUv.x >= 0.0 && sMatUv.x <= 1.0 && sMatUv.y >= 0.0 && sMatUv.y <= 1.0) {
                         vec4 sMc = texture(uMatTex, sMatUv);
@@ -520,13 +563,53 @@ void main() {
     float shadowVis = mix(1.0, rawShadow, effShadowStr);
 
     /* === Deep Organic Ground Contact AO ===
-     * - Biome 0/1 (Outdoors): 0% tile-grid AO (zero 16x16 boxes!)
+     * - Biome 0/1 (Outdoors): organic pixel-silhouette edge AO around BG1 canopy rims
+     *   and sprite boots onto walkable ground (ZERO 16x16 tile boxes!)
      * - Biome 2 (Remastered Interiors): smooth 8-tap sub-quadrant Contact AO hugging bases
      *   of walls, tables, beds, shelves, counters, chests & pots!
      * - Biome 3/4 (Dungeons/Caves): VirtualHeightTex crevice AO */
     float contactAo = 1.0;
-    float aoStr = (biome <= 1) ? 0.0 : u.shadowTintAndAO.w;
-    if (biome == 2 && aoStr > 0.005 && !isEntity && !isWater && !isLava && occVal < 0.40) {
+    float aoStr = u.shadowTintAndAO.w;
+    if (biome <= 1 && aoStr > 0.005 && !isEntity && !isElevatedCanopy && !isWater && !isLava && occVal < 0.45) {
+        vec2 invLogAo = 1.0 / logicalSize;
+        vec2 oA = vec2(2.2, 2.2) * invLogAo;
+        vec2 oB = vec2(4.5, 4.5) * invLogAo;
+        vec2 uA0 = clamp(baseClampedUv + vec2( oA.x, 0.0), vec2(0.002), vec2(0.998));
+        vec2 uA1 = clamp(baseClampedUv + vec2(-oA.x, 0.0), vec2(0.002), vec2(0.998));
+        vec2 uA2 = clamp(baseClampedUv + vec2( 0.0, oA.y), vec2(0.002), vec2(0.998));
+        vec2 uA3 = clamp(baseClampedUv + vec2( 0.0,-oA.y), vec2(0.002), vec2(0.998));
+        float a0 = step(0.5, texture(uWorldMeta, uA0).a);
+        float a1 = step(0.5, texture(uWorldMeta, uA1).a);
+        float a2 = step(0.5, texture(uWorldMeta, uA2).a);
+        float a3 = step(0.5, texture(uWorldMeta, uA3).a);
+        if (biome == 1) {
+            if (a0 > 0.5 && isForestBg1Dirt(texture(uWorldColor, uA0).rgb)) a0 = 0.0;
+            if (a1 > 0.5 && isForestBg1Dirt(texture(uWorldColor, uA1).rgb)) a1 = 0.0;
+            if (a2 > 0.5 && isForestBg1Dirt(texture(uWorldColor, uA2).rgb)) a2 = 0.0;
+            if (a3 > 0.5 && isForestBg1Dirt(texture(uWorldColor, uA3).rgb)) a3 = 0.0;
+        }
+        float c1 = a0 + a1 + a2 + a3;
+        vec2 uB0 = clamp(baseClampedUv + vec2( oB.x, oB.y), vec2(0.002), vec2(0.998));
+        vec2 uB1 = clamp(baseClampedUv + vec2(-oB.x, oB.y), vec2(0.002), vec2(0.998));
+        vec2 uB2 = clamp(baseClampedUv + vec2( oB.x,-oB.y), vec2(0.002), vec2(0.998));
+        vec2 uB3 = clamp(baseClampedUv + vec2(-oB.x,-oB.y), vec2(0.002), vec2(0.998));
+        float b0 = step(0.5, texture(uWorldMeta, uB0).a);
+        float b1 = step(0.5, texture(uWorldMeta, uB1).a);
+        float b2 = step(0.5, texture(uWorldMeta, uB2).a);
+        float b3 = step(0.5, texture(uWorldMeta, uB3).a);
+        if (biome == 1) {
+            if (b0 > 0.5 && isForestBg1Dirt(texture(uWorldColor, uB0).rgb)) b0 = 0.0;
+            if (b1 > 0.5 && isForestBg1Dirt(texture(uWorldColor, uB1).rgb)) b1 = 0.0;
+            if (b2 > 0.5 && isForestBg1Dirt(texture(uWorldColor, uB2).rgb)) b2 = 0.0;
+            if (b3 > 0.5 && isForestBg1Dirt(texture(uWorldColor, uB3).rgb)) b3 = 0.0;
+        }
+        float c2 = b0 + b1 + b2 + b3;
+        float footNear = step(0.5, texture(uWorldMeta, clamp(baseClampedUv + vec2(0.0, -2.0 * invLogAo.y), vec2(0.002), vec2(0.998))).b)
+                       + step(0.5, texture(uWorldMeta, clamp(baseClampedUv + vec2( 1.5 * invLogAo.x, -1.5 * invLogAo.y), vec2(0.002), vec2(0.998))).b) * 0.5
+                       + step(0.5, texture(uWorldMeta, clamp(baseClampedUv + vec2(-1.5 * invLogAo.x, -1.5 * invLogAo.y), vec2(0.002), vec2(0.998))).b) * 0.5;
+        float aoFactor = clamp(c1 * 0.14 + c2 * 0.07 + footNear * 0.18, 0.0, 1.0);
+        contactAo = clamp(1.0 - smoothstep(0.08, 0.75, aoFactor) * aoStr * 0.32, 0.66, 1.0);
+    } else if (biome == 2 && aoStr > 0.005 && !isEntity && !isWater && !isLava && occVal < 0.40) {
         vec2 invOcc = 1.0 / max(u.occInfoAndWater.zw, vec2(1.0));
         vec2 c1 = vec2(0.85) * invOcc;
         vec2 c2 = vec2(1.45) * invOcc;
@@ -583,6 +666,15 @@ void main() {
         reliefSunMod = vec3(1.0) + bevelCol * bevelAmt;
     }
 
+    /* Subtle pixel-snapped organic micro-texture tactile grain on BG ground/stone/wood
+     * driven directly by u.reliefAndWind.y (microTextureStrength slider). */
+    float microTexStr = u.reliefAndWind.y;
+    if (preset > 0 && microTexStr > 0.01 && !isEntity && !isWater && !isIce && !isLava && !isElevatedCanopy) {
+        vec2 mPix = floor(roomPx + u.worldOrigin.xy);
+        float grain = hash21(mPix) - 0.5;
+        reliefSunMod *= (1.0 + grain * clamp(microTexStr, 0.0, 1.5) * 0.075);
+    }
+
     /* === Faithful Crisp Daylight x Deep Cool Emerald-Blue Cast Shadows === */
     vec3 ambRgb = u.ambientAndBiome.rgb * contactAo;
     vec3 keyRgb = isWater ? (u.sunColorAndSoft.rgb * vec3(0.84, 0.98, 1.14)) : u.sunColorAndSoft.rgb;
@@ -608,9 +700,11 @@ void main() {
         vec2 windPerp = vec2(-windDir.y, windDir.x);
         vec2 wCoord   = vec2(dot(worldAbs, windDir) * 0.58, dot(worldAbs, windPerp) * 1.05);
 
-        /* Clearly visible smooth cloud drift across the ground in 2-3 seconds! */
+        /* Clearly visible smooth cloud drift across the ground in 2-3 seconds!
+         * Non-orthogonal rotated octaves eliminate any faint rectangular alignment. */
         vec2 uvA = wCoord * (0.0074 / cScale) - vec2(drift * 0.22, drift * 0.075);
-        vec2 uvB = wCoord * (0.0074 * 0.63 / cScale) - vec2(drift * 0.22 * 0.62, drift * 0.075 * 0.62) + vec2(7.3, -4.1);
+        vec2 rotB = vec2(wCoord.x * 0.80 - wCoord.y * 0.60, wCoord.x * 0.60 + wCoord.y * 0.80);
+        vec2 uvB = rotB * (0.0074 * 0.63 / cScale) - vec2(drift * 0.14, drift * 0.11) + vec2(7.3, -4.1);
 
         float cA = (preset <= 0) ? vNoise(uvA) : (vNoise(uvA) * 0.70 + vNoise(uvA * 2.08 + vec2(2.4, -1.7)) * 0.30);
         float cB = (preset <= 0) ? vNoise(uvB) : (vNoise(uvB) * 0.70 + vNoise(uvB * 2.04 + vec2(-3.1, 4.2)) * 0.30);
@@ -744,8 +838,8 @@ void main() {
      *   - Gently clears around Link and absorbs colored light scatter from orbs/torches/portals! */
     float fogDens = u.fogColorAndDensity.w;
     if (fogDens > 0.005) {
-        float bg1Lift    = smoothstep(0.22, 0.42, meta.r) * 0.74;
-        float canopyLift = smoothstep(0.22, 0.68, hNorm) * 0.48;
+        float bg1Lift    = isElevatedCanopy ? 0.74 : 0.0;
+        float canopyLift = (biome <= 1) ? 0.0 : (smoothstep(0.22, 0.68, hNorm) * 0.48);
         float heightMask = clamp(1.0 - max(bg1Lift, canopyLift), 0.08, 1.0);
         if (isEntity) {
             /* Link & characters stand partially above ground mist so faces stay crisp! */

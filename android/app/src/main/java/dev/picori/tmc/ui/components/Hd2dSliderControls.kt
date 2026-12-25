@@ -168,6 +168,7 @@ fun ZeldaLabeledSlider(
     valueRange: ClosedFloatingPointRange<Float>,
     valueFormat: String = "%.2f",
     displayMultiplier: Float = 1f,
+    enabled: Boolean = true,
     onValueChange: (Float) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -179,18 +180,19 @@ fun ZeldaLabeledSlider(
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyMedium,
-                color = ZeldaColors.TextPrimary
+                color = if (enabled) ZeldaColors.TextPrimary else ZeldaColors.TextSecondary.safeAlpha(0.55f)
             )
             Text(
                 text = String.format(Locale.US, valueFormat, value * displayMultiplier),
                 style = MaterialTheme.typography.labelLarge,
-                color = ZeldaColors.PicoriGoldBright
+                color = if (enabled) ZeldaColors.PicoriGoldBright else ZeldaColors.TextSecondary.safeAlpha(0.55f)
             )
         }
         Slider(
             value = value.coerceIn(valueRange.start, valueRange.endInclusive),
             onValueChange = onValueChange,
             valueRange = valueRange,
+            enabled = enabled,
             colors = SliderDefaults.colors(
                 thumbColor = ZeldaColors.PicoriGoldBright,
                 activeTrackColor = ZeldaColors.HyruleEmerald,
@@ -350,16 +352,34 @@ fun Hd2dGraphicsControlsList(
     }
 
     // 2. Camera & Tilt-Shift
+    val has3dCamera = settings.renderMode == Hd2dSettings.RENDER_MODE_MIRAGE ||
+        settings.renderMode == Hd2dSettings.RENDER_MODE_DIORAMA_25D
     ZeldaSectionCard(
         title = stringResource(R.string.sec_camera_dof),
         initiallyExpanded = !compact,
         compact = compact
     ) {
+        if (!has3dCamera) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                color = ZeldaColors.ForestDeep.safeAlpha(0.85f),
+                border = BorderStroke(1.dp, ZeldaColors.PicoriGold.safeAlpha(0.35f))
+            ) {
+                Text(
+                    text = stringResource(R.string.camera_3d_mode_hint),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ZeldaColors.PicoriGoldBright,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                )
+            }
+        }
         ZeldaLabeledSlider(
             label = stringResource(R.string.slider_camera_pitch),
             value = settings.cameraPitchDeg,
             valueRange = 38f..78f,
             valueFormat = "%.0f°",
+            enabled = has3dCamera,
             onValueChange = { v -> customEdit { it.copy(cameraPitchDeg = v) } }
         )
         ZeldaLabeledSlider(
@@ -367,12 +387,22 @@ fun Hd2dGraphicsControlsList(
             value = settings.cameraFovDeg,
             valueRange = 12f..48f,
             valueFormat = "%.0f°",
+            enabled = has3dCamera,
             onValueChange = { v -> customEdit { it.copy(cameraFovDeg = v) } }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_camera_zoom),
+            value = settings.cameraZoom,
+            valueRange = 0.75f..1.45f,
+            valueFormat = "%.2f×",
+            enabled = has3dCamera,
+            onValueChange = { v -> customEdit { it.copy(cameraZoom = v) } }
         )
         ZeldaLabeledSlider(
             label = stringResource(R.string.slider_mirage_height),
             value = settings.mirageHeightScale,
             valueRange = 0.5f..1.6f,
+            enabled = has3dCamera,
             onValueChange = { v -> customEdit { it.copy(mirageHeightScale = v) } }
         )
         ZeldaLabeledSwitch(
@@ -401,6 +431,7 @@ fun Hd2dGraphicsControlsList(
                 settings.copy(
                     cameraPitchDeg = d.cameraPitchDeg,
                     cameraFovDeg = d.cameraFovDeg,
+                    cameraZoom = d.cameraZoom,
                     mirageHeightScale = d.mirageHeightScale,
                     tiltShiftEnabled = d.tiltShiftEnabled,
                     tiltShiftStrength = d.tiltShiftStrength,

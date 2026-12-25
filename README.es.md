@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Versi%C3%B3n-v1.1.0-2ecc71?style=for-the-badge" alt="Versión v1.1.0">
+  <img src="https://img.shields.io/badge/Versi%C3%B3n-v1.2.0-2ecc71?style=for-the-badge" alt="Versión v1.2.0">
   <img src="https://img.shields.io/github/downloads/dfdx047/MinishCapHD2D/total?style=for-the-badge&color=27ae60" alt="Total Downloads">
   <img src="https://img.shields.io/badge/Android-10%20--%2017%20(API%2029--37)-3ddc84?style=for-the-badge" alt="Android 10-17">
   <img src="https://img.shields.io/badge/Gr%C3%A1ficos-Vulkan%201.1%20HD--2D-f1c40f?style=for-the-badge" alt="Vulkan 1.1 HD-2D">
@@ -113,25 +113,35 @@ Debes proporcionar tu propia copia extraída legalmente de la versión **USA** d
 - **Código de Región (`0xAC`):** `BZME` (USA)
 - **SHA-1 esperado:** `b4bd50e4131b027c334547b4524e2dbbd4227130`
 
-### Android (`arm64-v8a` — Android 9.0+ / Vulkan 1.1)
-1. Descarga `MinishCapHD2D-v1.0.0-android-arm64.apk` desde [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0) e instálalo.
+### Android (`arm64-v8a` — Android 10–17 / API 29–37 / Vulkan 1.1)
+1. Descarga `MinishCapHD2D-v1.2.0-android-arm64.apk` desde [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/latest) e instálalo (con **Auto-Updater integrado**, las próximas actualizaciones se instalan directamente desde el Launcher).
 2. Abre **Minish Cap HD-2D** y entra en la pestaña **ROM**.
 3. Pulsa **Importar ROM USA (`.gba` / `.zip`)** y elige tu ROM USA legalmente extraída (la verificación SHA-1 es 100% local).
-4. *(Opcional — Traducción Externa)* En la misma pestaña, pulsa **Aplicar Parche (`.bps` / `.ips` / `.ups`)** para crear una copia parcheada sin modificar la original.
+4. *(Opcional — Traducción)* Elige **Português (Brasil)** en la pestaña **Jugar**, o aplica un parche externo (`.bps` / `.ips` / `.ups`) en la pestaña **ROM** sin modificar la ROM original.
 5. Vuelve a **Jugar** y pulsa **Entrar en Hyrule**. Pulsa **Atrás** (o `L3+R3` / `Select+L1` en mando) para abrir el Estudio HD-2D en vivo.
 
 ### Windows (`x86_64` — Binario de Release)
-1. Descarga y extrae `MinishCapHD2D-v1.0.0-windows-x86_64.zip` desde [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0).
+1. Descarga y extrae `MinishCapHD2D-v1.2.0-windows-x86_64.zip` desde [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/latest).
 2. Copia tu ROM USA extraída legalmente dentro de la carpeta con el nombre `baserom.gba`.
 3. Haz doble clic en **`run.bat`** (o `tmc_pc.exe`) — binario autónomo sin DLLs externas.
    - Pulsa **`F2`** para alternar **GBA Original ↔ HD-2D** en tiempo real.
    - Pulsa **`F8`** para abrir los ajustes y el estudio HD-2D.
 
-### Linux (`x86_64` — Binario de Release)
-1. Descarga y extrae `MinishCapHD2D-v1.0.0-linux-x86_64.tar.gz` desde [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0):
+### Linux (`x86_64` — AppImage Portátil o `.tar.gz` Nativo)
+**Opción A — AppImage Portátil (Recomendado):**
+1. Descarga `MinishCapHD2D-v1.2.0-x86_64.AppImage` desde [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/latest).
+2. Coloca tu ROM USA extraída legalmente (`baserom.gba`) en la misma carpeta (o en `~/.local/share/MinishCapHD2D/baserom.gba`).
+3. Hazlo ejecutable y ejecútalo:
    ```bash
-   tar -xzf MinishCapHD2D-v1.0.0-linux-x86_64.tar.gz
-   cd MinishCapHD2D-v1.0.0-linux-x86_64
+   chmod +x MinishCapHD2D-v1.2.0-x86_64.AppImage
+   ./MinishCapHD2D-v1.2.0-x86_64.AppImage
+   ```
+
+**Opción B — Paquete `.tar.gz` Nativo:**
+1. Descarga y extrae `MinishCapHD2D-v1.2.0-linux-x86_64.tar.gz` desde [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/latest):
+   ```bash
+   tar -xzf MinishCapHD2D-v1.2.0-linux-x86_64.tar.gz
+   cd MinishCapHD2D-v1.2.0-linux-x86_64
    ```
 2. Copia tu ROM USA extraída legalmente en esa carpeta con el nombre `baserom.gba`.
 3. Ejecuta:
@@ -174,11 +184,10 @@ Para compilar en Android (NDK r28 + Java 17 + Gradle), consulta [DOCS/ANDROID_PO
 
 ## Comunidad y Apoyo
 
-- **Autor:** DFD (`dfdx047`) — [GitHub](https://github.com/dfdx047)
-- **Comunidad de Discord:** [discord.gg/6XXxT547Qx](https://discord.gg/6XXxT547Qx)
-- **Grupo de Telegram:** [t.me/DFDX47](https://t.me/DFDX47)
-- **YouTube:** [youtube.com/@DFDX47](https://www.youtube.com/@DFDX47)
+- **Repositorio GitHub:** [github.com/dfdx047/MinishCapHD2D](https://github.com/dfdx047/MinishCapHD2D)
+- **Comunidad de Discord:** [discord.gg/nXSANX9V6k](https://discord.gg/nXSANX9V6k)
 - **Apoya en Ko-fi:** [ko-fi.com/dfdx047](https://ko-fi.com/dfdx047)
+- **YouTube:** [youtube.com/@DFDX47](https://www.youtube.com/@DFDX47)
 
 ---
 

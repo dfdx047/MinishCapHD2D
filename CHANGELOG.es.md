@@ -2,6 +2,34 @@
 
 > 🌐 **Idiomas:** [🇺🇸 English](CHANGELOG.md) | [🇧🇷 Português (Brasil)](CHANGELOG.pt-BR.md) | **🇪🇸 Español**
 
+## v1.2.0 — Corrección de Artefactos Visuales, Controles Gráficos Completos, Auto-Updater Android y Linux AppImage (2026-12-25)
+
+Lanzamiento enfocado en pulido visual, integridad de shaders, experiencia de usuario y distribución multiplataforma para **Android (`arm64-v8a`, Android 10–17 / API 29–37)**, **Linux (`x86_64` AppImage y `.tar.gz`)** y **Windows (`x86_64` `.zip`)**, validado en hardware real en **AYN Odin 3 (Adreno 830 / 120 Hz)**, **POCO X6 Pro (Arm Mali-G615)**, **Xiaomi Mi A3 (Adreno 610)** y **CachyOS Linux**.
+
+### Correcciones Visuales Críticas (Validadas en Hardware Real)
+- **Flores Gigantes y Arcos de los Portales de la Aldea Minish Corregidos (Cero Cajas Rectangulares):**
+  - Las flores gigantes moradas y blancas sobre los árboles de la Aldea Minish (`BG2` junto a tréboles `BG1`) comparten ahora la misma elevación de copa, eliminando por completo la caja oscura rectangular de recorte, sin cuadros claros en la tierra y manteniendo intactas las flores en *2.5D Clásico*.
+  - Los arcos de trébol de la Aldea Minish (metatiles `BG1` con píxeles de tierra marrón pintados junto al arco) filtran ahora la tierra tanto en sombras como en Contact AO y niebla baja (`bg1Lift` / `canopyLift`), proyectando sombras curvas orgánicas sin franjas horizontales 16×16 sobre el camino.
+- **Eliminado el Rectángulo Oscuro Translúcido en Movimiento en Exteriores:**
+  - Se reemplazó `fract()` en punto flotante dentro de `hash21()` y `vNoise()` en los 6 shaders HD-2D (`hd2d_mirage_scene`, `hd2d_mirage_mobile`, `hd2d_composite`, `hd2d_diorama_scene`, `hd2d_water`, `hd2d_surface`) por un hash entero PCG sin signo (`ivec2`/`uvec2`) y octavas de nubes rotadas no ortogonales — erradicando la discontinuidad de coordenadas negativas en Adreno 830 (`0/36` ocurrencias en vídeos de 36s en Odin 3 y POCO X6 Pro).
+
+### Auditoría Completa de Sombras, Iluminación y Cámara / Altura de Cámara
+- **Controles Validados en Vivo (Mín × Máx, 0 Congelaciones):**
+  - Añadido **Altura / Zoom de Cámara (`0.75×–1.45×`)** de extremo a extremo en Launcher, Overlay Lateral en Vivo, `SettingsRepository`, JNI y matrices de cámara de *Diorama Mirage* y *2.5D Clásico*.
+  - Los deslizadores de Ángulo y Altura del Sol aplican desplazamientos en vivo incluso con el Ciclo Día/Noche activado; apagar Iluminación Dinámica desactiva limpiamente biseles/rayos solares; *2.5D Clásico* responde ahora al Ciclo Día/Noche; *HD-2D Plano* respeta sombras, dirección solar y rayos; añadido aviso en controles 3D en modos planos.
+  - Añadido Contact AO orgánico por silueta en exteriores y conexión real de Microtextura de Píxel en *Diorama Mirage*.
+
+### Auto-Updater Integrado en Android y Sección Comunidad en Inicio
+- **Actualizador Automático Completo en la App (Android):**
+  - Consulta la API de Releases de GitHub (`repos/dfdx047/MinishCapHD2D/releases`), compara versiones SemVer, comprueba silenciosamente al iniciar el Launcher (activado por defecto y configurable) y manualmente desde **"Buscar actualizaciones"**.
+  - Canal de notificación dedicado (con soporte `POST_NOTIFICATIONS` en Android 13+) + diálogo visual con icono del proyecto, transición de versión, tamaño del APK, changelog trilingüe (`PT-BR` / `EN` / `ES` con chips de idioma y respaldo `EN`), barra de progreso de descarga (MB + %) e instalación directa vía `FileProvider` conservando partidas, ROM y ajustes.
+- **Sección "Comunidad" en la Pestaña Principal del Launcher:**
+  - Tarjeta adaptable al pie de **Jugar** (4 columnas en horizontal, cuadrícula 2×2 en vertical, navegable con mando) con iconos dedicados para **GitHub**, **Discord**, **Ko-fi** y **YouTube**, eliminando enlaces duplicados de Acerca de.
+
+### Empaquetado e Infraestructura
+- **Linux `AppImage` Universal (`MinishCapHD2D-v1.2.0-x86_64.AppImage`):** AppImage portátil y autocontenido con `AppRun`, `.desktop`, icono PNG, shaders Vulkan SPIR-V y assets — ejecutado y validado en CachyOS Linux.
+- **Workflows de GitHub Actions Solo Manuales:** Eliminados los disparadores automáticos de `push`/`pull_request` (`workflow_dispatch:` únicamente) para detener correos no deseados de fallos de CI.
+
 ## v1.1.0 — Mundo Vivo, Traducción PT-BR Integrada, Estudio Gráfico Manual y Optimización Mali-G615 / Adreno 610 (2026-12-25)
 
 Gran actualización multiplataforma para **Android (`arm64-v8a`, Android 10 hasta 17 / API 29–37)**, **Linux (`x86_64`)** y **Windows (`x86_64`)**, validada en hardware real en **POCO X6 Pro (Arm Mali-G615)**, **Xiaomi Mi A3 (Snapdragon 665 / Adreno 610 / Android 17)** y **AYN Odin 3 (Snapdragon 8 Elite / Adreno 830 / 120 Hz)**.

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Vers%C3%A3o-v1.1.0-2ecc71?style=for-the-badge" alt="Versão v1.1.0">
+  <img src="https://img.shields.io/badge/Vers%C3%A3o-v1.2.0-2ecc71?style=for-the-badge" alt="Versão v1.2.0">
   <img src="https://img.shields.io/github/downloads/dfdx047/MinishCapHD2D/total?style=for-the-badge&color=27ae60" alt="Total Downloads">
   <img src="https://img.shields.io/badge/Android-10%20--%2017%20(API%2029--37)-3ddc84?style=for-the-badge" alt="Android 10-17">
   <img src="https://img.shields.io/badge/Gr%C3%A1ficos-Vulkan%201.1%20HD--2D-f1c40f?style=for-the-badge" alt="Vulkan 1.1 HD-2D">
@@ -113,25 +113,35 @@ Forneça sua própria cópia legalmente extraída da versão **USA** de *The Leg
 - **Código de Região (`0xAC`):** `BZME` (USA)
 - **SHA-1 esperado:** `b4bd50e4131b027c334547b4524e2dbbd4227130`
 
-### Android (`arm64-v8a` — Android 9.0+ / Vulkan 1.1)
-1. Baixe `MinishCapHD2D-v1.0.0-android-arm64.apk` na página de [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0) e instale no aparelho.
+### Android (`arm64-v8a` — Android 10–17 / API 29–37 / Vulkan 1.1)
+1. Baixe `MinishCapHD2D-v1.2.0-android-arm64.apk` na página de [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/latest) e instale no aparelho (com **Auto-Updater integrado**, futuras versões podem ser baixadas e instaladas direto pela Launcher!).
 2. Abra o **Minish Cap HD-2D** e acesse a aba **ROM**.
 3. Toque em **Importar ROM USA (`.gba` / `.zip`)** e selecione sua ROM legalmente extraída — a validação SHA-1 ocorre 100% localmente.
-4. *(Opcional — Tradução Externa PT-BR)* Na mesma aba, toque em **Aplicar Patch (`.bps` / `.ips` / `.ups`)** para gerar a versão traduzida de forma não destrutiva. Você pode alternar entre Original e Traduzida quando quiser.
+4. *(Opcional — Tradução PT-BR)* Escolha **Português (Brasil)** direto na aba **Jogar**, ou aplique um patch externo (`.bps` / `.ips` / `.ups`) de forma não destrutiva na aba **ROM**.
 5. Volte para a aba **Jogar** e toque em **Entrar em Hyrule**! Pressione **Voltar** (ou `L3+R3` / `Select+L1` no controle) durante o jogo para abrir o Estúdio HD-2D ao Vivo.
 
 ### Windows (`x86_64` — Binário Pronto da Release)
-1. Baixe e extraia `MinishCapHD2D-v1.0.0-windows-x86_64.zip` na aba [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0).
+1. Baixe e extraia `MinishCapHD2D-v1.2.0-windows-x86_64.zip` na aba [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/latest).
 2. Copie sua ROM USA legalmente extraída para dentro da pasta extraída com o nome `baserom.gba`.
 3. Clique duas vezes em **`run.bat`** (ou `tmc_pc.exe`) — binário 100% autocontido, sem DLLs extras.
    - Pressione **`F2`** para alternar **GBA Original ↔ HD-2D** ao vivo.
    - Pressione **`F8`** para abrir o menu completo de configurações e Estúdio HD-2D.
 
-### Linux (`x86_64` — Binário Pronto da Release)
-1. Baixe e extraia `MinishCapHD2D-v1.0.0-linux-x86_64.tar.gz` na aba [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0):
+### Linux (`x86_64` — AppImage Portátil ou `.tar.gz` Nativo)
+**Opção A — AppImage Portátil (Recomendado):**
+1. Baixe `MinishCapHD2D-v1.2.0-x86_64.AppImage` na aba [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/latest).
+2. Coloque sua ROM USA legalmente extraída (`baserom.gba`) na mesma pasta do AppImage (ou em `~/.local/share/MinishCapHD2D/baserom.gba`).
+3. Dê permissão de execução e abra:
    ```bash
-   tar -xzf MinishCapHD2D-v1.0.0-linux-x86_64.tar.gz
-   cd MinishCapHD2D-v1.0.0-linux-x86_64
+   chmod +x MinishCapHD2D-v1.2.0-x86_64.AppImage
+   ./MinishCapHD2D-v1.2.0-x86_64.AppImage
+   ```
+
+**Opção B — Arquivo `.tar.gz` Nativo:**
+1. Baixe e extraia `MinishCapHD2D-v1.2.0-linux-x86_64.tar.gz` na aba [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/latest):
+   ```bash
+   tar -xzf MinishCapHD2D-v1.2.0-linux-x86_64.tar.gz
+   cd MinishCapHD2D-v1.2.0-linux-x86_64
    ```
 2. Copie sua ROM USA legalmente extraída para dentro dessa pasta com o nome `baserom.gba`.
 3. Execute:
@@ -174,11 +184,10 @@ Para compilar a versão Android (NDK r28 + Java 17 + Gradle), consulte [DOCS/AND
 
 ## Comunidade e Apoio
 
-- **Autor:** DFD (`dfdx047`) — [GitHub](https://github.com/dfdx047)
-- **Comunidade no Discord:** [discord.gg/6XXxT547Qx](https://discord.gg/6XXxT547Qx)
-- **Grupo no Telegram:** [t.me/DFDX47](https://t.me/DFDX47)
-- **YouTube:** [youtube.com/@DFDX47](https://www.youtube.com/@DFDX47)
+- **Repositório no GitHub:** [github.com/dfdx047/MinishCapHD2D](https://github.com/dfdx047/MinishCapHD2D)
+- **Comunidade no Discord:** [discord.gg/nXSANX9V6k](https://discord.gg/nXSANX9V6k)
 - **Apoie no Ko-fi:** [ko-fi.com/dfdx047](https://ko-fi.com/dfdx047)
+- **YouTube:** [youtube.com/@DFDX47](https://www.youtube.com/@DFDX47)
 
 ---
 

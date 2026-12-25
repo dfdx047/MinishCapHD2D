@@ -1,14 +1,8 @@
 name: Project Picori Release Build
 
+# Official release artifacts are built locally and attached to GitHub Releases.
+# Keep this workflow strictly manual (workflow_dispatch) on demand.
 on:
-  push:
-    tags:
-      - 'v*'
-  # Manual trigger so we can cut a Linux-only or Windows-only release
-  # (e.g. v0.1.6.2 fixed Linux audio without re-shipping Windows). For a
-  # full multi-platform release, just push the tag normally — this
-  # dispatch path doesn't push a git tag, so the auto-trigger above
-  # won't fire when this is used.
   workflow_dispatch:
     inputs:
       tag:

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v1.1.0-2ecc71?style=for-the-badge" alt="Version v1.1.0">
+  <img src="https://img.shields.io/badge/Version-v1.2.0-2ecc71?style=for-the-badge" alt="Version v1.2.0">
   <img src="https://img.shields.io/github/downloads/dfdx047/MinishCapHD2D/total?style=for-the-badge&color=27ae60" alt="Total Downloads">
   <img src="https://img.shields.io/badge/Android-10%20--%2017%20(API%2029--37)-3ddc84?style=for-the-badge" alt="Android 10-17">
   <img src="https://img.shields.io/badge/Graphics-Vulkan%201.1%20HD--2D-f1c40f?style=for-the-badge" alt="Vulkan 1.1 HD-2D">
@@ -113,25 +113,35 @@ You must provide your own legally dumped **USA** copy of *The Legend of Zelda: T
 - **Region Code (`0xAC`):** `BZME` (USA)
 - **Expected SHA-1:** `b4bd50e4131b027c334547b4524e2dbbd4227130`
 
-### Android (`arm64-v8a` — Android 9.0+ / Vulkan 1.1)
-1. Download `MinishCapHD2D-v1.0.0-android-arm64.apk` from the [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0) page and install it.
+### Android (`arm64-v8a` — Android 10–17 / API 29–37 / Vulkan 1.1)
+1. Download `MinishCapHD2D-v1.2.0-android-arm64.apk` from the [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/latest) page and install it (built-in Auto-Updater keeps future versions up to date directly from the Launcher!).
 2. Open **Minish Cap HD-2D** and go to the **ROM** tab.
 3. Tap **Import USA ROM (`.gba` / `.zip`)** and select your legally dumped USA ROM — SHA-1 validation runs 100% locally.
-4. *(Optional — PT-BR / External Translation)* In the same tab, tap **Apply Patch (`.bps` / `.ips` / `.ups`)** to generate a non-destructive patched ROM locally. You can toggle between Original USA and Translated ROM anytime.
+4. *(Optional — PT-BR / External Translation)* Select **Português (Brasil)** directly on the **Play** tab, or tap **Apply Patch (`.bps` / `.ips` / `.ups`)** in the **ROM** tab to apply an external translation non-destructively.
 5. Go to **Play** and tap **Enter Hyrule**! Press **Back** (or `L3+R3` / `Select+L1` on a gamepad) during gameplay to open the Live HD-2D Studio Overlay.
 
 ### Windows (`x86_64` — Pre-built Release)
-1. Download and extract `MinishCapHD2D-v1.0.0-windows-x86_64.zip` from [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0).
+1. Download and extract `MinishCapHD2D-v1.2.0-windows-x86_64.zip` from [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/latest).
 2. Copy your legally dumped USA ROM into the extracted folder as `baserom.gba`.
 3. Double-click **`run.bat`** (or `tmc_pc.exe`) — zero extra DLLs needed.
    - Press **`F2`** to toggle **Original GBA ↔ HD-2D** live.
    - Press **`F8`** to open the desktop settings & HD-2D studio menu.
 
-### Linux (`x86_64` — Pre-built Release)
-1. Download and extract `MinishCapHD2D-v1.0.0-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/tag/v1.0.0):
+### Linux (`x86_64` — Universal AppImage or Native `.tar.gz`)
+**Option A — Portable AppImage (Recommended):**
+1. Download `MinishCapHD2D-v1.2.0-x86_64.AppImage` from [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/latest).
+2. Place your legally dumped USA ROM (`baserom.gba`) in the same folder (or `~/.local/share/MinishCapHD2D/baserom.gba`).
+3. Make it executable and launch:
    ```bash
-   tar -xzf MinishCapHD2D-v1.0.0-linux-x86_64.tar.gz
-   cd MinishCapHD2D-v1.0.0-linux-x86_64
+   chmod +x MinishCapHD2D-v1.2.0-x86_64.AppImage
+   ./MinishCapHD2D-v1.2.0-x86_64.AppImage
+   ```
+
+**Option B — Native `.tar.gz` Archive:**
+1. Download and extract `MinishCapHD2D-v1.2.0-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/dfdx047/MinishCapHD2D/releases/latest):
+   ```bash
+   tar -xzf MinishCapHD2D-v1.2.0-linux-x86_64.tar.gz
+   cd MinishCapHD2D-v1.2.0-linux-x86_64
    ```
 2. Copy your legally dumped USA ROM into that folder as `baserom.gba`.
 3. Launch with:
@@ -174,11 +184,10 @@ For Android source builds (NDK r28 + Java 17 + Gradle), see [DOCS/ANDROID_PORT.m
 
 ## Community & Support
 
-- **Author:** DFD (`dfdx047`) — [GitHub](https://github.com/dfdx047)
-- **Discord Community:** [discord.gg/6XXxT547Qx](https://discord.gg/6XXxT547Qx)
-- **Telegram Group:** [t.me/DFDX47](https://t.me/DFDX47)
-- **YouTube:** [youtube.com/@DFDX47](https://www.youtube.com/@DFDX47)
+- **GitHub Repository:** [github.com/dfdx047/MinishCapHD2D](https://github.com/dfdx047/MinishCapHD2D)
+- **Discord Community:** [discord.gg/nXSANX9V6k](https://discord.gg/nXSANX9V6k)
 - **Support on Ko-fi:** [ko-fi.com/dfdx047](https://ko-fi.com/dfdx047)
+- **YouTube:** [youtube.com/@DFDX47](https://www.youtube.com/@DFDX47)
 
 ---
 

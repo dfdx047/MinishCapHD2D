@@ -50,14 +50,16 @@ layout(set = 3, binding = 1, std140) uniform LightArray {
 } lightBuf;
 
 float hash21(highp vec2 p) {
-    highp vec2 q = fract(p * vec2(0.1031, 0.1030));
-    q += dot(q, q.yx + 33.33);
-    return fract((q.x + q.y) * q.x);
+    highp ivec2 ip = ivec2(p);
+    highp uvec2 q = uvec2(ip) * uvec2(1597334677u, 3812015801u);
+    highp uint n = (q.x ^ q.y) * 1597334677u;
+    n ^= (n >> 16u);
+    return float(n & 0x00FFFFFFu) * (1.0 / 16777216.0);
 }
 
 float vNoise(highp vec2 p) {
     highp vec2 i = floor(p);
-    highp vec2 f = fract(p);
+    highp vec2 f = clamp(p - i, 0.0, 1.0);
     highp vec2 s = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), s.x),
                mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), s.x), s.y);
@@ -137,6 +139,18 @@ void main() {
     }
 
     /* 3-step organic BG1 canopy & character shadow raymarch + lightweight Interior Contact AO & shadow! */
+    bool isTallGrassMob = (matId == 2) && (auxVal >= 185 && auxVal <= 215);
+    bool isBg1DirtLeakMob = (biome == 1) &&
+                            (albedo.r > albedo.g * 0.82) &&
+                            (albedo.g > albedo.b * 1.35) &&
+                            (albedo.r < 0.92) && (albedo.b < 0.45) &&
+                            ((albedo.r - albedo.g) < 0.24);
+    bool isBlossomOrFoliageMob =
+        (albedo.g > albedo.r * 1.12 && albedo.g > albedo.b * 1.05 && albedo.g > 0.14) ||
+        (albedo.b > albedo.g * 1.04 && albedo.r > albedo.g * 1.02) ||
+        (albedo.b > 0.40 && albedo.g > 0.42 && abs(albedo.r - albedo.b) < 0.14);
+    bool isElevatedCanopy = (isBg1Canopy && !isBg1DirtLeakMob) ||
+                            ((biome == 1) && !isEntity && matId != 4 && matId != 5 && matId != 6 && matId != 7 && !isTallGrassMob && occVal > 0.5 && isBlossomOrFoliageMob);
     float shadowVis = 1.0;
     float contactAo = 1.0;
     if (biome == 2 && !isEntity && occVal < 0.40) {
@@ -151,14 +165,23 @@ void main() {
             float ent = step(0.5, texture(uWorldMeta, eUv).b);
             shadowVis = 1.0 - ent * 0.36 * u.sunDirAndShadow.w;
         }
-    } else if (biome <= 1 && !isBg1Canopy && u.sunDirAndShadow.w > 0.005) {
+    } else if (biome <= 1 && !isElevatedCanopy && u.sunDirAndShadow.w > 0.005) {
         highp vec2 s2d = vec2(u.sunDirAndShadow.x, u.sunDirAndShadow.z);
         highp float sl = max(length(s2d), 1e-4);
         s2d /= sl;
         float occ = 0.0;
-        occ += step(0.5, texture(uWorldMeta, clamp(clampedUv + s2d * (7.0 * invLog), vec2(0.002), vec2(0.998))).a) * 0.45;
-        occ += step(0.5, texture(uWorldMeta, clamp(clampedUv + s2d * (14.0 * invLog), vec2(0.002), vec2(0.998))).a) * 0.35;
-        occ += step(0.5, texture(uWorldMeta, clamp(clampedUv + s2d * (21.0 * invLog), vec2(0.002), vec2(0.998))).a) * 0.20;
+        highp vec2 sUv0 = clamp(clampedUv + s2d * (7.0 * invLog), vec2(0.002), vec2(0.998));
+        highp vec2 sUv1 = clamp(clampedUv + s2d * (14.0 * invLog), vec2(0.002), vec2(0.998));
+        highp vec2 sUv2 = clamp(clampedUv + s2d * (21.0 * invLog), vec2(0.002), vec2(0.998));
+        float m0 = step(0.5, texture(uWorldMeta, sUv0).a);
+        float m1 = step(0.5, texture(uWorldMeta, sUv1).a);
+        float m2 = step(0.5, texture(uWorldMeta, sUv2).a);
+        if (biome == 1) {
+            if (m0 > 0.5) { vec3 c0 = texture(uWorldColor, sUv0).rgb; if (c0.r > c0.g * 0.82 && c0.g > c0.b * 1.35 && c0.r < 0.92 && c0.b < 0.45 && (c0.r - c0.g) < 0.24) m0 = 0.0; }
+            if (m1 > 0.5) { vec3 c1 = texture(uWorldColor, sUv1).rgb; if (c1.r > c1.g * 0.82 && c1.g > c1.b * 1.35 && c1.r < 0.92 && c1.b < 0.45 && (c1.r - c1.g) < 0.24) m1 = 0.0; }
+            if (m2 > 0.5) { vec3 c2 = texture(uWorldColor, sUv2).rgb; if (c2.r > c2.g * 0.82 && c2.g > c2.b * 1.35 && c2.r < 0.92 && c2.b < 0.45 && (c2.r - c2.g) < 0.24) m2 = 0.0; }
+        }
+        occ += m0 * 0.45 + m1 * 0.35 + m2 * 0.20;
         if (!isEntity) {
             highp vec2 eUv = clamp(clampedUv + s2d * (3.5 * invLog), vec2(0.002), vec2(0.998));
             float ent = step(0.5, texture(uWorldMeta, eUv).b);
@@ -209,7 +232,7 @@ void main() {
 
     /* Low volumetric mist (forest / dungeon / swamp). */
     float fogDen = u.fogColorAndDensity.w;
-    if (fogDen > 0.01 && !isBg1Canopy) {
+    if (fogDen > 0.01 && !isElevatedCanopy) {
         float m = clamp(fogDen * (isEntity ? 0.35 : 0.72), 0.0, 0.50);
         lit = mix(lit, u.fogColorAndDensity.rgb, m);
     }

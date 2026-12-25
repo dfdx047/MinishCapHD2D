@@ -71,14 +71,16 @@ vec3 sanitizeHdr(vec3 c) {
 }
 
 float hash21(vec2 p) {
-    vec2 q = fract(p * vec2(0.1031, 0.1030));
-    q += dot(q, q.yx + 33.33);
-    return fract((q.x + q.y) * q.x);
+    ivec2 ip = ivec2(p);
+    uvec2 q = uvec2(ip) * uvec2(1597334677u, 3812015801u);
+    uint n = (q.x ^ q.y) * 1597334677u;
+    n ^= (n >> 16u);
+    return float(n & 0x00FFFFFFu) * (1.0 / 16777216.0);
 }
 
 float vNoise(vec2 p) {
     vec2 i = floor(p);
-    vec2 f = fract(p);
+    vec2 f = clamp(p - i, 0.0, 1.0);
     vec2 s = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), s.x),
                mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), s.x), s.y);

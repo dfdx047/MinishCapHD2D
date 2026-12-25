@@ -74,6 +74,7 @@ struct LiveMailbox {
     bool interiorRemasterEnabled = true;
     float interiorDarkness = 0.62f;
     float interiorLightStrength = 1.00f;
+    float cameraZoom = 1.00f;
     int targetFps = -1;            /* -1 = Display/Auto, 0 = Unlimited, 30/60/90/120/144 */
     bool vsyncEnabled = true;
     bool gbaColorCorrection = true;
@@ -219,7 +220,8 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
     bool advDirty = false;
     int advScale = 0, advShadowQ = 1, advPartLim = -1;
     bool advShEn = true, advAoEn = true, advLightEn = true, advBloomEn = true, advIntEn = true;
-    float advNormObj = 0.28f, advWaterInt = 1.0f, advVig = 0.85f, advIntDark = 0.62f, advIntLight = 1.0f;
+    float advNormObj = 0.28f, advWaterInt = 1.0f, advVig = 0.85f, advIntDark = 0.62f, advIntLight = 1.0f,
+          advCamZoom = 1.0f;
     int dfTargetFps = -1;
     bool dfVsync = true;
     bool dfGbaCc = true;
@@ -294,6 +296,7 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
             advIntEn = sMail.interiorRemasterEnabled;
             advIntDark = sMail.interiorDarkness;
             advIntLight = sMail.interiorLightStrength;
+            advCamZoom = sMail.cameraZoom;
             sMail.advGfxDirty = false;
         }
         saveSlot = sMail.pendingSaveSlot;
@@ -368,6 +371,7 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
         live->interior_remaster_enabled = advIntEn;
         live->interior_darkness = advIntDark;
         live->interior_light_strength = advIntLight;
+        live->diorama_zoom = std::clamp(advCamZoom, 0.70f, 1.55f);
         live->internal_scale_override = (advScale >= 1 && advScale <= 4) ? advScale : 0;
         Port_Config_SetInternalScale((u8)((advScale >= 1 && advScale <= 4) ? advScale : 1));
         needConfigSave = true;
@@ -674,6 +678,7 @@ JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeApplyAllSettings(
     c.cloud_shadow_strength = cloudShadowStrength;
     c.cloud_drift_speed = cloudDriftSpeed;
     c.sun_rays_overworld = sunRaysIntensity;
+    c.god_rays_intensity = sunRaysIntensity * 3.0f;
     c.fog_intensity = lowFogIntensity;
     c.atmosphere_enabled = (cloudShadowStrength > 0.005f || sunRaysIntensity > 0.005f || lowFogIntensity > 0.005f);
 
@@ -681,7 +686,8 @@ JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeApplyAllSettings(
     c.particles_enabled = (particlesEnabled == JNI_TRUE);
     c.micro_texture_strength = microTextureStrength;
     c.normal_strength_bg = normalStrength;
-    c.surface_renewal_enabled = (microTextureStrength > 0.005f || contactAoStrength > 0.005f || normalStrength > 0.005f);
+    c.surface_renewal_enabled = (microTextureStrength > 0.005f || contactAoStrength > 0.005f || normalStrength > 0.005f ||
+                                 c.normal_strength_obj > 0.005f);
 
     sMail.configDirty = true;
     sMail.widescreenMode = (int)widescreenMode;
@@ -732,7 +738,7 @@ JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeApplyAdvancedGraph
     jint internalScale, jboolean shadowsEnabled, jint shadowQuality, jboolean contactAoEnabled,
     jboolean lightingEnabled, jboolean bloomEnabled, jfloat normalStrengthObj, jfloat waterIntensity,
     jfloat vignetteIntensity, jint particleLimit, jboolean interiorRemasterEnabled,
-    jfloat interiorDarkness, jfloat interiorLightStrength) {
+    jfloat interiorDarkness, jfloat interiorLightStrength, jfloat cameraZoom) {
     std::lock_guard<std::mutex> lk(sMail.mu);
     EnsureStagedLocked();
     sMail.internalScale = (int)internalScale;
@@ -748,6 +754,7 @@ JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeApplyAdvancedGraph
     sMail.interiorRemasterEnabled = (interiorRemasterEnabled == JNI_TRUE);
     sMail.interiorDarkness = interiorDarkness;
     sMail.interiorLightStrength = interiorLightStrength;
+    sMail.cameraZoom = cameraZoom;
 
     Hd2dConfig& c = sMail.staged;
     c.preset = (sMail.shadowQuality < 0) ? 0 : (sMail.shadowQuality > 2 ? 2 : sMail.shadowQuality);
@@ -777,6 +784,7 @@ JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeApplyAdvancedGraph
     c.interior_remaster_enabled = sMail.interiorRemasterEnabled;
     c.interior_darkness = interiorDarkness;
     c.interior_light_strength = interiorLightStrength;
+    c.diorama_zoom = std::clamp(cameraZoom, 0.70f, 1.55f);
     sMail.advGfxDirty = true;
 }
 
