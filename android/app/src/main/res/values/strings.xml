@@ -251,4 +251,27 @@
     <string name="portrait_layout_label">Portrait Screen Mode</string>
     <string name="portrait_layout_expanded">Native Full-Screen (Expanded)</string>
     <string name="portrait_layout_classic">Classic (Top + Controls Below)</string>
+
+    <!-- Living World: Wind & Day/Night Cycle -->
+    <string name="sec_living_world">Living World: Wind &amp; Day/Night</string>
+    <string name="toggle_wind">Dynamic Wind (Gusts)</string>
+    <string name="toggle_wind_sub">Intermittent breezes swaying trees, tall grass &amp; leaves</string>
+    <string name="wind_intensity_label">Wind Intensity</string>
+    <string name="wind_subtle">Subtle</string>
+    <string name="wind_normal">Normal</string>
+    <string name="wind_strong">Strong</string>
+    <string name="toggle_day_night">Day / Night Cycle</string>
+    <string name="toggle_day_night_sub">Continuous sun &amp; moonlight with dynamic shadows</string>
+    <string name="day_duration_label">Day Duration</string>
+    <string name="day_dur_12m">12 min</string>
+    <string name="day_dur_24m">24 min (Default)</string>
+    <string name="day_dur_48m">48 min</string>
+    <string name="day_dur_system">System Clock</string>
+    <string name="day_dur_fixed">Fixed Time</string>
+    <string name="slider_fixed_hour">In-Game Time (%1$s)</string>
+    <string name="day_presets_label">Quick Time Shortcuts</string>
+    <string name="time_dawn">Dawn</string>
+    <string name="time_noon">Noon</string>
+    <string name="time_sunset">Sunset</string>
+    <string name="time_night">Night</string>
 </resources>

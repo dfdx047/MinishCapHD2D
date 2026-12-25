@@ -74,6 +74,13 @@ void main() {
         float rd = (r - 0.68) * 6.5;
         float ring = exp(-(rd * rd));
         alpha = ring * smoothstep(1.0, 0.85, r);
+    } else if (shape == 4) {
+        /* Subtle translucent ground wind streak ribbon gliding with intermittent gusts */
+        float lx = vLocalUv.x;
+        float ly = vLocalUv.y + sin(lx * 3.14159 + vShapeParam.y) * 0.18;
+        float endFade = smoothstep(1.0, 0.25, abs(lx));
+        float ribbon = exp(-(ly * ly) * 26.0);
+        alpha = ribbon * endFade;
     } else {
         /* Crisp 4-point pixel-art star sparkle (✦ — ALTTP t02/t08 forest spores,
          * magic motes, portals & sword charge): pixel-grid snapped arms + bright core! */

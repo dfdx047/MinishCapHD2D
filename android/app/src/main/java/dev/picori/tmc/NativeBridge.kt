@@ -17,7 +17,8 @@ data class TelemetrySnapshot(
     val inMenu: Boolean = true,
     val ffSpeed: Int = 1,
     val toastSeq: Int = 0,
-    val toastCode: Int = 0
+    val toastCode: Int = 0,
+    val gameHour: Float = 10.5f
 )
 
 /**
@@ -120,6 +121,16 @@ object NativeBridge {
 
     @JvmStatic
     external fun nativeSetPortraitLayoutMode(mode: Int)
+
+    @JvmStatic
+    external fun nativeApplyWorldCycleSettings(
+        windEnabled: Boolean,
+        windIntensity: Int,
+        dayNightEnabled: Boolean,
+        dayNightMode: Int,
+        dayNightHour: Float,
+        forceHour: Boolean
+    )
 
     @JvmStatic
     external fun nativeSetDisplayRefreshHz(hz: Int)
@@ -246,6 +257,15 @@ object NativeBridge {
                 sharpness = settings.screenFilterSharpness
             )
             nativeSetPortraitLayoutMode(settings.portraitLayoutMode)
+            val forceHour = (settings.dayNightMode == Hd2dSettings.DAY_NIGHT_FIXED)
+            nativeApplyWorldCycleSettings(
+                windEnabled = settings.windEnabled,
+                windIntensity = settings.windIntensity,
+                dayNightEnabled = settings.dayNightEnabled,
+                dayNightMode = settings.dayNightMode,
+                dayNightHour = settings.dayNightHour,
+                forceHour = forceHour
+            )
         } catch (t: Throwable) {
             Log.w(TAG, "applySettings ignored before native init", t)
         }

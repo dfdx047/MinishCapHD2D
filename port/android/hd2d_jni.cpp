@@ -53,6 +53,13 @@ struct LiveMailbox {
     bool displayFilterDirty = false;
     bool portraitModeDirty = false;
     int portraitLayoutMode = 0;    /* 0 = Native Expanded Full-Screen, 1 = Classic Top */
+    bool worldCycleDirty = false;
+    bool windEnabled = true;
+    int windIntensity = 1;
+    bool dayNightEnabled = true;
+    int dayNightMode = 0;
+    float dayNightHour = 10.5f;
+    bool dayNightHourForced = false;
     int targetFps = -1;            /* -1 = Display/Auto, 0 = Unlimited, 30/60/90/120/144 */
     bool vsyncEnabled = true;
     bool gbaColorCorrection = true;
@@ -188,6 +195,13 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
     bool dfDirty = false;
     bool pmDirty = false;
     int pmMode = 0;
+    bool wcDirty = false;
+    bool wcWindEn = true;
+    int wcWindInt = 1;
+    bool wcDnEn = true;
+    int wcDnMode = 0;
+    float wcDnHour = 10.5f;
+    bool wcDnHourForced = false;
     int dfTargetFps = -1;
     bool dfVsync = true;
     bool dfGbaCc = true;
@@ -236,6 +250,17 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
             pmMode = sMail.portraitLayoutMode;
             sMail.portraitModeDirty = false;
         }
+        if (sMail.worldCycleDirty) {
+            wcDirty = true;
+            wcWindEn = sMail.windEnabled;
+            wcWindInt = sMail.windIntensity;
+            wcDnEn = sMail.dayNightEnabled;
+            wcDnMode = sMail.dayNightMode;
+            wcDnHour = sMail.dayNightHour;
+            wcDnHourForced = sMail.dayNightHourForced;
+            sMail.worldCycleDirty = false;
+            sMail.dayNightHourForced = false;
+        }
         saveSlot = sMail.pendingSaveSlot;
         sMail.pendingSaveSlot = 0;
         loadSlot = sMail.pendingLoadSlot;
@@ -264,6 +289,18 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
     if (pmDirty) {
         Hd2dConfig* live = Hd2d_Config_GetMutable();
         live->portrait_layout_mode = (pmMode == 1) ? 1 : 0;
+        Hd2d_Config_Save();
+    }
+    if (wcDirty) {
+        Hd2dConfig* live = Hd2d_Config_GetMutable();
+        live->wind_enabled = wcWindEn;
+        live->wind_intensity = (wcWindInt < 0) ? 0 : (wcWindInt > 2 ? 2 : wcWindInt);
+        live->day_night_enabled = wcDnEn;
+        live->day_night_mode = (wcDnMode < 0) ? 0 : (wcDnMode > 4 ? 4 : wcDnMode);
+        if (wcDnHourForced || live->day_night_mode == 4) {
+            live->day_night_hour = wcDnHour;
+            Hd2d_World_SetHour(wcDnHour);
+        }
         Hd2d_Config_Save();
     }
     if (wsDirty) {
@@ -588,6 +625,29 @@ JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeSetPortraitLayoutM
     sMail.portraitModeDirty = true;
 }
 
+JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeApplyWorldCycleSettings(
+    JNIEnv*, jclass, jboolean windEnabled, jint windIntensity, jboolean dayNightEnabled, jint dayNightMode,
+    jfloat dayNightHour, jboolean forceHour) {
+    std::lock_guard<std::mutex> lk(sMail.mu);
+    EnsureStagedLocked();
+    sMail.windEnabled = (windEnabled == JNI_TRUE);
+    sMail.windIntensity = (int)windIntensity;
+    sMail.dayNightEnabled = (dayNightEnabled == JNI_TRUE);
+    sMail.dayNightMode = (int)dayNightMode;
+    sMail.dayNightHour = dayNightHour;
+    if (forceHour == JNI_TRUE) {
+        sMail.dayNightHourForced = true;
+    }
+    sMail.staged.wind_enabled = sMail.windEnabled;
+    sMail.staged.wind_intensity = sMail.windIntensity;
+    sMail.staged.day_night_enabled = sMail.dayNightEnabled;
+    sMail.staged.day_night_mode = sMail.dayNightMode;
+    if (forceHour == JNI_TRUE || sMail.dayNightMode == 4) {
+        sMail.staged.day_night_hour = dayNightHour;
+    }
+    sMail.worldCycleDirty = true;
+}
+
 JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeSetDisplayRefreshHz(JNIEnv*, jclass, jint hz) {
     if (hz >= 30 && hz <= 360) {
         const int prev = sDisplayRefreshHz.exchange((int)hz, std::memory_order_relaxed);
@@ -733,12 +793,13 @@ JNIEXPORT jstring JNICALL Java_dev_picori_tmc_NativeBridge_nativeGetTelemetryJso
     const int ffSpeed = Port_Android_GetFastForwardMultiplier();
     const int toastSeq = sHotkeyToastSeq.load(std::memory_order_relaxed);
     const int toastCode = sHotkeyToastCode.load(std::memory_order_relaxed);
+    const float gameHour = Hd2d_World_GetHour();
     char buf[512];
     std::snprintf(buf, sizeof(buf),
                   "{\"fps\":%.1f,\"frametimeMs\":%.2f,\"biome\":%d,\"renderMode\":%d,\"gpu\":\"%s\",\"hdr\":\"%s\","
-                  "\"gamepad\":%s,\"inMenu\":%s,\"ffSpeed\":%d,\"toastSeq\":%d,\"toastCode\":%d}",
+                  "\"gamepad\":%s,\"inMenu\":%s,\"ffSpeed\":%d,\"toastSeq\":%d,\"toastCode\":%d,\"gameHour\":%.2f}",
                   fps, ft, biome, mode, gpu.c_str(), hdr.c_str(), pad ? "true" : "false", inMenu ? "true" : "false",
-                  ffSpeed, toastSeq, toastCode);
+                  ffSpeed, toastSeq, toastCode, gameHour);
     return env->NewStringUTF(buf);
 }
 

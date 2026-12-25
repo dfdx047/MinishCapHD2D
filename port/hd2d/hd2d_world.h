@@ -137,9 +137,28 @@ typedef struct Hd2dWorldSnapshot {
 
     /* Elapsed time in seconds for organic flicker / water / atmosphere / particles. */
     float time_sec;
+
+    /* Living World: Intermittent Gusting Wind (Overworld only; 0 in interiors/dungeons). */
+    float wind_strength; /* 0.0 during calm, ~0.4..1.4 during active gust */
+    float wind_dir_x;    /* normalized gust travel X */
+    float wind_dir_y;    /* normalized gust travel Y */
+    float wind_phase;    /* continuously advancing gust wave phase */
+
+    /* Full Continuous Day/Night Cycle (24 min default; persisted in Hd2dConfig). */
+    bool day_night_active;       /* true when overworld/forest uses continuous day/night */
+    float game_hour;             /* 0.0 .. 24.0 */
+    float night_factor;          /* 0.0 = day, 1.0 = full moonlight night */
+    float day_sun_azimuth_deg;   /* dynamic sun/moon azimuth */
+    float day_sun_elevation_deg; /* dynamic sun/moon elevation */
+    float day_sun_rgb[3];        /* directional key color */
+    float day_ambient_rgb[3];    /* sky ambient fill */
+    float day_shadow_tint[3];    /* dynamic shadow tint */
+    float day_fog_rgb[3];        /* sky/atmosphere fog color */
 } Hd2dWorldSnapshot;
 
 void Hd2d_World_ResetSmoothing(void);
+void Hd2d_World_SetHour(float hour);
+float Hd2d_World_GetHour(void);
 void Hd2d_World_Collect(Hd2dWorldSnapshot* out, int frame_width, int frame_height, float dt_sec);
 const char* Hd2d_Biome_Name(int biome);
 

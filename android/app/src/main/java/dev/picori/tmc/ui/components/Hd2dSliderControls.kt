@@ -472,6 +472,105 @@ fun Hd2dGraphicsControlsList(
         )
     }
 
+    // 6b. Living World: Intermittent Gusting Wind & Full 24-min Day/Night Cycle
+    ZeldaSectionCard(
+        title = stringResource(R.string.sec_living_world),
+        initiallyExpanded = false,
+        compact = compact
+    ) {
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.toggle_wind),
+            subtitle = stringResource(R.string.toggle_wind_sub),
+            checked = settings.windEnabled,
+            onCheckedChange = { onUpdate(settings.copy(windEnabled = it)) }
+        )
+        AnimatedVisibility(visible = settings.windEnabled) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.wind_intensity_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ZeldaColors.TextSecondary
+                )
+                ZeldaChoiceRow(
+                    options = listOf(
+                        Hd2dSettings.WIND_SUBTLE to stringResource(R.string.wind_subtle),
+                        Hd2dSettings.WIND_NORMAL to stringResource(R.string.wind_normal),
+                        Hd2dSettings.WIND_STRONG to stringResource(R.string.wind_strong)
+                    ),
+                    selectedValue = settings.windIntensity,
+                    onSelected = { onUpdate(settings.copy(windIntensity = it)) }
+                )
+            }
+        }
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.toggle_day_night),
+            subtitle = stringResource(R.string.toggle_day_night_sub),
+            checked = settings.dayNightEnabled,
+            onCheckedChange = { onUpdate(settings.copy(dayNightEnabled = it)) }
+        )
+        AnimatedVisibility(visible = settings.dayNightEnabled) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.day_duration_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ZeldaColors.TextSecondary
+                )
+                ZeldaChoiceRow(
+                    options = listOf(
+                        Hd2dSettings.DAY_NIGHT_12M to stringResource(R.string.day_dur_12m),
+                        Hd2dSettings.DAY_NIGHT_24M to stringResource(R.string.day_dur_24m),
+                        Hd2dSettings.DAY_NIGHT_48M to stringResource(R.string.day_dur_48m),
+                        Hd2dSettings.DAY_NIGHT_SYSTEM to stringResource(R.string.day_dur_system),
+                        Hd2dSettings.DAY_NIGHT_FIXED to stringResource(R.string.day_dur_fixed)
+                    ),
+                    selectedValue = settings.dayNightMode,
+                    onSelected = { onUpdate(settings.copy(dayNightMode = it)) }
+                )
+                if (settings.dayNightMode == Hd2dSettings.DAY_NIGHT_FIXED) {
+                    val hr = settings.dayNightHour.coerceIn(0f, 23.95f)
+                    val hh = hr.toInt()
+                    val mm = ((hr - hh) * 60f).toInt().coerceIn(0, 59)
+                    ZeldaLabeledSlider(
+                        label = stringResource(R.string.slider_fixed_hour, String.format(java.util.Locale.US, "%02d:%02d", hh, mm)),
+                        value = hr,
+                        valueRange = 0f..23.95f,
+                        valueFormat = "%.1fh",
+                        onValueChange = { onUpdate(settings.copy(dayNightHour = it)) }
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.day_presets_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ZeldaColors.TextSecondary
+                )
+                ZeldaChoiceRow(
+                    options = listOf(
+                        6 to stringResource(R.string.time_dawn),
+                        12 to stringResource(R.string.time_noon),
+                        17 to stringResource(R.string.time_sunset),
+                        22 to stringResource(R.string.time_night)
+                    ),
+                    selectedValue = if (settings.dayNightMode == Hd2dSettings.DAY_NIGHT_FIXED) settings.dayNightHour.toInt() else -1,
+                    onSelected = { presetH ->
+                        val exactH = when (presetH) {
+                            6 -> 6.0f
+                            12 -> 12.5f
+                            17 -> 17.75f
+                            else -> 22.5f
+                        }
+                        onUpdate(settings.copy(dayNightMode = Hd2dSettings.DAY_NIGHT_FIXED, dayNightHour = exactH))
+                    }
+                )
+            }
+        }
+    }
+
     // 7. Live 50/50 Split Compare
     ZeldaSectionCard(
         title = stringResource(R.string.sec_compare),

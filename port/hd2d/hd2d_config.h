@@ -117,6 +117,13 @@ typedef struct Hd2dConfig {
 
     /* Android Portrait Layout Mode: 0 = Native Expanded Full-Screen (1:1), 1 = Classic Top */
     int portrait_layout_mode;
+
+    /* Living World: Intermittent Gusting Wind + Full Day/Night Cycle (24 min default) */
+    bool wind_enabled;
+    int wind_intensity;       /* 0 = Subtle, 1 = Normal (default), 2 = Strong */
+    bool day_night_enabled;
+    int day_night_mode;       /* 0 = 24 min (default), 1 = 12 min, 2 = 48 min, 3 = System Clock, 4 = Fixed Hour */
+    float day_night_hour;     /* 0.0..24.0 current/fixed in-game hour (persisted across sessions) */
 } Hd2dConfig;
 
 void Hd2d_Config_SetDefaults(Hd2dConfig* cfg);

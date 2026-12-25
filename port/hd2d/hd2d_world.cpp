@@ -7,10 +7,12 @@
  */
 
 #include "hd2d_world.h"
+#include "hd2d_config.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 
 extern "C" {
 #define this this_ptr
@@ -57,6 +59,212 @@ struct SmoothBiomeState {
 };
 
 SmoothBiomeState sSmooth;
+
+/* Intermittent Gusting Wind State Machine (Overworld only). */
+enum WindPhaseState {
+    WIND_CALM = 0,
+    WIND_RAMP_IN = 1,
+    WIND_GUST = 2,
+    WIND_FADE_OUT = 3,
+};
+
+struct WindController {
+    WindPhaseState state = WIND_CALM;
+    float timer = 4.5f;     /* Initial calm before first gentle gust (~4.5s) */
+    float duration = 4.5f;
+    float peak = 0.90f;
+    float angleRad = -0.34f; /* WSW -> ENE breeze */
+    float phase = 0.0f;
+    uint32_t rng = 0x7A3D19E5u;
+};
+
+WindController sWind;
+
+struct DayNightClockState {
+    bool initialized = false;
+    float hour = 10.5f;
+    float saveAccumSec = 0.0f;
+};
+
+DayNightClockState sClock;
+
+float WindRand01(void) {
+    sWind.rng ^= sWind.rng << 13;
+    sWind.rng ^= sWind.rng >> 17;
+    sWind.rng ^= sWind.rng << 5;
+    return (float)(sWind.rng & 0x00FFFFFFu) * (1.0f / 16777216.0f);
+}
+
+float Smoothstep01(float x) {
+    x = std::max(0.0f, std::min(1.0f, x));
+    return x * x * (3.0f - 2.0f * x);
+}
+
+void UpdateWindController(float dt_sec, bool outdoor, const Hd2dConfig* cfg, Hd2dWorldSnapshot* out) {
+    if (!cfg || !cfg->wind_enabled || !outdoor) {
+        out->wind_strength = 0.0f;
+        out->wind_dir_x = 0.94f;
+        out->wind_dir_y = -0.34f;
+        out->wind_phase = sWind.phase;
+        return;
+    }
+
+    const float intMul = (cfg->wind_intensity <= 0) ? 0.55f : (cfg->wind_intensity >= 2 ? 1.45f : 1.00f);
+    sWind.timer -= dt_sec;
+    if (sWind.timer <= 0.0f) {
+        switch (sWind.state) {
+            case WIND_CALM:
+                sWind.state = WIND_RAMP_IN;
+                sWind.duration = 1.2f;
+                sWind.timer = sWind.duration;
+                sWind.peak = 0.72f + 0.34f * WindRand01();
+                sWind.angleRad = -0.34f + (WindRand01() - 0.5f) * 0.55f;
+                break;
+            case WIND_RAMP_IN:
+                sWind.state = WIND_GUST;
+                sWind.duration = 2.5f + 3.0f * WindRand01(); /* 2.5s .. 5.5s gust */
+                sWind.timer = sWind.duration;
+                break;
+            case WIND_GUST:
+                sWind.state = WIND_FADE_OUT;
+                sWind.duration = 1.8f;
+                sWind.timer = sWind.duration;
+                break;
+            case WIND_FADE_OUT:
+            default:
+                sWind.state = WIND_CALM;
+                sWind.duration = 8.0f + 14.0f * WindRand01(); /* 8s .. 22s calm */
+                sWind.timer = sWind.duration;
+                break;
+        }
+    }
+
+    const float prog = (sWind.duration > 1e-4f) ? (1.0f - std::max(0.0f, sWind.timer) / sWind.duration) : 1.0f;
+    float env = 0.0f;
+    if (sWind.state == WIND_RAMP_IN) {
+        env = Smoothstep01(prog) * sWind.peak;
+    } else if (sWind.state == WIND_GUST) {
+        const float wave = 0.80f + 0.20f * std::sin(sSmooth.time_sec * 2.6f) * std::cos(sSmooth.time_sec * 1.45f);
+        env = sWind.peak * wave;
+    } else if (sWind.state == WIND_FADE_OUT) {
+        env = (1.0f - Smoothstep01(prog)) * sWind.peak;
+    }
+
+    const float str = env * intMul;
+    sWind.phase += dt_sec * (1.2f + str * 4.4f);
+    out->wind_strength = str;
+    out->wind_dir_x = std::cos(sWind.angleRad);
+    out->wind_dir_y = std::sin(sWind.angleRad);
+    out->wind_phase = sWind.phase;
+}
+
+struct DayKeyFrame {
+    float hour;
+    float azDeg;
+    float elDeg;
+    float sun[3];
+    float amb[3];
+    float shad[3];
+    float fog[3];
+    float night;
+};
+
+void EvaluateDayNightCycle(float dt_sec, bool outdoor, const Hd2dConfig* cfg, Hd2dWorldSnapshot* out) {
+    if (!sClock.initialized) {
+        sClock.hour = (cfg && cfg->day_night_hour >= 0.0f && cfg->day_night_hour < 24.0f) ? cfg->day_night_hour : 10.5f;
+        sClock.initialized = true;
+    }
+    const bool enabled = (cfg && cfg->day_night_enabled);
+    const int mode = cfg ? cfg->day_night_mode : 0;
+
+    if (enabled) {
+        if (mode == 3) {
+            /* Real system clock */
+            std::time_t now = std::time(nullptr);
+            std::tm localTm{};
+#if defined(_WIN32)
+            localtime_s(&localTm, &now);
+#else
+            localtime_r(&now, &localTm);
+#endif
+            sClock.hour = (float)localTm.tm_hour + (float)localTm.tm_min / 60.0f + (float)localTm.tm_sec / 3600.0f;
+        } else if (mode == 4) {
+            /* Fixed user-selected hour */
+            sClock.hour = std::fmod(std::max(0.0f, cfg->day_night_hour), 24.0f);
+        } else {
+            /* Continuous cycle: 0 = 24 min (default), 1 = 12 min, 2 = 48 min */
+            const float dayRealSecs = (mode == 1) ? (12.0f * 60.0f) : (mode == 2 ? (48.0f * 60.0f) : (24.0f * 60.0f));
+            sClock.hour = std::fmod(sClock.hour + dt_sec * (24.0f / dayRealSecs), 24.0f);
+            sClock.saveAccumSec += dt_sec;
+            if (sClock.saveAccumSec >= 15.0f) {
+                sClock.saveAccumSec = 0.0f;
+                Hd2dConfig* mut = Hd2d_Config_GetMutable();
+                if (mut && mut->day_night_mode != 4) {
+                    mut->day_night_hour = sClock.hour;
+                }
+            }
+        }
+    }
+
+    out->game_hour = sClock.hour;
+    out->day_night_active = enabled && outdoor && !out->is_twilight_area;
+
+    /* 6-phase continuous spline keyframes wrapping 0..24h seamlessly (zero jumps!).
+     * Midnight/Night stays 100% playable with luminous silver-blue moonlight + vivid point lights! */
+    static const DayKeyFrame kKeys[] = {
+        /* 00:00 Midnight (Silver-blue moonlight, crisp shadows, 100% legible) */
+        {  0.0f,  95.0f, 44.0f, { 0.25f, 0.34f, 0.52f }, { 0.33f, 0.43f, 0.64f }, { 0.26f, 0.34f, 0.56f }, { 0.18f, 0.27f, 0.45f }, 1.00f },
+        /* 04:30 Pre-Dawn */
+        {  4.5f, 152.0f, 32.0f, { 0.26f, 0.33f, 0.48f }, { 0.34f, 0.42f, 0.62f }, { 0.28f, 0.35f, 0.56f }, { 0.22f, 0.30f, 0.48f }, 0.92f },
+        /* 06:00 Amanhecer (Rose-gold eastern sunrise, long dramatic shadows) */
+        {  6.0f,  18.0f, 24.0f, { 0.62f, 0.44f, 0.30f }, { 0.56f, 0.53f, 0.66f }, { 0.42f, 0.44f, 0.68f }, { 0.72f, 0.58f, 0.56f }, 0.24f },
+        /* 08:30 Manhã (Fresh golden morning) */
+        {  8.5f,  32.0f, 40.0f, { 0.52f, 0.49f, 0.40f }, { 0.55f, 0.58f, 0.65f }, { 0.40f, 0.54f, 0.78f }, { 0.62f, 0.76f, 0.88f }, 0.00f },
+        /* 12:30 Meio-Dia (High bright sun, short grounded shadows, vibrant Capcom daylight) */
+        { 12.5f,  78.0f, 58.0f, { 0.54f, 0.52f, 0.46f }, { 0.58f, 0.60f, 0.65f }, { 0.42f, 0.56f, 0.78f }, { 0.58f, 0.74f, 0.88f }, 0.00f },
+        /* 15:30 Tarde */
+        { 15.5f, 126.0f, 44.0f, { 0.56f, 0.48f, 0.36f }, { 0.56f, 0.56f, 0.63f }, { 0.40f, 0.50f, 0.74f }, { 0.68f, 0.70f, 0.76f }, 0.00f },
+        /* 17:45 Golden Hour / Pôr do Sol (Rich amber sun, long warm western shadows) */
+        { 17.75f, 156.0f, 23.0f, { 0.70f, 0.44f, 0.22f }, { 0.52f, 0.46f, 0.56f }, { 0.38f, 0.38f, 0.62f }, { 0.76f, 0.50f, 0.40f }, 0.20f },
+        /* 19:30 Crepúsculo (Indigo dusk + fading coral glow) */
+        { 19.5f, 170.0f, 26.0f, { 0.36f, 0.28f, 0.40f }, { 0.36f, 0.40f, 0.60f }, { 0.28f, 0.32f, 0.56f }, { 0.34f, 0.34f, 0.54f }, 0.78f },
+        /* 21:30 Noite (Moonlight rises) */
+        { 21.5f,  42.0f, 38.0f, { 0.26f, 0.35f, 0.52f }, { 0.33f, 0.43f, 0.64f }, { 0.26f, 0.34f, 0.56f }, { 0.18f, 0.27f, 0.45f }, 1.00f },
+        /* 24:00 Wrap */
+        { 24.0f,  95.0f, 44.0f, { 0.25f, 0.34f, 0.52f }, { 0.33f, 0.43f, 0.64f }, { 0.26f, 0.34f, 0.56f }, { 0.18f, 0.27f, 0.45f }, 1.00f },
+    };
+    constexpr int kNumKeys = (int)(sizeof(kKeys) / sizeof(kKeys[0]));
+    const float h = std::max(0.0f, std::min(23.999f, sClock.hour));
+    int i0 = 0;
+    for (int i = 0; i < kNumKeys - 1; ++i) {
+        if (h >= kKeys[i].hour && h <= kKeys[i + 1].hour) {
+            i0 = i;
+            break;
+        }
+    }
+    const DayKeyFrame& a = kKeys[i0];
+    const DayKeyFrame& b = kKeys[i0 + 1];
+    const float span = std::max(0.001f, b.hour - a.hour);
+    const float t = Smoothstep01((h - a.hour) / span);
+
+    /* Shortest-arc azimuth interpolation across twilight/moonrise */
+    float dAz = b.azDeg - a.azDeg;
+    if (dAz > 180.0f) dAz -= 360.0f;
+    if (dAz < -180.0f) dAz += 360.0f;
+    float az = a.azDeg + dAz * t;
+    if (az < 0.0f) az += 360.0f;
+    if (az >= 360.0f) az -= 360.0f;
+
+    out->day_sun_azimuth_deg = az;
+    out->day_sun_elevation_deg = a.elDeg + (b.elDeg - a.elDeg) * t;
+    out->night_factor = enabled ? (a.night + (b.night - a.night) * t) : 0.0f;
+    for (int c = 0; c < 3; ++c) {
+        out->day_sun_rgb[c] = a.sun[c] + (b.sun[c] - a.sun[c]) * t;
+        out->day_ambient_rgb[c] = a.amb[c] + (b.amb[c] - a.amb[c]) * t;
+        out->day_shadow_tint[c] = a.shad[c] + (b.shad[c] - a.shad[c]) * t;
+        out->day_fog_rgb[c] = a.fog[c] + (b.fog[c] - a.fog[c]) * t;
+    }
+}
 
 float Clamp01(float v) {
     return std::max(0.0f, std::min(1.0f, v));
@@ -910,6 +1118,17 @@ extern "C" void Hd2d_World_ResetSmoothing(void) {
     sSmooth.initialized = false;
 }
 
+extern "C" void Hd2d_World_SetHour(float hour) {
+    if (hour >= 0.0f && hour < 24.0f) {
+        sClock.hour = hour;
+        sClock.initialized = true;
+    }
+}
+
+extern "C" float Hd2d_World_GetHour(void) {
+    return sClock.initialized ? sClock.hour : 10.5f;
+}
+
 extern "C" const char* Hd2d_Biome_Name(int biome) {
     switch (biome) {
         case HD2D_BIOME_OVERWORLD:
@@ -1007,6 +1226,10 @@ extern "C" void Hd2d_World_Collect(Hd2dWorldSnapshot* out, int frame_width, int 
         ((metaFlags & (AR_IS_DUNGEON | AR_IS_MOLE_CAVE)) != 0u) ||
         (biome == HD2D_BIOME_DUNGEON) || (biome == HD2D_BIOME_LAVA);
     out->is_clean_interior = (!isOutdoorOpenSky && !isDungeonOrCave && gArea.lightType == 0);
+
+    const Hd2dConfig* cfg = Hd2d_Config_Get();
+    UpdateWindController(dt_sec, isOutdoorOpenSky && !isDungeonOrCave, cfg, out);
+    EvaluateDayNightCycle(dt_sec, isOutdoorOpenSky && !isDungeonOrCave, cfg, out);
 
     float targetDarkness = 0.0f;
     if (gArea.lightType == 1 || gArea.lightType == 2) {

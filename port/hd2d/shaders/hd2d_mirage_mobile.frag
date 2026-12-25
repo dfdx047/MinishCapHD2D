@@ -88,11 +88,34 @@ void main() {
     highp vec2 roomPx = vec2(vWorld.x, vWorld.z * invZ);
     highp vec2 screenPx = clampedUv * logicalSize;
 
-    /* 8x8 MaterialMap lookup (water / lava / swamp / ice). */
+    /* 8x8 MaterialMap lookup (water / lava / swamp / ice / tall grass). */
     highp vec2 matUv = ((screenPx + u.occInfoAndWater.xy) * 0.125) / max(u.occInfoAndWater.zw, vec2(1.0));
     int matId = 0;
+    int auxVal = 0;
     if (matUv.x >= 0.0 && matUv.x <= 1.0 && matUv.y >= 0.0 && matUv.y <= 1.0) {
-        matId = int(floor(texture(uMatTex, matUv).r * 255.0 / 25.0 + 0.5));
+        vec4 mc = texture(uMatTex, matUv);
+        matId = int(floor(mc.r * 255.0 / 25.0 + 0.5));
+        auxVal = int(floor(mc.a * 255.0 + 0.5));
+    }
+
+    /* Lightweight pixel-crisp wind gust micro-sway on outdoor canopies & tall grass (Adreno 610 safe). */
+    int biome = int(u.ambientAndBiome.w + 0.5);
+    float windStr = u.reliefAndWind.w;
+    if (biome <= 1 && windStr > 0.02 && !isEntity) {
+        bool isTallGrass = (matId == 2) && (auxVal >= 185 && auxVal <= 215);
+        bool isFoliageHue = (albedo.g >= albedo.r * 0.88 && albedo.g >= albedo.b * 1.04 && albedo.g > 0.16);
+        if (isTallGrass || (isBg1Canopy && isFoliageHue)) {
+            highp vec2 wAbs = roomPx + u.worldOrigin.xy;
+            float wave = sin(u.reliefAndWind.z - wAbs.x * 0.026 + wAbs.y * 0.015);
+            float mpx = floor(clamp(wave * windStr * 1.35, -1.5, 1.5) + 0.5);
+            if (abs(mpx) >= 0.5) {
+                highp vec2 sUv = clamp(clampedUv + vec2(mpx * invLog.x, 0.0), vec2(0.001), vec2(0.999));
+                vec4 sm = texture(uWorldMeta, sUv);
+                if ((isTallGrass && sm.b < 0.5) || (!isTallGrass && sm.a > 0.5 && sm.b < 0.5)) {
+                    albedo = texture(uWorldColor, sharpPixelUv(sUv, logicalSize)).rgb;
+                }
+            }
+        }
     }
 
     float t = u.scrollAndTime.z;
@@ -112,7 +135,6 @@ void main() {
     }
 
     /* 3-step organic BG1 canopy & character shadow raymarch (3 texture fetches total!). */
-    int biome = int(u.ambientAndBiome.w + 0.5);
     float shadowVis = 1.0;
     if (biome <= 1 && !isBg1Canopy && u.sunDirAndShadow.w > 0.005) {
         highp vec2 s2d = vec2(u.sunDirAndShadow.x, u.sunDirAndShadow.z);

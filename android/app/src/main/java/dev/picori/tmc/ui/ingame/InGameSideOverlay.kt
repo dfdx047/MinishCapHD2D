@@ -502,8 +502,12 @@ private fun FpsTelemetryPill(
 @Composable
 private fun OverlayHeaderTelemetryLine(telemetryState: State<TelemetrySnapshot>) {
     val telemetry = telemetryState.value
+    val hr = telemetry.gameHour.coerceIn(0f, 23.99f)
+    val hh = hr.toInt()
+    val mm = ((hr - hh) * 60f).toInt().coerceIn(0, 59)
+    val clockStr = String.format(Locale.US, "%02d:%02d", hh, mm)
     Text(
-        text = "${telemetry.gpu} • ${String.format(Locale.US, "%.0f FPS", telemetry.fps)}",
+        text = "${telemetry.gpu} • ${String.format(Locale.US, "%.0f FPS", telemetry.fps)} • $clockStr",
         style = MaterialTheme.typography.labelMedium,
         color = ZeldaColors.HyruleEmerald,
         maxLines = 1

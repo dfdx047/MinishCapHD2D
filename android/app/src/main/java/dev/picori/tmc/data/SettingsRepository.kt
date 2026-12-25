@@ -97,6 +97,11 @@ private object Hd2dSettingsJsonSerializer : Serializer<Hd2dSettings> {
             particlesEnabled = j.optBoolean("particlesEnabled", d.particlesEnabled),
             microTextureStrength = j.optFloat("microTextureStrength", d.microTextureStrength).coerceIn(0f, 1.5f),
             normalStrength = j.optFloat("normalStrength", d.normalStrength).coerceIn(0f, 1.5f),
+            windEnabled = j.optBoolean("windEnabled", d.windEnabled),
+            windIntensity = j.optInt("windIntensity", d.windIntensity).coerceIn(0, 2),
+            dayNightEnabled = j.optBoolean("dayNightEnabled", d.dayNightEnabled),
+            dayNightMode = j.optInt("dayNightMode", d.dayNightMode).coerceIn(0, 4),
+            dayNightHour = j.optFloat("dayNightHour", d.dayNightHour).coerceIn(0f, 23.95f),
             widescreenMode = j.optInt("widescreenMode", d.widescreenMode).coerceIn(0, 3),
             gameOrientation = j.optInt("gameOrientation", d.gameOrientation).coerceIn(0, 2),
             portraitLayoutMode = j.optInt("portraitLayoutMode", d.portraitLayoutMode).coerceIn(0, 1),
@@ -170,6 +175,11 @@ private object Hd2dSettingsJsonSerializer : Serializer<Hd2dSettings> {
         put("particlesEnabled", s.particlesEnabled)
         put("microTextureStrength", s.microTextureStrength.toDouble())
         put("normalStrength", s.normalStrength.toDouble())
+        put("windEnabled", s.windEnabled)
+        put("windIntensity", s.windIntensity)
+        put("dayNightEnabled", s.dayNightEnabled)
+        put("dayNightMode", s.dayNightMode)
+        put("dayNightHour", s.dayNightHour.toDouble())
         put("widescreenMode", s.widescreenMode)
         put("gameOrientation", s.gameOrientation)
         put("portraitLayoutMode", s.portraitLayoutMode)

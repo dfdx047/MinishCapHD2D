@@ -251,4 +251,27 @@
     <string name="portrait_layout_label">Modo de Pantalla Vertical</string>
     <string name="portrait_layout_expanded">Pantalla Completa Nativa (Expandido)</string>
     <string name="portrait_layout_classic">Clásico (Arriba + Controles abajo)</string>
+
+    <!-- Mundo Vivo: Viento y Ciclo Día/Noche -->
+    <string name="sec_living_world">Mundo Vivo: Viento y Día/Noche</string>
+    <string name="toggle_wind">Viento Dinámico</string>
+    <string name="toggle_wind_sub">Ráfagas intermitentes meciendo copas, hierba alta y hojas</string>
+    <string name="wind_intensity_label">Intensidad del Viento</string>
+    <string name="wind_subtle">Sutil</string>
+    <string name="wind_normal">Normal</string>
+    <string name="wind_strong">Fuerte</string>
+    <string name="toggle_day_night">Ciclo Día y Noche</string>
+    <string name="toggle_day_night_sub">Sol y luz lunar continuos con sombras dinámicas</string>
+    <string name="day_duration_label">Duración del Día</string>
+    <string name="day_dur_12m">12 min</string>
+    <string name="day_dur_24m">24 min (Predeterminado)</string>
+    <string name="day_dur_48m">48 min</string>
+    <string name="day_dur_system">Reloj del Sistema</string>
+    <string name="day_dur_fixed">Hora Fija</string>
+    <string name="slider_fixed_hour">Hora en Juego (%1$s)</string>
+    <string name="day_presets_label">Atajos Rápidos</string>
+    <string name="time_dawn">Amanecer</string>
+    <string name="time_noon">Mediodía</string>
+    <string name="time_sunset">Atardecer</string>
+    <string name="time_night">Noche</string>
 </resources>

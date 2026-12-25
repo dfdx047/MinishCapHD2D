@@ -227,6 +227,37 @@ void Port_HD2D_DrawImGui(void) {
         ImGui::EndDisabled();
     }
 
+    if (ImGui::CollapsingHeader("Living World: Gusting Wind & Day/Night Cycle")) {
+        if (ImGui::Checkbox("Dynamic Wind (Intermittent Gusts)", &cfg->wind_enabled)) changed = true;
+        ImGui::BeginDisabled(!cfg->wind_enabled);
+        static const char* kWindInts[] = { "Subtle", "Normal", "Strong" };
+        if (ImGui::Combo("Wind Intensity", &cfg->wind_intensity, kWindInts, 3)) changed = true;
+        ImGui::EndDisabled();
+
+        if (ImGui::Checkbox("Day / Night Cycle (Overworld)", &cfg->day_night_enabled)) changed = true;
+        ImGui::BeginDisabled(!cfg->day_night_enabled);
+        static const char* kDayModes[] = { "24 min (Default)", "12 min", "48 min", "System Clock", "Fixed Time" };
+        if (ImGui::Combo("Day Duration", &cfg->day_night_mode, kDayModes, 5)) changed = true;
+        float liveHr = Hd2d_World_GetHour();
+        int hh = (int)liveHr;
+        int mm = (int)((liveHr - (float)hh) * 60.0f);
+        char timeLbl[32];
+        snprintf(timeLbl, sizeof(timeLbl), "%02d:%02d", hh, mm);
+        if (ImGui::SliderFloat("In-Game Time", &liveHr, 0.0f, 23.95f, timeLbl)) {
+            cfg->day_night_hour = liveHr;
+            Hd2d_World_SetHour(liveHr);
+            changed = true;
+        }
+        if (ImGui::SmallButton("Dawn (06:00)")) { cfg->day_night_hour = 6.0f; cfg->day_night_mode = 4; Hd2d_World_SetHour(6.0f); changed = true; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Noon (12:00)")) { cfg->day_night_hour = 12.0f; cfg->day_night_mode = 4; Hd2d_World_SetHour(12.0f); changed = true; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Sunset (17:45)")) { cfg->day_night_hour = 17.75f; cfg->day_night_mode = 4; Hd2d_World_SetHour(17.75f); changed = true; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Night (22:30)")) { cfg->day_night_hour = 22.5f; cfg->day_night_mode = 4; Hd2d_World_SetHour(22.5f); changed = true; }
+        ImGui::EndDisabled();
+    }
+
     if (ImGui::CollapsingHeader("Bloom & Cinematic Finishing")) {
         if (ImGui::Checkbox("Enable Selective Bloom", &cfg->bloom_enabled)) changed = true;
         if (cfg->bloom_enabled) {

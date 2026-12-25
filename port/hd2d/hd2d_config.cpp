@@ -134,6 +134,15 @@ void SanitizeConfig(Hd2dConfig* cfg) {
     if (cfg->portrait_layout_mode < 0 || cfg->portrait_layout_mode > 1) {
         cfg->portrait_layout_mode = 0;
     }
+    if (cfg->wind_intensity < 0 || cfg->wind_intensity > 2) {
+        cfg->wind_intensity = 1;
+    }
+    if (cfg->day_night_mode < 0 || cfg->day_night_mode > 4) {
+        cfg->day_night_mode = 0;
+    }
+    if (!(cfg->day_night_hour >= 0.0f && cfg->day_night_hour < 24.0f)) {
+        cfg->day_night_hour = 10.5f;
+    }
 }
 
 } // namespace
@@ -219,6 +228,12 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
     cfg->screen_filter_lcd_grid = 0.55f;
     cfg->screen_filter_sharpness = 1.00f;
     cfg->portrait_layout_mode = 0;
+
+    cfg->wind_enabled = true;
+    cfg->wind_intensity = 1;
+    cfg->day_night_enabled = true;
+    cfg->day_night_mode = 0;     /* 24 real minutes = 24 in-game hours */
+    cfg->day_night_hour = 10.5f; /* Bright sunlit morning on fresh start */
 }
 
 extern "C" void Hd2d_Config_Load(void) {
@@ -300,6 +315,11 @@ extern "C" void Hd2d_Config_Load(void) {
                     sCfg.screen_filter_lcd_grid = ReadOr(j, "screen_filter_lcd_grid", sCfg.screen_filter_lcd_grid);
                     sCfg.screen_filter_sharpness = ReadOr(j, "screen_filter_sharpness", sCfg.screen_filter_sharpness);
                     sCfg.portrait_layout_mode = ReadOr(j, "portrait_layout_mode", sCfg.portrait_layout_mode);
+                    sCfg.wind_enabled = ReadOr(j, "wind_enabled", sCfg.wind_enabled);
+                    sCfg.wind_intensity = ReadOr(j, "wind_intensity", sCfg.wind_intensity);
+                    sCfg.day_night_enabled = ReadOr(j, "day_night_enabled", sCfg.day_night_enabled);
+                    sCfg.day_night_mode = ReadOr(j, "day_night_mode", sCfg.day_night_mode);
+                    sCfg.day_night_hour = ReadOr(j, "day_night_hour", sCfg.day_night_hour);
                 }
             }
         } catch (const std::exception& e) {
@@ -406,6 +426,11 @@ extern "C" void Hd2d_Config_Save(void) {
         { "screen_filter_lcd_grid", sCfg.screen_filter_lcd_grid },
         { "screen_filter_sharpness", sCfg.screen_filter_sharpness },
         { "portrait_layout_mode", sCfg.portrait_layout_mode },
+        { "wind_enabled", sCfg.wind_enabled },
+        { "wind_intensity", sCfg.wind_intensity },
+        { "day_night_enabled", sCfg.day_night_enabled },
+        { "day_night_mode", sCfg.day_night_mode },
+        { "day_night_hour", sCfg.day_night_hour },
     };
 
     const std::filesystem::path p = ResolveConfigPath();

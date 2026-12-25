@@ -51,6 +51,13 @@ data class Hd2dSettings(
     val microTextureStrength: Float = 0.85f,       // 0..1.5
     val normalStrength: Float = 0.80f,             // 0..1.5
 
+    // ---- Living World: Intermittent Gusting Wind & Full Day/Night Cycle ----
+    val windEnabled: Boolean = true,
+    val windIntensity: Int = WIND_NORMAL,          // 0 = Subtle, 1 = Normal, 2 = Strong
+    val dayNightEnabled: Boolean = true,
+    val dayNightMode: Int = DAY_NIGHT_24M,         // 0 = 24m (default), 1 = 12m, 2 = 48m, 3 = System, 4 = Fixed
+    val dayNightHour: Float = 10.5f,               // 0.0..23.95 fixed/persisted hour
+
     // ---- Display, Performance (>60 FPS + VSync), Screen Filters & Liquid Glass Controls ----
     val widescreenMode: Int = WIDESCREEN_16_9,     // 0 = 16:9, 1 = Ultrawide (20:9/21:9), 2 = GBA 3:2, 3 = Stretch
     val gameOrientation: Int = ORIENTATION_AUTO,   // 0 = Auto (Sensor), 1 = Landscape, 2 = Portrait
@@ -175,6 +182,16 @@ data class Hd2dSettings(
 
         const val PORTRAIT_EXPANDED = 0
         const val PORTRAIT_CLASSIC = 1
+
+        const val WIND_SUBTLE = 0
+        const val WIND_NORMAL = 1
+        const val WIND_STRONG = 2
+
+        const val DAY_NIGHT_24M = 0
+        const val DAY_NIGHT_12M = 1
+        const val DAY_NIGHT_48M = 2
+        const val DAY_NIGHT_SYSTEM = 3
+        const val DAY_NIGHT_FIXED = 4
 
         const val FPS_AUTO = -1
         const val FPS_UNLIMITED = 0

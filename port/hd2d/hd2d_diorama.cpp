@@ -2070,9 +2070,12 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     const float zScale = 1.0f / sinPitch;
 
     /* Compute sun direction early so Mirage OBJ shadow proxies can face the sun
-     * horizontally and cast 100% full-width character shadows at ANY sun azimuth! */
-    const float azRad = cfg->diorama_sun_azimuth * kPi / 180.0f;
-    const float elRad = cfg->diorama_sun_elevation * kPi / 180.0f;
+     * horizontally and cast 100% full-width character shadows at ANY sun azimuth!
+     * When Day/Night Cycle is active outdoors, azimuth & elevation track the live sun/moon arc. */
+    const float effAzDeg = world->day_night_active ? world->day_sun_azimuth_deg : cfg->diorama_sun_azimuth;
+    const float effElDeg = world->day_night_active ? world->day_sun_elevation_deg : cfg->diorama_sun_elevation;
+    const float azRad = effAzDeg * kPi / 180.0f;
+    const float elRad = effElDeg * kPi / 180.0f;
     const float sunDir[3] = {
         std::cos(elRad) * std::cos(azRad),
         std::sin(elRad),
@@ -2489,9 +2492,19 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         mu.sunDirAndShadow[3] = cfg->diorama_shadow_strength * biomeShadowMul;
 
         if (isOutdoor && !world->is_twilight_area) {
-            /* Faithful neutral-warm 1.0x daylight preserving original Capcom hues, with
-             * deeper cool emerald-blue shadow tint so cast shadows pop cleanly in Split 50/50! */
-            if (world->biome == HD2D_BIOME_FOREST) {
+            if (world->day_night_active) {
+                /* Continuous 6-phase Day/Night Cycle (Dawn -> Morning -> Noon -> Golden Hour -> Dusk -> Moonlight) */
+                const float forestTint = (world->biome == HD2D_BIOME_FOREST) ? 0.94f : 1.0f;
+                mu.sunColorAndSoft[0] = world->day_sun_rgb[0] * ambMul * forestTint;
+                mu.sunColorAndSoft[1] = world->day_sun_rgb[1] * ambMul;
+                mu.sunColorAndSoft[2] = world->day_sun_rgb[2] * ambMul;
+                mu.ambientAndBiome[0] = world->day_ambient_rgb[0] * ambMul * forestTint;
+                mu.ambientAndBiome[1] = world->day_ambient_rgb[1] * ambMul;
+                mu.ambientAndBiome[2] = world->day_ambient_rgb[2] * ambMul;
+                mu.shadowTintAndAO[0] = world->day_shadow_tint[0];
+                mu.shadowTintAndAO[1] = world->day_shadow_tint[1];
+                mu.shadowTintAndAO[2] = world->day_shadow_tint[2];
+            } else if (world->biome == HD2D_BIOME_FOREST) {
                 mu.sunColorAndSoft[0] = 0.48f * ambMul;
                 mu.sunColorAndSoft[1] = 0.46f * ambMul;
                 mu.sunColorAndSoft[2] = 0.38f * ambMul;
@@ -2575,8 +2588,9 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         mu.screenAndScene[2] = 1.0f / (float)sD.scene_w;
         mu.screenAndScene[3] = 1.0f / (float)sD.scene_h;
 
+        const float nightLightBoost = 1.0f + world->night_factor * 0.65f;
         mu.extraFlags[0] = cfg->water_shader_enabled ? cfg->water_intensity : 0.0f;
-        mu.extraFlags[1] = cfg->lighting_enabled ? cfg->dynamic_light_intensity : 0.0f;
+        mu.extraFlags[1] = cfg->lighting_enabled ? (cfg->dynamic_light_intensity * nightLightBoost) : 0.0f;
         mu.extraFlags[2] = cfg->color_grading;
         mu.extraFlags[3] = cfg->diorama_height_scale;
 
@@ -2592,10 +2606,11 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         const float presetAtmMul = (cfg->preset == HD2D_PRESET_LOW) ? 0.90f : 1.0f;
         const bool atmOn = cfg->atmosphere_enabled && isOpenSky;
         const bool interiorRays = cfg->atmosphere_enabled && (world->biome == HD2D_BIOME_INTERIOR);
-        mu.cloudAndRays[0] = atmOn ? (cfg->cloud_shadow_strength * presetAtmMul) : 0.0f;
+        const float dayRayFactor = world->day_night_active ? (1.0f - world->night_factor * 0.78f) : 1.0f;
+        mu.cloudAndRays[0] = atmOn ? (cfg->cloud_shadow_strength * presetAtmMul * (1.0f - world->night_factor * 0.45f)) : 0.0f;
         mu.cloudAndRays[1] = cfg->cloud_scale;
         mu.cloudAndRays[2] = world->time_sec * cfg->cloud_drift_speed;
-        mu.cloudAndRays[3] = atmOn ? (cfg->sun_rays_overworld * presetAtmMul)
+        mu.cloudAndRays[3] = atmOn ? (cfg->sun_rays_overworld * presetAtmMul * dayRayFactor)
                            : (interiorRays ? (cfg->sun_rays_overworld * 0.45f * presetAtmMul) : 0.0f);
         mu.worldOrigin[0] = (float)gRoomControls.origin_x;
         mu.worldOrigin[1] = (float)gRoomControls.origin_y;
@@ -2640,16 +2655,23 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
             mu.fogColorAndDensity[2] = 0.46f;
             mu.fogColorAndDensity[3] = 0.04f * fogScale;
         } else {
-            /* Sunny Hyrule Town / Field / Lake Hylia: crystal-clear air (~0.03) */
-            mu.fogColorAndDensity[0] = 0.56f;
-            mu.fogColorAndDensity[1] = 0.72f;
-            mu.fogColorAndDensity[2] = 0.84f;
-            mu.fogColorAndDensity[3] = 0.03f * fogScale;
+            /* Sunny Hyrule Town / Field / Lake Hylia: crystal-clear air by day, soft moonlight mist at night */
+            if (world->day_night_active) {
+                mu.fogColorAndDensity[0] = world->day_fog_rgb[0];
+                mu.fogColorAndDensity[1] = world->day_fog_rgb[1];
+                mu.fogColorAndDensity[2] = world->day_fog_rgb[2];
+                mu.fogColorAndDensity[3] = (0.03f + world->night_factor * 0.14f) * fogScale;
+            } else {
+                mu.fogColorAndDensity[0] = 0.56f;
+                mu.fogColorAndDensity[1] = 0.72f;
+                mu.fogColorAndDensity[2] = 0.84f;
+                mu.fogColorAndDensity[3] = 0.03f * fogScale;
+            }
         }
         mu.reliefAndWind[0] = cfg->surface_renewal_enabled ? cfg->normal_strength_bg : 0.0f;
         mu.reliefAndWind[1] = cfg->surface_renewal_enabled ? cfg->micro_texture_strength : 0.0f;
-        mu.reliefAndWind[2] = world->time_sec * 1.45f;
-        mu.reliefAndWind[3] = 0.0f;
+        mu.reliefAndWind[2] = world->wind_phase;
+        mu.reliefAndWind[3] = world->wind_strength;
 
         LightArrayUbo la{};
         for (int i = 0; i < world->light_count && i < HD2D_MAX_LIGHTS; ++i) {

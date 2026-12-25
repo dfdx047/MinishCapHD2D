@@ -189,15 +189,6 @@ void main() {
     bool isEntity   = (meta.b > 0.5);
     float emMask    = meta.g;
 
-    /* Continuous per-pixel bright-foliage mask (tall grass blades & sunlit meadow):
-     * 100% independent of 16x16 uMatTex grid & isEntity -> mathematically ZERO
-     * 16x16 matte squares when Link steps on tall grass! */
-    float brightFoliage = (!isEntity)
-        ? (smoothstep(0.54, 0.82, albedo.g)
-         * smoothstep(0.26, 0.60, albedo.r)
-         * (1.0 - smoothstep(0.32, 0.52, albedo.b)))
-        : 0.0;
-
     /* Room-local unscaled pixel coordinates (rx, ry) and screen-local pixel coordinates. */
     float invZScale = max(u.focusAndDof.z, 0.25);
     vec2 roomPx = vec2(vWorld.x, vWorld.z * invZScale);
@@ -221,6 +212,40 @@ void main() {
     bool isLava      = (!isEntity) && (matId == 7);
     bool isTallGrass = (!isEntity) && (matId == 2) && (auxVal >= 185 && auxVal <= 215);
     bool isBg1Canopy = (meta.a > 0.5);
+
+    /* === Intermittent Gusting Wind Micro-Sway (1-2 Virtual Pixels, Crisp Pixel Art!) ===
+     * Strictly limited to outdoor BG1 green/foliage tree canopies & ACT_TILE_47 tall grass
+     * during active gust waves; houses, roofs, walls, roads, OBJ sprites & HUD stay 100% immune! */
+    int biomeCheck = int(u.ambientAndBiome.w + 0.5);
+    float windStr = u.reliefAndWind.w;
+    if (biomeCheck <= 1 && windStr > 0.02 && !isEntity) {
+        bool isFoliageHue = (albedo.g >= albedo.r * 0.88 && albedo.g >= albedo.b * 1.04 && albedo.g > 0.16);
+        if (isTallGrass || (isBg1Canopy && isFoliageHue)) {
+            vec2 worldAbsW = roomPx + u.worldOrigin.xy;
+            float wave = sin(u.reliefAndWind.z - worldAbsW.x * 0.026 + worldAbsW.y * 0.015);
+            float microPx = floor(clamp(wave * windStr * 1.35, -1.5, 1.5) + 0.5);
+            if (abs(microPx) >= 0.5) {
+                vec2 swayUv = clamp(baseClampedUv + vec2(microPx / logicalSize.x, 0.0), vec2(0.001), vec2(0.999));
+                vec4 swayMeta = texture(uWorldMeta, swayUv);
+                bool swayValid = isTallGrass ? (swayMeta.b < 0.5) : (swayMeta.a > 0.5 && swayMeta.b < 0.5);
+                if (swayValid) {
+                    vec3 swayCol = texture(uWorldColor, sharpPixelUv(swayUv, logicalSize)).rgb;
+                    if (isTallGrass || (swayCol.g >= swayCol.r * 0.84 && swayCol.g >= swayCol.b * 1.02)) {
+                        albedo = swayCol;
+                    }
+                }
+            }
+        }
+    }
+
+    /* Continuous per-pixel bright-foliage mask (tall grass blades & sunlit meadow):
+     * 100% independent of 16x16 uMatTex grid & isEntity -> mathematically ZERO
+     * 16x16 matte squares when Link steps on tall grass! */
+    float brightFoliage = (!isEntity)
+        ? (smoothstep(0.54, 0.82, albedo.g)
+         * smoothstep(0.26, 0.60, albedo.r)
+         * (1.0 - smoothstep(0.32, 0.52, albedo.b)))
+        : 0.0;
 
     /* Sample smooth pre-blurred VirtualHeightTex (LINEAR, 0..1 -> 0..maxMirageHeightPx). */
     vec2 hUv = clamp(roomPx / max(u.roomAndMaxH.xy, vec2(16.0)), vec2(0.002), vec2(0.998));
@@ -308,7 +333,7 @@ void main() {
             float softPx = clamp(u.sunColorAndSoft.w, 0.4, 2.5) * 1.05;
             vec2 invLog = 1.0 / logicalSize;
             vec2 worldAbsSh = roomPx + u.worldOrigin.xy;
-            float windSway = sin(u.reliefAndWind.z + worldAbsSh.x * 0.035 + worldAbsSh.y * 0.020) * 1.25;
+            float windSway = sin(u.reliefAndWind.z - worldAbsSh.x * 0.032 + worldAbsSh.y * 0.018) * (0.35 + u.reliefAndWind.w * 1.45);
 
             float occAccum = 0.0;
             float wTotal = 0.0;

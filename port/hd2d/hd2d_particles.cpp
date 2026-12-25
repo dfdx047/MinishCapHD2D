@@ -28,6 +28,7 @@ enum ParticleKind {
     PK_WATER_RING = 5,
     PK_SWORD_SPARK = 6,
     PK_PORTAL_AURA = 7,
+    PK_WIND_STREAK = 8,
 };
 
 struct Particle {
@@ -55,6 +56,7 @@ float sAccEmber = 0.0f;
 float sAccSplash = 0.0f;
 float sAccSword = 0.0f;
 float sAccPortal = 0.0f;
+float sAccWind = 0.0f;
 
 float Rand01(void) {
     sRng ^= sRng << 13;
@@ -142,7 +144,21 @@ void SpawnAmbientParticle(const Hd2dWorldSnapshot* w, int logW, int logH, int bu
         p->alive = true;
         p->age = 0.0f;
         p->phase = RandRange(0.0f, 6.283f);
-        if (w->is_twilight_area) {
+        if (w->night_factor > 0.35f) {
+            /* Nighttime glowing golden-emerald fireflies drifting across Hyrule! */
+            p->kind = PK_FIREFLY;
+            p->wx = viewX0 + RandRange(8.0f, (float)logW - 8.0f);
+            p->wy = viewY0 + RandRange(12.0f, (float)logH - 12.0f);
+            p->vx = RandRange(-4.5f, 4.5f);
+            p->vy = RandRange(-4.0f, 3.0f);
+            p->life = RandRange(3.2f, 5.8f);
+            p->size = RandRange(2.1f, 3.3f);
+            if (Rand01() < 0.65f) {
+                p->r = 0.96f; p->g = 1.00f; p->b = 0.52f; p->a = 0.90f;
+            } else {
+                p->r = 0.64f; p->g = 1.00f; p->b = 0.78f; p->a = 0.85f;
+            }
+        } else if (w->is_twilight_area) {
             /* Royal Valley twilight wisps/fireflies */
             p->kind = PK_FIREFLY;
             p->wx = viewX0 + RandRange(8.0f, (float)logW - 8.0f);
@@ -297,6 +313,52 @@ void SpawnPortalMote(float wx, float wy, int budget) {
     p->r = 0.34f; p->g = 0.98f; p->b = 0.88f; p->a = 0.85f;
 }
 
+void SpawnWindGustParticle(const Hd2dWorldSnapshot* w, int logW, int logH, int budget) {
+    Particle* p = AllocParticle(budget);
+    if (!p) return;
+    const float viewX0 = w->world_scroll_x;
+    const float viewY0 = w->world_scroll_y;
+    const float spd = 44.0f + w->wind_strength * 42.0f;
+    p->alive = true;
+    p->age = 0.0f;
+    p->phase = RandRange(0.0f, 6.283f);
+
+    if (Rand01() < 0.58f) {
+        /* Subtle ground wind streak ribbon gliding in gust direction */
+        p->kind = PK_WIND_STREAK;
+        p->wx = viewX0 + RandRange(-14.0f, (float)logW * 0.65f);
+        p->wy = viewY0 + RandRange(10.0f, (float)logH - 10.0f);
+        p->vx = w->wind_dir_x * spd * RandRange(0.85f, 1.25f);
+        p->vy = w->wind_dir_y * spd * RandRange(0.85f, 1.25f);
+        p->life = RandRange(0.75f, 1.35f);
+        p->size = RandRange(8.5f, 14.5f);
+        p->rot = std::atan2(p->vy, p->vx);
+        p->rot_speed = 0.0f;
+        if (w->night_factor > 0.45f) {
+            p->r = 0.76f; p->g = 0.88f; p->b = 1.00f; p->a = 0.34f;
+        } else {
+            p->r = 0.96f; p->g = 0.99f; p->b = 0.92f; p->a = 0.42f;
+        }
+    } else {
+        /* Drifting leaf/petal swept across the map by the wind gust */
+        p->kind = PK_LEAF;
+        p->wx = viewX0 + RandRange(-12.0f, (float)logW * 0.75f);
+        p->wy = viewY0 + RandRange(4.0f, (float)logH - 8.0f);
+        p->vx = w->wind_dir_x * spd * RandRange(0.55f, 0.90f);
+        p->vy = w->wind_dir_y * spd * RandRange(0.55f, 0.90f) + RandRange(3.0f, 9.0f);
+        p->life = RandRange(1.8f, 3.2f);
+        p->size = RandRange(1.8f, 2.7f);
+        p->rot = RandRange(0.0f, 6.283f);
+        p->rot_speed = RandRange(-5.0f, 5.0f);
+        if (Rand01() < 0.70f) {
+            p->r = 0.46f; p->g = 0.86f; p->b = 0.34f;
+        } else {
+            p->r = 0.94f; p->g = 0.82f; p->b = 0.34f;
+        }
+        p->a = 0.84f;
+    }
+}
+
 } // namespace
 
 extern "C" void Hd2d_Particles_Reset(void) {
@@ -310,6 +372,7 @@ extern "C" void Hd2d_Particles_Reset(void) {
     sAccSplash = 0.0f;
     sAccSword = 0.0f;
     sAccPortal = 0.0f;
+    sAccWind = 0.0f;
 }
 
 extern "C" int Hd2d_Particles_UpdateAndBuild(const Hd2dWorldSnapshot* world, const Hd2dConfig* cfg, int logical_w,
@@ -359,6 +422,15 @@ extern "C" int Hd2d_Particles_UpdateAndBuild(const Hd2dWorldSnapshot* world, con
     while (sAccAmbient >= 1.0f) {
         sAccAmbient -= 1.0f;
         SpawnAmbientParticle(world, logical_w, logical_h, budget);
+    }
+
+    /* 1b. Intermittent Wind Gust streaks & wind-swept leaves (overworld gusts only!) */
+    if (world->wind_strength > 0.12f) {
+        sAccWind += dt_sec * (7.5f + world->wind_strength * 14.0f) * dens;
+        while (sAccWind >= 1.0f) {
+            sAccWind -= 1.0f;
+            SpawnWindGustParticle(world, logical_w, logical_h, budget);
+        }
     }
 
     /* 2. Spawn embers from active torches, fireplaces, lantern, lava clusters */
@@ -426,9 +498,13 @@ extern "C" int Hd2d_Particles_UpdateAndBuild(const Hd2dWorldSnapshot* world, con
         float shapeType = 0.0f;
 
         if (p.kind == PK_LEAF) {
-            swayX = std::sin(p.age * 2.4f + p.phase) * 9.0f;
-            p.rot += p.rot_speed * dt_sec;
+            swayX = std::sin(p.age * 2.4f + p.phase) * 9.0f + world->wind_dir_x * world->wind_strength * 28.0f;
+            swayY = world->wind_dir_y * world->wind_strength * 18.0f;
+            p.rot += (p.rot_speed + world->wind_strength * 1.8f) * dt_sec;
             shapeType = 1.0f;
+        } else if (p.kind == PK_WIND_STREAK) {
+            swayY = std::sin(p.age * 6.5f + p.phase) * 5.0f;
+            shapeType = 4.0f;
         } else if (p.kind == PK_FIREFLY) {
             swayX = std::sin(p.age * 1.9f + p.phase) * 5.5f;
             swayY = std::cos(p.age * 2.3f + p.phase * 1.3f) * 4.2f;
