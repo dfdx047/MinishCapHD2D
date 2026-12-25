@@ -124,6 +124,12 @@ typedef struct Hd2dConfig {
     bool day_night_enabled;
     int day_night_mode;       /* 0 = 24 min (default), 1 = 12 min, 2 = 48 min, 3 = System Clock, 4 = Fixed Hour */
     float day_night_hour;     /* 0.0..24.0 current/fixed in-game hour (persisted across sessions) */
+
+    /* Bloco 7 Manual Granular Controls (zero-ornament: every knob drives live passes/UBOs) */
+    bool interior_remaster_enabled; /* true = physical interior lighting & shadows; false = flat classic bright */
+    float interior_darkness;        /* 0.0..1.0 (default 0.62: darker intimate room so real lights shine) */
+    float interior_light_strength;  /* 0.3..1.8 (default 1.00: forge/hearth/lamp/window intensity multiplier) */
+    int particle_limit;             /* -1 = preset auto, 0 = off, or explicit 32/64/96/128/160 */
 } Hd2dConfig;
 
 void Hd2d_Config_SetDefaults(Hd2dConfig* cfg);

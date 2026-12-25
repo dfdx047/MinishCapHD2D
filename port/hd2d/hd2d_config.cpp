@@ -143,6 +143,11 @@ void SanitizeConfig(Hd2dConfig* cfg) {
     if (!(cfg->day_night_hour >= 0.0f && cfg->day_night_hour < 24.0f)) {
         cfg->day_night_hour = 10.5f;
     }
+    cfg->interior_darkness = ClampF(cfg->interior_darkness, 0.0f, 1.0f);
+    cfg->interior_light_strength = ClampF(cfg->interior_light_strength, 0.30f, 1.80f);
+    if (cfg->particle_limit < -1 || cfg->particle_limit > 160) {
+        cfg->particle_limit = -1;
+    }
 }
 
 } // namespace
@@ -234,6 +239,11 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
     cfg->day_night_enabled = true;
     cfg->day_night_mode = 0;     /* 24 real minutes = 24 in-game hours */
     cfg->day_night_hour = 10.5f; /* Bright sunlit morning on fresh start */
+
+    cfg->interior_remaster_enabled = true;
+    cfg->interior_darkness = 0.62f;
+    cfg->interior_light_strength = 1.00f;
+    cfg->particle_limit = -1;
 }
 
 extern "C" void Hd2d_Config_Load(void) {
@@ -320,6 +330,10 @@ extern "C" void Hd2d_Config_Load(void) {
                     sCfg.day_night_enabled = ReadOr(j, "day_night_enabled", sCfg.day_night_enabled);
                     sCfg.day_night_mode = ReadOr(j, "day_night_mode", sCfg.day_night_mode);
                     sCfg.day_night_hour = ReadOr(j, "day_night_hour", sCfg.day_night_hour);
+                    sCfg.interior_remaster_enabled = ReadOr(j, "interior_remaster_enabled", sCfg.interior_remaster_enabled);
+                    sCfg.interior_darkness = ReadOr(j, "interior_darkness", sCfg.interior_darkness);
+                    sCfg.interior_light_strength = ReadOr(j, "interior_light_strength", sCfg.interior_light_strength);
+                    sCfg.particle_limit = ReadOr(j, "particle_limit", sCfg.particle_limit);
                 }
             }
         } catch (const std::exception& e) {
@@ -431,6 +445,10 @@ extern "C" void Hd2d_Config_Save(void) {
         { "day_night_enabled", sCfg.day_night_enabled },
         { "day_night_mode", sCfg.day_night_mode },
         { "day_night_hour", sCfg.day_night_hour },
+        { "interior_remaster_enabled", sCfg.interior_remaster_enabled },
+        { "interior_darkness", sCfg.interior_darkness },
+        { "interior_light_strength", sCfg.interior_light_strength },
+        { "particle_limit", sCfg.particle_limit },
     };
 
     const std::filesystem::path p = ResolveConfigPath();

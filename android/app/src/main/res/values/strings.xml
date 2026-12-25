@@ -280,4 +280,23 @@
     <string name="game_lang_original">Original (USA English)</string>
     <string name="game_lang_ptbr">Português (Brasil)</string>
     <string name="status_lang_ptbr_embedded">PT-BR (Built-in)</string>
+    <string name="preset_custom">Custom</string>
+    <string name="action_reset_section">Reset Section</string>
+    <string name="sec_resolution_crisp">Resolution &amp; Crispness</string>
+    <string name="internal_scale_label">Internal Resolution Multiplier</string>
+    <string name="scale_auto">Auto</string>
+    <string name="toggle_shadows">Real-Time Shadows</string>
+    <string name="shadow_quality_label">Shadow Resolution / Quality</string>
+    <string name="toggle_contact_ao">Contact Ambient Occlusion (AO)</string>
+    <string name="toggle_dynamic_lighting">Dynamic Point Lights</string>
+    <string name="toggle_bloom">Selective Bloom</string>
+    <string name="slider_normal_obj">Character Normal Relief</string>
+    <string name="slider_water_intensity">Living Water Intensity</string>
+    <string name="slider_vignette">Vignette Intensity</string>
+    <string name="particle_limit_label">HD Particles Limit</string>
+    <string name="particles_off">Off</string>
+    <string name="toggle_interior_remaster">Physical Interior Remaster</string>
+    <string name="toggle_interior_remaster_sub">Darker cozy rooms where forge, hearths, lamps &amp; Day/Night windows cast real light.</string>
+    <string name="slider_interior_darkness">Interior Ambient Darkness</string>
+    <string name="slider_interior_lights">Interior Light Sources Strength</string>
 </resources>

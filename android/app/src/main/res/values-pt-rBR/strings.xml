@@ -280,4 +280,23 @@
     <string name="game_lang_original">Original (Inglês USA)</string>
     <string name="game_lang_ptbr">Português (Brasil)</string>
     <string name="status_lang_ptbr_embedded">PT-BR Embutido</string>
+    <string name="preset_custom">Personalizado</string>
+    <string name="action_reset_section">Restaurar Seção</string>
+    <string name="sec_resolution_crisp">Resolução &amp; Nitidez</string>
+    <string name="internal_scale_label">Multiplicador de Resolução Interna</string>
+    <string name="scale_auto">Auto</string>
+    <string name="toggle_shadows">Sombras em Tempo Real</string>
+    <string name="shadow_quality_label">Qualidade / Resolução da Sombra</string>
+    <string name="toggle_contact_ao">Contact AO (Oclusão Ambiental)</string>
+    <string name="toggle_dynamic_lighting">Iluminação Dinâmica (Tochas / Portais)</string>
+    <string name="toggle_bloom">Bloom Seletivo</string>
+    <string name="slider_normal_obj">Normal Map de Personagens</string>
+    <string name="slider_water_intensity">Intensidade da Água Viva</string>
+    <string name="slider_vignette">Intensidade da Vinheta</string>
+    <string name="particle_limit_label">Limite de Partículas HD</string>
+    <string name="particles_off">Desligado</string>
+    <string name="toggle_interior_remaster">Remaster Físico de Interiores</string>
+    <string name="toggle_interior_remaster_sub">Ambientes internos mais escuros para a forja, lareiras, lâmpadas e janelas Dia/Noite brilharem.</string>
+    <string name="slider_interior_darkness">Escurecimento do Interior</string>
+    <string name="slider_interior_lights">Força das Luzes de Interior</string>
 </resources>

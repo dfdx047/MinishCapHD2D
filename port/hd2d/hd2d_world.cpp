@@ -208,7 +208,7 @@ void EvaluateDayNightCycle(float dt_sec, bool outdoor, const Hd2dConfig* cfg, Hd
     }
 
     out->game_hour = sClock.hour;
-    out->day_night_active = enabled && outdoor && !out->is_twilight_area;
+    out->day_night_active = enabled && (outdoor || out->biome == HD2D_BIOME_INTERIOR) && !out->is_twilight_area;
 
     /* 6-phase continuous spline keyframes wrapping 0..24h seamlessly (zero jumps!).
      * Midnight/Night stays 100% playable with luminous silver-blue moonlight + vivid point lights! */
@@ -1143,32 +1143,38 @@ void CollectEntityLightsAndActions(Hd2dWorldSnapshot* out, int scrollX, int scro
  * entry doorways from live room tiles & palette, coupled to the Day/Night cycle! */
 void CollectInteriorPhysicalLights(Hd2dWorldSnapshot* out, int scrollLocalX, int scrollLocalY, int scrollWorldX,
                                    int scrollWorldY, int roomW, int roomH, int frame_w, int frame_h) {
+    const Hd2dConfig* cfg = Hd2d_Config_Get();
+    if (cfg && !cfg->interior_remaster_enabled) return;
+    const float iLightMul = cfg ? std::max(0.30f, std::min(1.80f, cfg->interior_light_strength)) : 1.0f;
+
     const int maxTileX = std::min(64, (roomW + 15) / 16);
     const int maxTileY = std::min(64, (roomH + 15) / 16);
     if (maxTileX < 3 || maxTileY < 3) return;
 
     const float nf = out->night_factor;
     const float hr = out->game_hour;
-    const bool golden = (hr >= 15.5f && hr <= 19.2f) || (hr >= 5.2f && hr <= 7.5f);
-    float winR = golden ? 1.00f : 1.00f;
-    float winG = golden ? 0.68f : 0.94f;
-    float winB = golden ? 0.34f : 0.80f;
-    float winInt = golden ? 0.58f : 0.54f;
-    if (nf > 0.35f) {
-        const float nt = Clamp01((nf - 0.35f) / 0.55f);
-        winR = Lerp(winR, 0.42f, nt);
-        winG = Lerp(winG, 0.62f, nt);
+    const bool dawn = (hr >= 5.0f && hr < 8.0f);
+    const bool sunset = (hr >= 15.8f && hr <= 19.6f);
+    /* Window & doorway light tracks all 6 Day/Night phases continuously! */
+    float winR = sunset ? 1.00f : (dawn ? 1.00f : 0.98f);
+    float winG = sunset ? 0.56f : (dawn ? 0.72f : 0.94f);
+    float winB = sunset ? 0.24f : (dawn ? 0.48f : 0.82f);
+    float winInt = (sunset ? 0.86f : (dawn ? 0.78f : 0.82f)) * iLightMul;
+    if (nf > 0.25f) {
+        const float nt = Clamp01((nf - 0.25f) / 0.65f);
+        winR = Lerp(winR, 0.36f, nt);
+        winG = Lerp(winG, 0.58f, nt);
         winB = Lerp(winB, 1.00f, nt);
-        winInt = Lerp(winInt, 0.36f, nt);
+        winInt = Lerp(winInt, 0.46f * iLightMul, nt);
     }
 
     /* 1. Smith's House Forge & Anvil (AREA_HOUSE_INTERIORS_2 rooms 0x10 & 0x11):
-     * Warm flickering amber forge glow + rising sparks directly from the brick furnace mouth! */
+     * Vivid flickering amber-orange forge glow + rising sparks illuminating the darker cozy room! */
     if (out->area_id == AREA_HOUSE_INTERIORS_2 && (out->room_id == 0x10 || out->room_id == 0x11)) {
         const float fx = (float)(176 - scrollLocalX);
         const float fy = (float)(42 - scrollLocalY);
-        const float nightBoost = 1.0f + nf * 0.25f;
-        PushLight(out, fx, fy, 118.0f, 0.92f * nightBoost, 1.00f, 0.50f, 0.16f,
+        const float nightBoost = 1.0f + nf * 0.35f;
+        PushLight(out, fx, fy, 134.0f, 1.18f * nightBoost * iLightMul, 1.00f, 0.48f, 0.14f,
                   HD2D_LIGHT_FLAG_CASTS_SHADOW | HD2D_LIGHT_FLAG_FLICKER | HD2D_LIGHT_FLAG_EMISSIVE_HALO, 29u,
                   frame_w, frame_h);
         PushEmberEmitter(out, fx + (float)scrollWorldX, fy + (float)scrollWorldY);

@@ -60,6 +60,20 @@ struct LiveMailbox {
     int dayNightMode = 0;
     float dayNightHour = 10.5f;
     bool dayNightHourForced = false;
+    bool advGfxDirty = false;
+    int internalScale = 0;
+    bool shadowsEnabled = true;
+    int shadowQuality = 1;
+    bool contactAoEnabled = true;
+    bool lightingEnabled = true;
+    bool bloomEnabled = true;
+    float normalStrengthObj = 0.28f;
+    float waterIntensity = 1.00f;
+    float vignetteIntensity = 0.85f;
+    int particleLimit = -1;
+    bool interiorRemasterEnabled = true;
+    float interiorDarkness = 0.62f;
+    float interiorLightStrength = 1.00f;
     int targetFps = -1;            /* -1 = Display/Auto, 0 = Unlimited, 30/60/90/120/144 */
     bool vsyncEnabled = true;
     bool gbaColorCorrection = true;
@@ -202,6 +216,10 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
     int wcDnMode = 0;
     float wcDnHour = 10.5f;
     bool wcDnHourForced = false;
+    bool advDirty = false;
+    int advScale = 0, advShadowQ = 1, advPartLim = -1;
+    bool advShEn = true, advAoEn = true, advLightEn = true, advBloomEn = true, advIntEn = true;
+    float advNormObj = 0.28f, advWaterInt = 1.0f, advVig = 0.85f, advIntDark = 0.62f, advIntLight = 1.0f;
     int dfTargetFps = -1;
     bool dfVsync = true;
     bool dfGbaCc = true;
@@ -261,6 +279,23 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
             sMail.worldCycleDirty = false;
             sMail.dayNightHourForced = false;
         }
+        if (sMail.advGfxDirty) {
+            advDirty = true;
+            advScale = sMail.internalScale;
+            advShEn = sMail.shadowsEnabled;
+            advShadowQ = sMail.shadowQuality;
+            advAoEn = sMail.contactAoEnabled;
+            advLightEn = sMail.lightingEnabled;
+            advBloomEn = sMail.bloomEnabled;
+            advNormObj = sMail.normalStrengthObj;
+            advWaterInt = sMail.waterIntensity;
+            advVig = sMail.vignetteIntensity;
+            advPartLim = sMail.particleLimit;
+            advIntEn = sMail.interiorRemasterEnabled;
+            advIntDark = sMail.interiorDarkness;
+            advIntLight = sMail.interiorLightStrength;
+            sMail.advGfxDirty = false;
+        }
         saveSlot = sMail.pendingSaveSlot;
         sMail.pendingSaveSlot = 0;
         loadSlot = sMail.pendingLoadSlot;
@@ -301,6 +336,38 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
             live->day_night_hour = wcDnHour;
             Hd2d_World_SetHour(wcDnHour);
         }
+        Hd2d_Config_Save();
+    }
+    if (advDirty) {
+        Hd2dConfig* live = Hd2d_Config_GetMutable();
+        live->preset = (advShadowQ < 0) ? 0 : (advShadowQ > 2 ? 2 : advShadowQ);
+        if (!advShEn) {
+            live->diorama_shadow_strength = 0.0f;
+            live->shadow_strength = 0.0f;
+        }
+        if (!advAoEn) {
+            live->contact_ao_strength = 0.0f;
+        }
+        live->lighting_enabled = advLightEn;
+        if (!advLightEn) {
+            live->dynamic_light_intensity = 0.0f;
+        }
+        live->bloom_enabled = advBloomEn;
+        if (!advBloomEn) {
+            live->diorama_sun_bloom = 0.0f;
+            live->bloom_intensity = 0.0f;
+        }
+        live->normal_strength_obj = advNormObj;
+        live->water_intensity = advWaterInt;
+        live->vignette_intensity = advVig;
+        live->particle_limit = advPartLim;
+        if (advPartLim == 0) {
+            live->particles_enabled = false;
+        }
+        live->interior_remaster_enabled = advIntEn;
+        live->interior_darkness = advIntDark;
+        live->interior_light_strength = advIntLight;
+        Port_Config_SetInternalScale((u8)((advScale >= 1 && advScale <= 4) ? advScale : 1));
         Hd2d_Config_Save();
     }
     if (wsDirty) {
@@ -651,6 +718,59 @@ JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeApplyWorldCycleSet
         sMail.staged.day_night_hour = dayNightHour;
     }
     sMail.worldCycleDirty = true;
+}
+
+JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeApplyAdvancedGraphicsSettings(
+    JNIEnv*, jclass,
+    jint internalScale, jboolean shadowsEnabled, jint shadowQuality, jboolean contactAoEnabled,
+    jboolean lightingEnabled, jboolean bloomEnabled, jfloat normalStrengthObj, jfloat waterIntensity,
+    jfloat vignetteIntensity, jint particleLimit, jboolean interiorRemasterEnabled,
+    jfloat interiorDarkness, jfloat interiorLightStrength) {
+    std::lock_guard<std::mutex> lk(sMail.mu);
+    EnsureStagedLocked();
+    sMail.internalScale = (int)internalScale;
+    sMail.shadowsEnabled = (shadowsEnabled == JNI_TRUE);
+    sMail.shadowQuality = (int)shadowQuality;
+    sMail.contactAoEnabled = (contactAoEnabled == JNI_TRUE);
+    sMail.lightingEnabled = (lightingEnabled == JNI_TRUE);
+    sMail.bloomEnabled = (bloomEnabled == JNI_TRUE);
+    sMail.normalStrengthObj = normalStrengthObj;
+    sMail.waterIntensity = waterIntensity;
+    sMail.vignetteIntensity = vignetteIntensity;
+    sMail.particleLimit = (int)particleLimit;
+    sMail.interiorRemasterEnabled = (interiorRemasterEnabled == JNI_TRUE);
+    sMail.interiorDarkness = interiorDarkness;
+    sMail.interiorLightStrength = interiorLightStrength;
+
+    Hd2dConfig& c = sMail.staged;
+    c.preset = (sMail.shadowQuality < 0) ? 0 : (sMail.shadowQuality > 2 ? 2 : sMail.shadowQuality);
+    if (!sMail.shadowsEnabled) {
+        c.diorama_shadow_strength = 0.0f;
+        c.shadow_strength = 0.0f;
+    }
+    if (!sMail.contactAoEnabled) {
+        c.contact_ao_strength = 0.0f;
+    }
+    c.lighting_enabled = sMail.lightingEnabled;
+    if (!sMail.lightingEnabled) {
+        c.dynamic_light_intensity = 0.0f;
+    }
+    c.bloom_enabled = sMail.bloomEnabled;
+    if (!sMail.bloomEnabled) {
+        c.diorama_sun_bloom = 0.0f;
+        c.bloom_intensity = 0.0f;
+    }
+    c.normal_strength_obj = normalStrengthObj;
+    c.water_intensity = waterIntensity;
+    c.vignette_intensity = vignetteIntensity;
+    c.particle_limit = (int)particleLimit;
+    if (c.particle_limit == 0) {
+        c.particles_enabled = false;
+    }
+    c.interior_remaster_enabled = sMail.interiorRemasterEnabled;
+    c.interior_darkness = interiorDarkness;
+    c.interior_light_strength = interiorLightStrength;
+    sMail.advGfxDirty = true;
 }
 
 JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeSetDisplayRefreshHz(JNIEnv*, jclass, jint hz) {

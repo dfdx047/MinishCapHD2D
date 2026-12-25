@@ -388,6 +388,7 @@ private fun PlayTabContent(
             value = when (settings.qualityPreset) {
                 Hd2dSettings.PRESET_LIGHT -> stringResource(R.string.preset_light)
                 Hd2dSettings.PRESET_MAXIMUM -> stringResource(R.string.preset_maximum)
+                Hd2dSettings.PRESET_CUSTOM -> stringResource(R.string.preset_custom)
                 else -> stringResource(R.string.preset_balanced)
             },
             accent = false

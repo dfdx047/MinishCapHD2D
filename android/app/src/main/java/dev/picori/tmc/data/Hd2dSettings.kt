@@ -14,7 +14,20 @@ import dev.picori.tmc.NativeBridge
 data class Hd2dSettings(
     // ---- Render Mode & Preset ----
     val renderMode: Int = RENDER_MODE_MIRAGE,      // 0 = Diorama Mirage, 1 = Classic 2.5D, 2 = Flat HD-2D, 3 = Original GBA
-    val qualityPreset: Int = PRESET_BALANCED,      // 0 = Light, 1 = Balanced (default), 2 = Maximum
+    val qualityPreset: Int = PRESET_BALANCED,      // 0 = Light, 1 = Balanced (default), 2 = Maximum, 3 = Custom
+    val internalScale: Int = 0,                    // 0 = Auto/Native, 1 = 1x, 2 = 2x, 3 = 3x, 4 = 4x
+    val shadowsEnabled: Boolean = true,
+    val shadowQuality: Int = PRESET_BALANCED,      // 0 = 512 (Fast), 1 = 1024 (Balanced), 2 = 2048 (High)
+    val contactAoEnabled: Boolean = true,
+    val lightingEnabled: Boolean = true,
+    val bloomEnabled: Boolean = true,
+    val normalStrengthObj: Float = 0.28f,          // 0..1.5 character/entity normal relief
+    val waterIntensity: Float = 1.00f,             // 0..1.5 water wave/caustic intensity
+    val vignetteIntensity: Float = 0.85f,          // 0..1.5 screen vignette
+    val particleLimit: Int = -1,                   // -1 = Auto, 0 = Off, 32/64/96/128/160
+    val interiorRemasterEnabled: Boolean = true,   // Physical interior lighting & shadows
+    val interiorDarkness: Float = 0.62f,           // 0..1.0 ambient dimness so real interior lights pop
+    val interiorLightStrength: Float = 1.00f,      // 0.3..1.8 forge/hearth/lamp/window light multiplier
     val splitCompareEnabled: Boolean = false,
     val splitDivider: Float = 0.50f,
 
@@ -109,12 +122,113 @@ data class Hd2dSettings(
     val gameLanguage: String = GAME_LANG_ORIGINAL, // "original" (USA EN) or "pt-BR" (Embedded PT-BR)
     val useTranslatedRom: Boolean = true           // External BPS/IPS/UPS patch priority when installed
 ) {
+    /** Apply one of the calibrated quick profiles (Light / Balanced / Maximum), populating all knobs. */
+    fun applyQualityPreset(preset: Int): Hd2dSettings {
+        val d = Hd2dSettings()
+        return when (preset) {
+            PRESET_LIGHT -> copy(
+                qualityPreset = PRESET_LIGHT,
+                internalScale = 1,
+                shadowsEnabled = true,
+                shadowQuality = PRESET_LIGHT,
+                shadowStrength = 0.72f,
+                shadowSoftness = 1.10f,
+                contactAoEnabled = true,
+                contactAoStrength = 0.65f,
+                lightingEnabled = true,
+                bloomEnabled = false,
+                sunBloomIntensity = 0.16f,
+                ambientIntensity = 0.86f,
+                dynamicLightIntensity = 0.78f,
+                tiltShiftEnabled = false,
+                tiltShiftStrength = 0.45f,
+                particlesEnabled = true,
+                particleLimit = 32,
+                waterEffectEnabled = true,
+                waterIntensity = 0.85f,
+                microTextureStrength = 0.60f,
+                normalStrength = 0.60f,
+                normalStrengthObj = 0.20f,
+                interiorRemasterEnabled = true,
+                interiorDarkness = 0.58f,
+                interiorLightStrength = 0.95f
+            )
+            PRESET_MAXIMUM -> copy(
+                qualityPreset = PRESET_MAXIMUM,
+                internalScale = 2,
+                shadowsEnabled = true,
+                shadowQuality = PRESET_MAXIMUM,
+                shadowStrength = 0.90f,
+                shadowSoftness = 1.65f,
+                contactAoEnabled = true,
+                contactAoStrength = 1.05f,
+                lightingEnabled = true,
+                bloomEnabled = true,
+                sunBloomIntensity = 0.36f,
+                ambientIntensity = 0.86f,
+                dynamicLightIntensity = 0.92f,
+                tiltShiftEnabled = true,
+                tiltShiftStrength = 0.72f,
+                particlesEnabled = true,
+                particleLimit = 160,
+                waterEffectEnabled = true,
+                waterIntensity = 1.15f,
+                microTextureStrength = 1.00f,
+                normalStrength = 0.95f,
+                normalStrengthObj = 0.38f,
+                interiorRemasterEnabled = true,
+                interiorDarkness = 0.68f,
+                interiorLightStrength = 1.15f
+            )
+            else -> copy(
+                qualityPreset = PRESET_BALANCED,
+                internalScale = d.internalScale,
+                shadowsEnabled = d.shadowsEnabled,
+                shadowQuality = PRESET_BALANCED,
+                shadowStrength = d.shadowStrength,
+                shadowSoftness = d.shadowSoftness,
+                contactAoEnabled = d.contactAoEnabled,
+                contactAoStrength = d.contactAoStrength,
+                lightingEnabled = d.lightingEnabled,
+                bloomEnabled = d.bloomEnabled,
+                sunBloomIntensity = d.sunBloomIntensity,
+                ambientIntensity = d.ambientIntensity,
+                dynamicLightIntensity = d.dynamicLightIntensity,
+                tiltShiftEnabled = d.tiltShiftEnabled,
+                tiltShiftStrength = d.tiltShiftStrength,
+                particlesEnabled = d.particlesEnabled,
+                particleLimit = d.particleLimit,
+                waterEffectEnabled = d.waterEffectEnabled,
+                waterIntensity = d.waterIntensity,
+                microTextureStrength = d.microTextureStrength,
+                normalStrength = d.normalStrength,
+                normalStrengthObj = d.normalStrengthObj,
+                interiorRemasterEnabled = d.interiorRemasterEnabled,
+                interiorDarkness = d.interiorDarkness,
+                interiorLightStrength = d.interiorLightStrength
+            )
+        }
+    }
+
     /** Reset ONLY the HD-2D / Diorama Mirage visual sliders back to launch calibration. */
     fun resetVisualToLaunchCalibration(): Hd2dSettings {
         val d = Hd2dSettings()
         return copy(
             renderMode = d.renderMode,
             qualityPreset = d.qualityPreset,
+            internalScale = d.internalScale,
+            shadowsEnabled = d.shadowsEnabled,
+            shadowQuality = d.shadowQuality,
+            contactAoEnabled = d.contactAoEnabled,
+            lightingEnabled = d.lightingEnabled,
+            bloomEnabled = d.bloomEnabled,
+            normalStrengthObj = d.normalStrengthObj,
+            waterIntensity = d.waterIntensity,
+            vignetteIntensity = d.vignetteIntensity,
+            particleLimit = d.particleLimit,
+            interiorRemasterEnabled = d.interiorRemasterEnabled,
+            interiorDarkness = d.interiorDarkness,
+            interiorLightStrength = d.interiorLightStrength,
             splitCompareEnabled = d.splitCompareEnabled,
             splitDivider = d.splitDivider,
             cameraPitchDeg = d.cameraPitchDeg,
@@ -171,6 +285,7 @@ data class Hd2dSettings(
         const val PRESET_LIGHT = 0
         const val PRESET_BALANCED = 1
         const val PRESET_MAXIMUM = 2
+        const val PRESET_CUSTOM = 3
 
         const val WIDESCREEN_16_9 = 0
         const val WIDESCREEN_FULL = 1

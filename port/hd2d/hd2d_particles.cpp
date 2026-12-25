@@ -69,7 +69,11 @@ float RandRange(float lo, float hi) {
     return lo + (hi - lo) * Rand01();
 }
 
-int BudgetForPreset(int preset) {
+int BudgetForConfig(const Hd2dConfig* cfg) {
+    if (cfg && cfg->particle_limit >= 0) {
+        return std::min(cfg->particle_limit, HD2D_MAX_PARTICLES);
+    }
+    const int preset = cfg ? cfg->preset : HD2D_PRESET_MEDIUM;
 #ifdef __ANDROID__
     if (preset <= HD2D_PRESET_LOW) return 32;
     if (preset == HD2D_PRESET_MEDIUM) return 64;
@@ -397,7 +401,7 @@ extern "C" int Hd2d_Particles_UpdateAndBuild(const Hd2dWorldSnapshot* world, con
         sLastArea = world->area_id;
         sLastRoom = world->room_id;
         /* Pre-seed a few ambient particles immediately so rooms never feel empty on entry. */
-        const int budget = BudgetForPreset(cfg->preset);
+        const int budget = BudgetForConfig(cfg);
         const int preSeed = std::min(budget / 4, (int)(12.0f * cfg->particle_density));
         for (int i = 0; i < preSeed; ++i) {
             SpawnAmbientParticle(world, logical_w, logical_h, budget);
@@ -407,7 +411,7 @@ extern "C" int Hd2d_Particles_UpdateAndBuild(const Hd2dWorldSnapshot* world, con
         }
     }
 
-    const int budget = BudgetForPreset(cfg->preset);
+    const int budget = BudgetForConfig(cfg);
     const float dens = cfg->particle_density;
 
     /* 1. Spawn ambient biome particles */

@@ -2524,18 +2524,45 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
                 mu.shadowTintAndAO[2] = 0.78f;
             }
         } else if (world->biome == HD2D_BIOME_INTERIOR) {
-            /* Bloco 5 Physical Interior Remaster: cozy lower ambient so fireplaces, forges,
-             * lamps, and Day/Night windows genuinely drive the room's atmosphere & depth! */
+            /* Bloco 5/7 Physical Interior Remaster + Full 6-Phase Day/Night Cycle:
+             * Configurable interior darkness (0=bright classic .. 1=dramatic dim) so real physical
+             * lights (forge, hearths, ovens, lamps, sunlit/moonlit windows) genuinely shine! */
             const float nf = world->night_factor;
-            mu.sunColorAndSoft[0] = (0.14f - 0.05f * nf) * ambMul;
-            mu.sunColorAndSoft[1] = (0.13f - 0.05f * nf) * ambMul;
-            mu.sunColorAndSoft[2] = (0.10f - 0.02f * nf) * ambMul;
-            mu.ambientAndBiome[0] = (0.48f - 0.12f * nf) * ambMul;
-            mu.ambientAndBiome[1] = (0.45f - 0.10f * nf) * ambMul;
-            mu.ambientAndBiome[2] = (0.42f - 0.02f * nf) * ambMul;
-            mu.shadowTintAndAO[0] = 0.44f;
-            mu.shadowTintAndAO[1] = 0.44f;
-            mu.shadowTintAndAO[2] = 0.56f;
+            if (!cfg->interior_remaster_enabled) {
+                mu.sunColorAndSoft[0] = 0.22f * ambMul;
+                mu.sunColorAndSoft[1] = 0.22f * ambMul;
+                mu.sunColorAndSoft[2] = 0.22f * ambMul;
+                mu.ambientAndBiome[0] = 0.72f * ambMul;
+                mu.ambientAndBiome[1] = 0.72f * ambMul;
+                mu.ambientAndBiome[2] = 0.72f * ambMul;
+                mu.shadowTintAndAO[0] = 0.50f;
+                mu.shadowTintAndAO[1] = 0.50f;
+                mu.shadowTintAndAO[2] = 0.56f;
+            } else {
+                /* darkness 0.62 -> scale ~1.0 (calibrated dim); 0.0 -> 1.55x brighter; 1.0 -> 0.65x darker */
+                const float darkScale = 1.55f - std::clamp(cfg->interior_darkness, 0.0f, 1.0f) * 0.90f;
+                if (world->day_night_active) {
+                    mu.sunColorAndSoft[0] = (0.04f + world->day_sun_rgb[0] * 0.14f) * ambMul * darkScale;
+                    mu.sunColorAndSoft[1] = (0.04f + world->day_sun_rgb[1] * 0.13f) * ambMul * darkScale;
+                    mu.sunColorAndSoft[2] = (0.04f + world->day_sun_rgb[2] * 0.13f) * ambMul * darkScale;
+                    mu.ambientAndBiome[0] = (0.08f + world->day_ambient_rgb[0] * 0.44f - 0.04f * nf) * ambMul * darkScale;
+                    mu.ambientAndBiome[1] = (0.08f + world->day_ambient_rgb[1] * 0.42f - 0.03f * nf) * ambMul * darkScale;
+                    mu.ambientAndBiome[2] = (0.09f + world->day_ambient_rgb[2] * 0.44f + 0.03f * nf) * ambMul * darkScale;
+                    mu.shadowTintAndAO[0] = world->day_shadow_tint[0] * 0.90f;
+                    mu.shadowTintAndAO[1] = world->day_shadow_tint[1] * 0.88f;
+                    mu.shadowTintAndAO[2] = world->day_shadow_tint[2] * 0.95f;
+                } else {
+                    mu.sunColorAndSoft[0] = 0.09f * ambMul * darkScale;
+                    mu.sunColorAndSoft[1] = 0.08f * ambMul * darkScale;
+                    mu.sunColorAndSoft[2] = 0.07f * ambMul * darkScale;
+                    mu.ambientAndBiome[0] = 0.31f * ambMul * darkScale;
+                    mu.ambientAndBiome[1] = 0.29f * ambMul * darkScale;
+                    mu.ambientAndBiome[2] = 0.28f * ambMul * darkScale;
+                    mu.shadowTintAndAO[0] = 0.38f;
+                    mu.shadowTintAndAO[1] = 0.40f;
+                    mu.shadowTintAndAO[2] = 0.54f;
+                }
+            }
         } else {
             /* Deepwood Shrine / Cave of Flames / Twilight: deep indigo/wine shadows + vivid HDR lights. */
             const bool isLavaBiome = (world->biome == HD2D_BIOME_LAVA);

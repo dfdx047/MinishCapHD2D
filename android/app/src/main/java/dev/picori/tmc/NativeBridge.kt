@@ -138,6 +138,23 @@ object NativeBridge {
     )
 
     @JvmStatic
+    external fun nativeApplyAdvancedGraphicsSettings(
+        internalScale: Int,
+        shadowsEnabled: Boolean,
+        shadowQuality: Int,
+        contactAoEnabled: Boolean,
+        lightingEnabled: Boolean,
+        bloomEnabled: Boolean,
+        normalStrengthObj: Float,
+        waterIntensity: Float,
+        vignetteIntensity: Float,
+        particleLimit: Int,
+        interiorRemasterEnabled: Boolean,
+        interiorDarkness: Float,
+        interiorLightStrength: Float
+    )
+
+    @JvmStatic
     external fun nativeSetDisplayRefreshHz(hz: Int)
 
     @JvmStatic
@@ -210,7 +227,7 @@ object NativeBridge {
         try {
             nativeApplyAllSettings(
                 renderMode = settings.renderMode,
-                qualityPreset = settings.qualityPreset,
+                qualityPreset = if (settings.qualityPreset == Hd2dSettings.PRESET_CUSTOM) settings.shadowQuality else settings.qualityPreset,
                 splitEnabled = settings.splitCompareEnabled,
                 splitDivider = settings.splitDivider,
                 cameraPitch = settings.cameraPitchDeg,
@@ -270,6 +287,21 @@ object NativeBridge {
                 dayNightMode = settings.dayNightMode,
                 dayNightHour = settings.dayNightHour,
                 forceHour = forceHour
+            )
+            nativeApplyAdvancedGraphicsSettings(
+                internalScale = settings.internalScale,
+                shadowsEnabled = settings.shadowsEnabled,
+                shadowQuality = settings.shadowQuality,
+                contactAoEnabled = settings.contactAoEnabled,
+                lightingEnabled = settings.lightingEnabled,
+                bloomEnabled = settings.bloomEnabled,
+                normalStrengthObj = settings.normalStrengthObj,
+                waterIntensity = settings.waterIntensity,
+                vignetteIntensity = settings.vignetteIntensity,
+                particleLimit = settings.particleLimit,
+                interiorRemasterEnabled = settings.interiorRemasterEnabled,
+                interiorDarkness = settings.interiorDarkness,
+                interiorLightStrength = settings.interiorLightStrength
             )
         } catch (t: Throwable) {
             Log.w(TAG, "applySettings ignored before native init", t)

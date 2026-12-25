@@ -251,8 +251,31 @@ fun ZeldaLabeledSwitch(
     }
 }
 
+@Composable
+private fun SectionResetLink(onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = Modifier.defaultMinSize(minHeight = 36.dp),
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, ZeldaColors.PicoriGold.safeAlpha(0.35f)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = ZeldaColors.PicoriGold)
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.RestartAlt,
+            contentDescription = null,
+            modifier = Modifier.padding(end = 6.dp)
+        )
+        Text(
+            text = stringResource(R.string.action_reset_section),
+            style = MaterialTheme.typography.labelMedium
+        )
+    }
+}
+
 /**
  * Full suite of HD-2D & Diorama Mirage graphics + display/audio sliders and toggles.
+ * Any manual visual edit automatically switches qualityPreset to PRESET_CUSTOM while
+ * selecting Light / Balanced / Maximum populates every calibrated knob atomically.
  */
 @Composable
 fun Hd2dGraphicsControlsList(
@@ -261,7 +284,12 @@ fun Hd2dGraphicsControlsList(
     onUpdate: (Hd2dSettings) -> Unit,
     onResetVisualDefaults: () -> Unit
 ) {
-    // 1. Render Mode & Quality Preset
+    val d = remember { Hd2dSettings() }
+    fun customEdit(transform: (Hd2dSettings) -> Hd2dSettings) {
+        onUpdate(transform(settings).copy(qualityPreset = Hd2dSettings.PRESET_CUSTOM))
+    }
+
+    // 1. Render Mode & Quality Preset (Light / Balanced / Maximum / Custom)
     ZeldaSectionCard(
         title = stringResource(R.string.sec_mode_preset),
         initiallyExpanded = true,
@@ -282,11 +310,43 @@ fun Hd2dGraphicsControlsList(
             options = listOf(
                 Hd2dSettings.PRESET_LIGHT to stringResource(R.string.preset_light),
                 Hd2dSettings.PRESET_BALANCED to stringResource(R.string.preset_balanced),
-                Hd2dSettings.PRESET_MAXIMUM to stringResource(R.string.preset_maximum)
+                Hd2dSettings.PRESET_MAXIMUM to stringResource(R.string.preset_maximum),
+                Hd2dSettings.PRESET_CUSTOM to stringResource(R.string.preset_custom)
             ),
             selectedValue = settings.qualityPreset,
-            onSelected = { onUpdate(settings.copy(qualityPreset = it)) }
+            onSelected = { chosen ->
+                if (chosen == Hd2dSettings.PRESET_CUSTOM) {
+                    onUpdate(settings.copy(qualityPreset = Hd2dSettings.PRESET_CUSTOM))
+                } else {
+                    onUpdate(settings.applyQualityPreset(chosen))
+                }
+            }
         )
+    }
+
+    // 1b. Resolution & Crispness (Internal Scale Multiplier)
+    ZeldaSectionCard(
+        title = stringResource(R.string.sec_resolution_crisp),
+        initiallyExpanded = false,
+        compact = compact
+    ) {
+        Text(
+            text = stringResource(R.string.internal_scale_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = ZeldaColors.TextSecondary
+        )
+        ZeldaChoiceRow(
+            options = listOf(
+                0 to stringResource(R.string.scale_auto),
+                1 to "1×",
+                2 to "2×",
+                3 to "3×",
+                4 to "4×"
+            ),
+            selectedValue = settings.internalScale,
+            onSelected = { scale -> customEdit { it.copy(internalScale = scale) } }
+        )
+        SectionResetLink { onUpdate(settings.copy(internalScale = d.internalScale)) }
     }
 
     // 2. Camera & Tilt-Shift
@@ -300,19 +360,25 @@ fun Hd2dGraphicsControlsList(
             value = settings.cameraPitchDeg,
             valueRange = 38f..78f,
             valueFormat = "%.0f°",
-            onValueChange = { onUpdate(settings.copy(cameraPitchDeg = it)) }
+            onValueChange = { v -> customEdit { it.copy(cameraPitchDeg = v) } }
         )
         ZeldaLabeledSlider(
             label = stringResource(R.string.slider_camera_fov),
             value = settings.cameraFovDeg,
             valueRange = 12f..48f,
             valueFormat = "%.0f°",
-            onValueChange = { onUpdate(settings.copy(cameraFovDeg = it)) }
+            onValueChange = { v -> customEdit { it.copy(cameraFovDeg = v) } }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_mirage_height),
+            value = settings.mirageHeightScale,
+            valueRange = 0.5f..1.6f,
+            onValueChange = { v -> customEdit { it.copy(mirageHeightScale = v) } }
         )
         ZeldaLabeledSwitch(
             label = stringResource(R.string.toggle_tilt_shift),
             checked = settings.tiltShiftEnabled,
-            onCheckedChange = { onUpdate(settings.copy(tiltShiftEnabled = it)) }
+            onCheckedChange = { v -> customEdit { it.copy(tiltShiftEnabled = v) } }
         )
         AnimatedVisibility(visible = settings.tiltShiftEnabled) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -320,129 +386,194 @@ fun Hd2dGraphicsControlsList(
                     label = stringResource(R.string.slider_tilt_shift),
                     value = settings.tiltShiftStrength,
                     valueRange = 0f..2.0f,
-                    onValueChange = { onUpdate(settings.copy(tiltShiftStrength = it)) }
+                    onValueChange = { v -> customEdit { it.copy(tiltShiftStrength = v) } }
                 )
                 ZeldaLabeledSlider(
                     label = stringResource(R.string.slider_focus_band),
                     value = settings.focusBandWidth,
                     valueRange = 0.14f..0.44f,
-                    onValueChange = { onUpdate(settings.copy(focusBandWidth = it)) }
+                    onValueChange = { v -> customEdit { it.copy(focusBandWidth = v) } }
                 )
             }
         }
+        SectionResetLink {
+            onUpdate(
+                settings.copy(
+                    cameraPitchDeg = d.cameraPitchDeg,
+                    cameraFovDeg = d.cameraFovDeg,
+                    mirageHeightScale = d.mirageHeightScale,
+                    tiltShiftEnabled = d.tiltShiftEnabled,
+                    tiltShiftStrength = d.tiltShiftStrength,
+                    focusBandWidth = d.focusBandWidth
+                )
+            )
+        }
     }
 
-    // 3. Shadows & 3D Mirage Relief
+    // 3. Shadows & Contact AO
     ZeldaSectionCard(
         title = stringResource(R.string.sec_shadows_mirage),
         initiallyExpanded = !compact,
         compact = compact
     ) {
-        ZeldaLabeledSlider(
-            label = stringResource(R.string.slider_shadow_strength),
-            value = settings.shadowStrength,
-            valueRange = 0f..1.2f,
-            onValueChange = { onUpdate(settings.copy(shadowStrength = it)) }
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.toggle_shadows),
+            checked = settings.shadowsEnabled,
+            onCheckedChange = { v -> customEdit { it.copy(shadowsEnabled = v) } }
         )
-        ZeldaLabeledSlider(
-            label = stringResource(R.string.slider_shadow_softness),
-            value = settings.shadowSoftness,
-            valueRange = 0.6f..3.2f,
-            onValueChange = { onUpdate(settings.copy(shadowSoftness = it)) }
+        AnimatedVisibility(visible = settings.shadowsEnabled) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.shadow_quality_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ZeldaColors.TextSecondary
+                )
+                ZeldaChoiceRow(
+                    options = listOf(
+                        Hd2dSettings.PRESET_LIGHT to "512",
+                        Hd2dSettings.PRESET_BALANCED to "1024",
+                        Hd2dSettings.PRESET_MAXIMUM to "2048"
+                    ),
+                    selectedValue = settings.shadowQuality,
+                    onSelected = { q -> customEdit { it.copy(shadowQuality = q) } }
+                )
+                ZeldaLabeledSlider(
+                    label = stringResource(R.string.slider_shadow_strength),
+                    value = settings.shadowStrength,
+                    valueRange = 0f..1.2f,
+                    onValueChange = { v -> customEdit { it.copy(shadowStrength = v) } }
+                )
+                ZeldaLabeledSlider(
+                    label = stringResource(R.string.slider_shadow_softness),
+                    value = settings.shadowSoftness,
+                    valueRange = 0.6f..3.2f,
+                    onValueChange = { v -> customEdit { it.copy(shadowSoftness = v) } }
+                )
+                ZeldaLabeledSlider(
+                    label = stringResource(R.string.slider_sun_azimuth),
+                    value = settings.sunAzimuthDeg,
+                    valueRange = 0f..360f,
+                    valueFormat = "%.0f°",
+                    onValueChange = { v -> customEdit { it.copy(sunAzimuthDeg = v) } }
+                )
+                ZeldaLabeledSlider(
+                    label = stringResource(R.string.slider_sun_elevation),
+                    value = settings.sunElevationDeg,
+                    valueRange = 20f..70f,
+                    valueFormat = "%.1f°",
+                    onValueChange = { v -> customEdit { it.copy(sunElevationDeg = v) } }
+                )
+            }
+        }
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.toggle_contact_ao),
+            checked = settings.contactAoEnabled,
+            onCheckedChange = { v -> customEdit { it.copy(contactAoEnabled = v) } }
         )
-        ZeldaLabeledSlider(
-            label = stringResource(R.string.slider_sun_azimuth),
-            value = settings.sunAzimuthDeg,
-            valueRange = 0f..360f,
-            valueFormat = "%.0f°",
-            onValueChange = { onUpdate(settings.copy(sunAzimuthDeg = it)) }
-        )
-        ZeldaLabeledSlider(
-            label = stringResource(R.string.slider_sun_elevation),
-            value = settings.sunElevationDeg,
-            valueRange = 20f..70f,
-            valueFormat = "%.1f°",
-            onValueChange = { onUpdate(settings.copy(sunElevationDeg = it)) }
-        )
-        ZeldaLabeledSlider(
-            label = stringResource(R.string.slider_mirage_height),
-            value = settings.mirageHeightScale,
-            valueRange = 0.5f..1.6f,
-            onValueChange = { onUpdate(settings.copy(mirageHeightScale = it)) }
-        )
-        ZeldaLabeledSlider(
-            label = stringResource(R.string.slider_contact_ao),
-            value = settings.contactAoStrength,
-            valueRange = 0f..1.5f,
-            onValueChange = { onUpdate(settings.copy(contactAoStrength = it)) }
-        )
+        AnimatedVisibility(visible = settings.contactAoEnabled) {
+            ZeldaLabeledSlider(
+                label = stringResource(R.string.slider_contact_ao),
+                value = settings.contactAoStrength,
+                valueRange = 0f..1.5f,
+                onValueChange = { v -> customEdit { it.copy(contactAoStrength = v) } }
+            )
+        }
+        SectionResetLink {
+            onUpdate(
+                settings.copy(
+                    shadowsEnabled = d.shadowsEnabled,
+                    shadowQuality = d.shadowQuality,
+                    shadowStrength = d.shadowStrength,
+                    shadowSoftness = d.shadowSoftness,
+                    sunAzimuthDeg = d.sunAzimuthDeg,
+                    sunElevationDeg = d.sunElevationDeg,
+                    contactAoEnabled = d.contactAoEnabled,
+                    contactAoStrength = d.contactAoStrength
+                )
+            )
+        }
     }
 
-    // 4. Sunlight & Bloom
+    // 4. Lighting, Reliefs & Selective Bloom
     ZeldaSectionCard(
         title = stringResource(R.string.sec_sun_bloom),
         initiallyExpanded = false,
         compact = compact
     ) {
-        ZeldaLabeledSlider(
-            label = stringResource(R.string.slider_sun_bloom),
-            value = settings.sunBloomIntensity,
-            valueRange = 0f..1.2f,
-            onValueChange = { onUpdate(settings.copy(sunBloomIntensity = it)) }
-        )
-        ZeldaLabeledSlider(
-            label = stringResource(R.string.slider_daylight_grading),
-            value = settings.daylightGradingStrength,
-            valueRange = 0f..1.4f,
-            onValueChange = { onUpdate(settings.copy(daylightGradingStrength = it)) }
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.toggle_dynamic_lighting),
+            checked = settings.lightingEnabled,
+            onCheckedChange = { v -> customEdit { it.copy(lightingEnabled = v) } }
         )
         ZeldaLabeledSlider(
             label = stringResource(R.string.slider_ambient),
             value = settings.ambientIntensity,
             valueRange = 0.5f..1.5f,
-            onValueChange = { onUpdate(settings.copy(ambientIntensity = it)) }
+            onValueChange = { v -> customEdit { it.copy(ambientIntensity = v) } }
+        )
+        AnimatedVisibility(visible = settings.lightingEnabled) {
+            ZeldaLabeledSlider(
+                label = stringResource(R.string.slider_dynamic_light),
+                value = settings.dynamicLightIntensity,
+                valueRange = 0f..1.8f,
+                onValueChange = { v -> customEdit { it.copy(dynamicLightIntensity = v) } }
+            )
+        }
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.toggle_bloom),
+            checked = settings.bloomEnabled,
+            onCheckedChange = { v -> customEdit { it.copy(bloomEnabled = v) } }
+        )
+        AnimatedVisibility(visible = settings.bloomEnabled) {
+            ZeldaLabeledSlider(
+                label = stringResource(R.string.slider_sun_bloom),
+                value = settings.sunBloomIntensity,
+                valueRange = 0f..1.2f,
+                onValueChange = { v -> customEdit { it.copy(sunBloomIntensity = v) } }
+            )
+        }
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_daylight_grading),
+            value = settings.daylightGradingStrength,
+            valueRange = 0f..1.4f,
+            onValueChange = { v -> customEdit { it.copy(daylightGradingStrength = v) } }
         )
         ZeldaLabeledSlider(
-            label = stringResource(R.string.slider_dynamic_light),
-            value = settings.dynamicLightIntensity,
-            valueRange = 0f..1.8f,
-            onValueChange = { onUpdate(settings.copy(dynamicLightIntensity = it)) }
-        )
-    }
-
-    // 5. Clouds & Diagonal Sun Rays
-    ZeldaSectionCard(
-        title = stringResource(R.string.sec_clouds_rays),
-        initiallyExpanded = false,
-        compact = compact
-    ) {
-        ZeldaLabeledSlider(
-            label = stringResource(R.string.slider_cloud_strength),
-            value = settings.cloudShadowStrength,
-            valueRange = 0f..0.6f,
-            onValueChange = { onUpdate(settings.copy(cloudShadowStrength = it)) }
-        )
-        ZeldaLabeledSlider(
-            label = stringResource(R.string.slider_cloud_drift),
-            value = settings.cloudDriftSpeed,
-            valueRange = 0f..2.5f,
-            onValueChange = { onUpdate(settings.copy(cloudDriftSpeed = it)) }
-        )
-        ZeldaLabeledSlider(
-            label = stringResource(R.string.slider_sun_rays),
-            value = settings.sunRaysIntensity,
-            valueRange = 0f..0.5f,
-            onValueChange = { onUpdate(settings.copy(sunRaysIntensity = it)) }
-        )
-        ZeldaLabeledSlider(
-            label = stringResource(R.string.slider_low_fog),
-            value = settings.lowFogIntensity,
+            label = stringResource(R.string.slider_micro_tex),
+            value = settings.microTextureStrength,
             valueRange = 0f..1.5f,
-            onValueChange = { onUpdate(settings.copy(lowFogIntensity = it)) }
+            onValueChange = { v -> customEdit { it.copy(microTextureStrength = v) } }
         )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_normal_strength),
+            value = settings.normalStrength,
+            valueRange = 0f..1.5f,
+            onValueChange = { v -> customEdit { it.copy(normalStrength = v) } }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_normal_obj),
+            value = settings.normalStrengthObj,
+            valueRange = 0f..1.5f,
+            onValueChange = { v -> customEdit { it.copy(normalStrengthObj = v) } }
+        )
+        SectionResetLink {
+            onUpdate(
+                settings.copy(
+                    lightingEnabled = d.lightingEnabled,
+                    ambientIntensity = d.ambientIntensity,
+                    dynamicLightIntensity = d.dynamicLightIntensity,
+                    bloomEnabled = d.bloomEnabled,
+                    sunBloomIntensity = d.sunBloomIntensity,
+                    daylightGradingStrength = d.daylightGradingStrength,
+                    microTextureStrength = d.microTextureStrength,
+                    normalStrength = d.normalStrength,
+                    normalStrengthObj = d.normalStrengthObj
+                )
+            )
+        }
     }
 
-    // 6. Water, Surface Relief & Particles
+    // 5. Water, Atmosphere & HD Particles
     ZeldaSectionCard(
         title = stringResource(R.string.sec_water_particles),
         initiallyExpanded = false,
@@ -451,25 +582,86 @@ fun Hd2dGraphicsControlsList(
         ZeldaLabeledSwitch(
             label = stringResource(R.string.toggle_water),
             checked = settings.waterEffectEnabled,
-            onCheckedChange = { onUpdate(settings.copy(waterEffectEnabled = it)) }
+            onCheckedChange = { v -> customEdit { it.copy(waterEffectEnabled = v) } }
         )
-        ZeldaLabeledSwitch(
-            label = stringResource(R.string.toggle_particles),
-            checked = settings.particlesEnabled,
-            onCheckedChange = { onUpdate(settings.copy(particlesEnabled = it)) }
+        AnimatedVisibility(visible = settings.waterEffectEnabled) {
+            ZeldaLabeledSlider(
+                label = stringResource(R.string.slider_water_intensity),
+                value = settings.waterIntensity,
+                valueRange = 0f..1.5f,
+                onValueChange = { v -> customEdit { it.copy(waterIntensity = v) } }
+            )
+        }
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_cloud_strength),
+            value = settings.cloudShadowStrength,
+            valueRange = 0f..0.6f,
+            onValueChange = { v -> customEdit { it.copy(cloudShadowStrength = v) } }
         )
         ZeldaLabeledSlider(
-            label = stringResource(R.string.slider_micro_tex),
-            value = settings.microTextureStrength,
-            valueRange = 0f..1.5f,
-            onValueChange = { onUpdate(settings.copy(microTextureStrength = it)) }
+            label = stringResource(R.string.slider_cloud_drift),
+            value = settings.cloudDriftSpeed,
+            valueRange = 0f..2.5f,
+            onValueChange = { v -> customEdit { it.copy(cloudDriftSpeed = v) } }
         )
         ZeldaLabeledSlider(
-            label = stringResource(R.string.slider_normal_strength),
-            value = settings.normalStrength,
-            valueRange = 0f..1.5f,
-            onValueChange = { onUpdate(settings.copy(normalStrength = it)) }
+            label = stringResource(R.string.slider_sun_rays),
+            value = settings.sunRaysIntensity,
+            valueRange = 0f..0.5f,
+            onValueChange = { v -> customEdit { it.copy(sunRaysIntensity = v) } }
         )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_low_fog),
+            value = settings.lowFogIntensity,
+            valueRange = 0f..1.5f,
+            onValueChange = { v -> customEdit { it.copy(lowFogIntensity = v) } }
+        )
+        ZeldaLabeledSlider(
+            label = stringResource(R.string.slider_vignette),
+            value = settings.vignetteIntensity,
+            valueRange = 0f..1.5f,
+            onValueChange = { v -> customEdit { it.copy(vignetteIntensity = v) } }
+        )
+        Text(
+            text = stringResource(R.string.particle_limit_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = ZeldaColors.TextSecondary
+        )
+        ZeldaChoiceRow(
+            options = listOf(
+                0 to stringResource(R.string.particles_off),
+                32 to "32",
+                64 to "64",
+                96 to "96",
+                128 to "128",
+                160 to "160",
+                -1 to stringResource(R.string.scale_auto)
+            ),
+            selectedValue = if (!settings.particlesEnabled) 0 else settings.particleLimit,
+            onSelected = { lim ->
+                customEdit {
+                    it.copy(
+                        particlesEnabled = (lim != 0),
+                        particleLimit = lim
+                    )
+                }
+            }
+        )
+        SectionResetLink {
+            onUpdate(
+                settings.copy(
+                    waterEffectEnabled = d.waterEffectEnabled,
+                    waterIntensity = d.waterIntensity,
+                    cloudShadowStrength = d.cloudShadowStrength,
+                    cloudDriftSpeed = d.cloudDriftSpeed,
+                    sunRaysIntensity = d.sunRaysIntensity,
+                    lowFogIntensity = d.lowFogIntensity,
+                    vignetteIntensity = d.vignetteIntensity,
+                    particlesEnabled = d.particlesEnabled,
+                    particleLimit = d.particleLimit
+                )
+            )
+        }
     }
 
     // 6b. Living World: Intermittent Gusting Wind & Full 24-min Day/Night Cycle
@@ -568,6 +760,45 @@ fun Hd2dGraphicsControlsList(
                     }
                 )
             }
+        }
+        ZeldaLabeledSwitch(
+            label = stringResource(R.string.toggle_interior_remaster),
+            subtitle = stringResource(R.string.toggle_interior_remaster_sub),
+            checked = settings.interiorRemasterEnabled,
+            onCheckedChange = { v -> customEdit { it.copy(interiorRemasterEnabled = v) } }
+        )
+        AnimatedVisibility(visible = settings.interiorRemasterEnabled) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ZeldaLabeledSlider(
+                    label = stringResource(R.string.slider_interior_darkness),
+                    value = settings.interiorDarkness,
+                    valueRange = 0f..1.0f,
+                    valueFormat = "%.0f%%",
+                    displayMultiplier = 100f,
+                    onValueChange = { v -> customEdit { it.copy(interiorDarkness = v) } }
+                )
+                ZeldaLabeledSlider(
+                    label = stringResource(R.string.slider_interior_lights),
+                    value = settings.interiorLightStrength,
+                    valueRange = 0.3f..1.8f,
+                    valueFormat = "%.0f%%",
+                    displayMultiplier = 100f,
+                    onValueChange = { v -> customEdit { it.copy(interiorLightStrength = v) } }
+                )
+            }
+        }
+        SectionResetLink {
+            onUpdate(
+                settings.copy(
+                    windEnabled = d.windEnabled,
+                    windIntensity = d.windIntensity,
+                    dayNightEnabled = d.dayNightEnabled,
+                    dayNightMode = d.dayNightMode,
+                    interiorRemasterEnabled = d.interiorRemasterEnabled,
+                    interiorDarkness = d.interiorDarkness,
+                    interiorLightStrength = d.interiorLightStrength
+                )
+            )
         }
     }
 

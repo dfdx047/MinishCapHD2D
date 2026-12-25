@@ -71,7 +71,20 @@ private object Hd2dSettingsJsonSerializer : Serializer<Hd2dSettings> {
         val d = Hd2dSettings()
         return Hd2dSettings(
             renderMode = j.optInt("renderMode", d.renderMode).coerceIn(0, 3),
-            qualityPreset = j.optInt("qualityPreset", d.qualityPreset).coerceIn(0, 2),
+            qualityPreset = j.optInt("qualityPreset", d.qualityPreset).coerceIn(0, 3),
+            internalScale = j.optInt("internalScale", d.internalScale).coerceIn(0, 4),
+            shadowsEnabled = j.optBoolean("shadowsEnabled", d.shadowsEnabled),
+            shadowQuality = j.optInt("shadowQuality", d.shadowQuality).coerceIn(0, 2),
+            contactAoEnabled = j.optBoolean("contactAoEnabled", d.contactAoEnabled),
+            lightingEnabled = j.optBoolean("lightingEnabled", d.lightingEnabled),
+            bloomEnabled = j.optBoolean("bloomEnabled", d.bloomEnabled),
+            normalStrengthObj = j.optFloat("normalStrengthObj", d.normalStrengthObj).coerceIn(0f, 1.5f),
+            waterIntensity = j.optFloat("waterIntensity", d.waterIntensity).coerceIn(0f, 1.5f),
+            vignetteIntensity = j.optFloat("vignetteIntensity", d.vignetteIntensity).coerceIn(0f, 1.5f),
+            particleLimit = j.optInt("particleLimit", d.particleLimit).coerceIn(-1, 160),
+            interiorRemasterEnabled = j.optBoolean("interiorRemasterEnabled", d.interiorRemasterEnabled),
+            interiorDarkness = j.optFloat("interiorDarkness", d.interiorDarkness).coerceIn(0f, 1f),
+            interiorLightStrength = j.optFloat("interiorLightStrength", d.interiorLightStrength).coerceIn(0.3f, 1.8f),
             splitCompareEnabled = j.optBoolean("splitCompareEnabled", d.splitCompareEnabled),
             splitDivider = j.optFloat("splitDivider", d.splitDivider).coerceIn(0.05f, 0.95f),
             cameraPitchDeg = j.optFloat("cameraPitchDeg", d.cameraPitchDeg).coerceIn(38f, 78f),
@@ -151,6 +164,19 @@ private object Hd2dSettingsJsonSerializer : Serializer<Hd2dSettings> {
     private fun encode(s: Hd2dSettings): JSONObject = JSONObject().apply {
         put("renderMode", s.renderMode)
         put("qualityPreset", s.qualityPreset)
+        put("internalScale", s.internalScale)
+        put("shadowsEnabled", s.shadowsEnabled)
+        put("shadowQuality", s.shadowQuality)
+        put("contactAoEnabled", s.contactAoEnabled)
+        put("lightingEnabled", s.lightingEnabled)
+        put("bloomEnabled", s.bloomEnabled)
+        put("normalStrengthObj", s.normalStrengthObj.toDouble())
+        put("waterIntensity", s.waterIntensity.toDouble())
+        put("vignetteIntensity", s.vignetteIntensity.toDouble())
+        put("particleLimit", s.particleLimit)
+        put("interiorRemasterEnabled", s.interiorRemasterEnabled)
+        put("interiorDarkness", s.interiorDarkness.toDouble())
+        put("interiorLightStrength", s.interiorLightStrength.toDouble())
         put("splitCompareEnabled", s.splitCompareEnabled)
         put("splitDivider", s.splitDivider.toDouble())
         put("cameraPitchDeg", s.cameraPitchDeg.toDouble())
