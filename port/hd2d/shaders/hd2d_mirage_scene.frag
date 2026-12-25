@@ -773,9 +773,9 @@ void main() {
     }
 
     /* Atmospheric air halo from strong colored lights (portals, fairies, torches, charged sword).
-     * Keep Cave of Flames restrained so Link & stone stairs stay razor-crisp near bright braziers! */
+     * Keep Cave of Flames & bright shop/house interiors restrained so walls & floors never blow out! */
     if (lcount > 0 && dynInt > 0.005) {
-        float haloWeight = (biome == 4) ? 0.16 : ((fogDens > 0.05) ? 0.44 : 0.24);
+        float haloWeight = (biome == 2) ? 0.08 : ((biome == 4) ? 0.16 : ((fogDens > 0.05) ? 0.44 : 0.24));
         lit += mistLightScatter * haloWeight * (isEntity ? 0.28 : 1.0);
     }
 
@@ -785,6 +785,12 @@ void main() {
         float hiGuard = 1.0 - smoothstep(0.68, 1.12, peak);
         float entGuard = isEntity ? 0.30 : mix(1.0, 0.40, brightFoliage);
         lit += sunShaftAdd * (0.32 + 0.68 * hiGuard) * entGuard;
+    }
+
+    /* Final anti-blowout soft-knee for bright interiors/shops (prevents clipped tan/yellow walls). */
+    if (biome == 2 && emMask <= 0.15) {
+        vec3 over = max(lit - vec3(0.86), vec3(0.0));
+        lit = min(lit, vec3(0.86)) + over / (vec3(1.0) + over * 2.40);
     }
 
     /* Continuous per-pixel highlight roll-off on bright sunlit foliage (zero 16x16 tile steps!):

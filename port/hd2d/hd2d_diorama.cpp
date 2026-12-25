@@ -2573,12 +2573,12 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
                 /* darkness 0.62 -> scale ~1.0 (calibrated dim); 0.0 -> 1.55x brighter; 1.0 -> 0.65x darker */
                 const float darkScale = 1.55f - std::clamp(cfg->interior_darkness, 0.0f, 1.0f) * 0.90f;
                 if (world->day_night_active) {
-                    mu.sunColorAndSoft[0] = (0.04f + world->day_sun_rgb[0] * 0.14f) * ambMul * darkScale;
-                    mu.sunColorAndSoft[1] = (0.04f + world->day_sun_rgb[1] * 0.13f) * ambMul * darkScale;
-                    mu.sunColorAndSoft[2] = (0.04f + world->day_sun_rgb[2] * 0.13f) * ambMul * darkScale;
-                    mu.ambientAndBiome[0] = (0.08f + world->day_ambient_rgb[0] * 0.44f - 0.04f * nf) * ambMul * darkScale;
-                    mu.ambientAndBiome[1] = (0.08f + world->day_ambient_rgb[1] * 0.42f - 0.03f * nf) * ambMul * darkScale;
-                    mu.ambientAndBiome[2] = (0.09f + world->day_ambient_rgb[2] * 0.44f + 0.03f * nf) * ambMul * darkScale;
+                    mu.sunColorAndSoft[0] = (0.03f + world->day_sun_rgb[0] * 0.11f) * ambMul * darkScale;
+                    mu.sunColorAndSoft[1] = (0.03f + world->day_sun_rgb[1] * 0.10f) * ambMul * darkScale;
+                    mu.sunColorAndSoft[2] = (0.03f + world->day_sun_rgb[2] * 0.10f) * ambMul * darkScale;
+                    mu.ambientAndBiome[0] = (0.07f + world->day_ambient_rgb[0] * 0.37f - 0.04f * nf) * ambMul * darkScale;
+                    mu.ambientAndBiome[1] = (0.07f + world->day_ambient_rgb[1] * 0.36f - 0.03f * nf) * ambMul * darkScale;
+                    mu.ambientAndBiome[2] = (0.08f + world->day_ambient_rgb[2] * 0.38f + 0.03f * nf) * ambMul * darkScale;
                     mu.shadowTintAndAO[0] = world->day_shadow_tint[0] * 0.90f;
                     mu.shadowTintAndAO[1] = world->day_shadow_tint[1] * 0.88f;
                     mu.shadowTintAndAO[2] = world->day_shadow_tint[2] * 0.95f;
@@ -2753,7 +2753,10 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         };
         SDL_GPUBufferBinding vb{ sD.vert_buf, 0 };
 
-        const bool useMirageMobile = (sh.low_end_mobile && cfg->preset <= HD2D_PRESET_LOW && sD.pipe_mirage_mobile);
+        /* Always use zero-spill mobile Mirage shader on entry-level Adreno 600-619 GPUs
+         * (Xiaomi Mi A3 / SD665) across ALL presets — avoids Adreno 610 register-spill
+         * corruption (yellow floor bands) & 4 FPS stalls even if user picks Balanced/Max! */
+        const bool useMirageMobile = (sh.low_end_mobile && sD.pipe_mirage_mobile != nullptr);
         if (useMirageMobile) {
             SDL_GPUTextureSamplerBinding mbinds[3] = {
                 { world_color, sh.sampler_linear },
@@ -2921,7 +2924,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
      * On entry-level mobile GPUs (Adreno 600-619) in Low preset, skip the multi-mip
      * bloom pyramid so total GPU work stays at 2 passes (Mirage + Composite) for ~60 FPS!
      * ========================================================================= */
-    const bool mobileTwoPass = (sh.low_end_mobile && cfg->preset <= HD2D_PRESET_LOW);
+    const bool mobileTwoPass = (sh.low_end_mobile && sD.pipe_mirage_mobile != nullptr);
     const bool runBloom = !world->is_clean_interior && cfg->bloom_enabled && !mobileTwoPass;
     const int bloomLevels = (cfg->preset <= HD2D_PRESET_LOW) ? 2 : ((cfg->preset >= HD2D_PRESET_HIGH) ? 4 : 3);
     if (runBloom) {

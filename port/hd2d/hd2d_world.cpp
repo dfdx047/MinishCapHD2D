@@ -1155,17 +1155,18 @@ void CollectInteriorPhysicalLights(Hd2dWorldSnapshot* out, int scrollLocalX, int
     const float hr = out->game_hour;
     const bool dawn = (hr >= 5.0f && hr < 8.0f);
     const bool sunset = (hr >= 15.8f && hr <= 19.6f);
-    /* Window & doorway light tracks all 6 Day/Night phases continuously! */
-    float winR = sunset ? 1.00f : (dawn ? 1.00f : 0.98f);
+    /* Window & doorway light tracks all 6 Day/Night phases continuously!
+     * Calibrated so bright shops (Hyrule Bakery, Stockwell's) never clip/blow out! */
+    float winR = sunset ? 1.00f : (dawn ? 1.00f : 0.96f);
     float winG = sunset ? 0.56f : (dawn ? 0.72f : 0.94f);
-    float winB = sunset ? 0.24f : (dawn ? 0.48f : 0.82f);
-    float winInt = (sunset ? 0.86f : (dawn ? 0.78f : 0.82f)) * iLightMul;
+    float winB = sunset ? 0.28f : (dawn ? 0.50f : 0.86f);
+    float winInt = (sunset ? 0.58f : (dawn ? 0.54f : 0.54f)) * iLightMul;
     if (nf > 0.25f) {
         const float nt = Clamp01((nf - 0.25f) / 0.65f);
-        winR = Lerp(winR, 0.36f, nt);
-        winG = Lerp(winG, 0.58f, nt);
+        winR = Lerp(winR, 0.38f, nt);
+        winG = Lerp(winG, 0.60f, nt);
         winB = Lerp(winB, 1.00f, nt);
-        winInt = Lerp(winInt, 0.46f * iLightMul, nt);
+        winInt = Lerp(winInt, 0.38f * iLightMul, nt);
     }
 
     /* 1. Smith's House Forge & Anvil (AREA_HOUSE_INTERIORS_2 rooms 0x10 & 0x11):
@@ -1174,7 +1175,7 @@ void CollectInteriorPhysicalLights(Hd2dWorldSnapshot* out, int scrollLocalX, int
         const float fx = (float)(176 - scrollLocalX);
         const float fy = (float)(42 - scrollLocalY);
         const float nightBoost = 1.0f + nf * 0.35f;
-        PushLight(out, fx, fy, 134.0f, 1.18f * nightBoost * iLightMul, 1.00f, 0.48f, 0.14f,
+        PushLight(out, fx, fy, 124.0f, 1.02f * nightBoost * iLightMul, 1.00f, 0.48f, 0.14f,
                   HD2D_LIGHT_FLAG_CASTS_SHADOW | HD2D_LIGHT_FLAG_FLICKER | HD2D_LIGHT_FLAG_EMISSIVE_HALO, 29u,
                   frame_w, frame_h);
         PushEmberEmitter(out, fx + (float)scrollWorldX, fy + (float)scrollWorldY);
@@ -1191,7 +1192,7 @@ void CollectInteriorPhysicalLights(Hd2dWorldSnapshot* out, int scrollLocalX, int
             const float avgTx = (float)winClusterX / (float)winClusterCount;
             const float sx = avgTx * 16.0f + 8.0f - (float)scrollLocalX;
             const float sy = (float)(ty * 16 + 26 - scrollLocalY);
-            PushLight(out, sx, sy, 96.0f, winInt, winR, winG, winB, HD2D_LIGHT_FLAG_CASTS_SHADOW,
+            PushLight(out, sx, sy, 84.0f, winInt, winR, winG, winB, HD2D_LIGHT_FLAG_CASTS_SHADOW,
                       (uint32_t)(winClusterX * 17 + ty * 31), frame_w, frame_h);
             winClusterX = 0;
             winClusterCount = 0;
@@ -1210,7 +1211,7 @@ void CollectInteriorPhysicalLights(Hd2dWorldSnapshot* out, int scrollLocalX, int
             const uint8_t col = gMapBottom.collisionData[tileIdx];
             /* Sample center 4 pixels of 16x16 metatile in gMapDataBottomSpecial for emissive fire / sunlit glass */
             int fireVotes = 0, glassVotes = 0;
-            if (col != 0x00u && (ty <= 4 || hearthCount < 4)) {
+            if (col != 0x00u && (ty <= 4 || hearthCount < 2)) {
                 for (int sub = 0; sub < 4; ++sub) {
                     const int mtX = tx * 2 + (sub & 1);
                     const int mtY = ty * 2 + (sub >> 1);
@@ -1226,8 +1227,8 @@ void CollectInteriorPhysicalLights(Hd2dWorldSnapshot* out, int scrollLocalX, int
                     const int r = (c555 & 31);
                     const int g = ((c555 >> 5) & 31);
                     const int b = ((c555 >> 10) & 31);
-                    /* Warm fire/ember/candle pixel (saturated orange-red-gold) */
-                    if (r >= 26 && g >= 8 && g <= 23 && b <= 9 && (r - b) >= 18) {
+                    /* Strict glowing ember/flame red-orange only — NEVER matches tan/orange shop walls or bread! */
+                    if (r >= 29 && g >= 6 && g <= 18 && b <= 5 && (r - g) >= 10 && (r - b) >= 24) {
                         fireVotes++;
                     }
                     /* North-wall sunlit window glass (bright sky-cyan / crisp light blue-white) */
@@ -1236,21 +1237,21 @@ void CollectInteriorPhysicalLights(Hd2dWorldSnapshot* out, int scrollLocalX, int
                     }
                 }
             }
-            if (fireVotes >= 2 && hearthCount < 4) {
+            if (fireVotes >= 2 && hearthCount < 2) {
                 const float sx = (float)(tx * 16 + 8 - scrollLocalX);
                 const float sy = (float)(ty * 16 + 10 - scrollLocalY);
                 bool nearExisting = false;
                 for (int i = 0; i < out->light_count; ++i) {
                     const float dx = out->lights[i].pos_x - sx;
                     const float dy = out->lights[i].pos_y - sy;
-                    if (dx * dx + dy * dy < 36.0f * 36.0f) {
+                    if (dx * dx + dy * dy < 48.0f * 48.0f) {
                         nearExisting = true;
                         break;
                     }
                 }
                 if (!nearExisting) {
-                    const float nightBoost = 1.0f + nf * 0.35f;
-                    PushLight(out, sx, sy, 114.0f, 1.38f * nightBoost, 1.00f, 0.56f, 0.18f,
+                    const float nightBoost = 1.0f + nf * 0.30f;
+                    PushLight(out, sx, sy, 86.0f, 0.88f * nightBoost * iLightMul, 1.00f, 0.54f, 0.16f,
                               HD2D_LIGHT_FLAG_CASTS_SHADOW | HD2D_LIGHT_FLAG_FLICKER | HD2D_LIGHT_FLAG_EMISSIVE_HALO,
                               (uint32_t)(tx * 23 + ty * 47), frame_w, frame_h);
                     PushEmberEmitter(out, sx + (float)scrollWorldX, sy + (float)scrollWorldY);
@@ -1283,7 +1284,7 @@ void CollectInteriorPhysicalLights(Hd2dWorldSnapshot* out, int scrollLocalX, int
             const float avgTx = (float)doorSumX / (float)doorCnt;
             const float sx = avgTx * 16.0f + 8.0f - (float)scrollLocalX;
             const float sy = (float)(doorTy * 16 - 4 - scrollLocalY);
-            PushLight(out, sx, sy, 108.0f, winInt * 0.92f, winR, winG, winB, HD2D_LIGHT_FLAG_CASTS_SHADOW, 77u,
+            PushLight(out, sx, sy, 92.0f, winInt * 0.85f, winR, winG, winB, HD2D_LIGHT_FLAG_CASTS_SHADOW, 77u,
                       frame_w, frame_h);
         }
     }
