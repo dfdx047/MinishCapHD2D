@@ -606,6 +606,8 @@ extern "C" bool Port_GPU_ClaimWindow(SDL_Window* window, int fb_width, int fb_he
     return true;
 }
 
+static int sLastVsyncState = -1;
+
 extern "C" void Port_GPU_SetPaused(bool paused) {
     if (sPaused == paused) return;
     sPaused = paused;
@@ -616,11 +618,13 @@ extern "C" void Port_GPU_SetPaused(bool paused) {
             SDL_ReleaseWindowFromGPUDevice(sDevice, sWindow);
             sWindowClaimed = false;
         }
+        sLastVsyncState = -1;
         std::fprintf(stderr, "[gpu] paused (swapchain released cleanly for Android background)\n");
     } else if (sWindow) {
         if (!sWindowClaimed) {
             if (SDL_ClaimWindowForGPUDevice(sDevice, sWindow)) {
                 sWindowClaimed = true;
+                sLastVsyncState = -1;
                 sSwapFormat = SDL_GetGPUSwapchainTextureFormat(sDevice, sWindow);
                 std::fprintf(stderr, "[gpu] resumed (swapchain re-claimed cleanly, fmt=%d)\n", (int)sSwapFormat);
             } else {
@@ -696,6 +700,18 @@ extern "C" bool Port_GPU_PresentFrame(const uint32_t* fb, int fb_w, int fb_h, in
         std::fprintf(stderr, "[gpu] source texture resized to %dx%d\n", fb_w, fb_h);
     }
 
+    /* Prepare/resize all HD-2D & Diorama render targets BEFORE acquiring the
+     * command buffer or swapchain image so SDL_WaitForGPUIdle + texture
+     * recreation NEVER happens inside an open command buffer (critical on
+     * Arm Mali-G615 Vulkan 1.1 drivers!). */
+    if (Port_HD2D_IsEnabled()) {
+        int winW = 0, winH = 0;
+        SDL_GetWindowSizeInPixels(sWindow, &winW, &winH);
+        if (winW > 0 && winH > 0) {
+            Port_HD2D_PrepareTargetsBeforeCmd(winW, winH);
+        }
+    }
+
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(sDevice);
     if (!cmd)
         return false;
@@ -755,13 +771,13 @@ extern "C" bool Port_GPU_PresentFrame(const uint32_t* fb, int fb_w, int fb_h, in
     Port_ImGui_PrepareDrawDataGpu(cmd);
 
     /* HD-2D Remaster pipeline: zero-cost pass-through when disabled; when
-     * enabled, runs the SDL_GPU Vulkan 1.1 pipeline directly to swap_tex. */
+     * enabled, runs the SDL_GPU Vulkan 1.1 pipeline directly to swap_tex.
+     * Note: Android pending commands are now applied at the top of
+     * Port_PPU_PresentFrame() BEFORE acquiring cmd/swapchain! */
 #ifdef __ANDROID__
     {
-        extern void Port_Android_ApplyPendingCommands(void);
         extern void Port_Widescreen_SetWindowPixels(int w, int h);
         Port_Widescreen_SetWindowPixels((int)swap_w, (int)swap_h);
-        Port_Android_ApplyPendingCommands();
     }
 #endif
     if (Port_HD2D_IsEnabled()) {
@@ -989,6 +1005,20 @@ extern "C" bool Port_GPU_PresentFrame(const uint32_t* fb, int fb_w, int fb_h, in
         if (hd2dCapture) {
             SDL_ReleaseGPUTexture(sDevice, hd2dCapture);
             Port_PPU_CompletePresentationCapture(nullptr);
+        }
+        /* Safety net: if HD-2D skipped/failed on a transient resize frame and
+         * VirtuaPPU skipped CPU fb upload (fb == nullptr), clear cleanly and
+         * ALWAYS submit cmd so Mali never stalls or leaks an unsubmitted cmd. */
+        if (fb == nullptr) {
+            SDL_GPUColorTargetInfo clr = {};
+            clr.texture = swap_tex;
+            clr.clear_color = SDL_FColor{ 0.0f, 0.0f, 0.0f, 1.0f };
+            clr.load_op = SDL_GPU_LOADOP_CLEAR;
+            clr.store_op = SDL_GPU_STOREOP_STORE;
+            SDL_GPURenderPass* crp = SDL_BeginGPURenderPass(cmd, &clr, 1, nullptr);
+            if (crp) SDL_EndGPURenderPass(crp);
+            SDL_SubmitGPUCommandBuffer(cmd);
+            return true;
         }
     }
 
@@ -1496,9 +1526,15 @@ extern "C" bool Port_GPU_SetVSync(bool enabled) {
     if (!sDevice || !sWindow || !sWindowClaimed) {
         return false;
     }
+    const int want = enabled ? 1 : 0;
+    if (sLastVsyncState == want) {
+        return true; /* No-op: never recreate Vulkan swapchain when unchanged! */
+    }
+    SDL_WaitForGPUIdle(sDevice);
     if (enabled) {
         bool ok = SDL_SetGPUSwapchainParameters(sDevice, sWindow, SDL_GPU_SWAPCHAINCOMPOSITION_SDR,
                                                 SDL_GPU_PRESENTMODE_VSYNC);
+        if (ok) sLastVsyncState = 1;
         std::fprintf(stderr, "[gpu] present mode -> VSYNC (%s)\n", ok ? "ok" : SDL_GetError());
         return ok;
     }
@@ -1510,6 +1546,7 @@ extern "C" bool Port_GPU_SetVSync(bool enabled) {
                                                 SDL_GPU_PRESENTMODE_IMMEDIATE);
         std::fprintf(stderr, "[gpu] present mode -> IMMEDIATE (%s)\n", ok ? "ok" : SDL_GetError());
         if (ok) {
+            sLastVsyncState = 0;
             return true;
         }
     }
@@ -1518,6 +1555,7 @@ extern "C" bool Port_GPU_SetVSync(bool enabled) {
                                                 SDL_GPU_PRESENTMODE_MAILBOX);
         std::fprintf(stderr, "[gpu] present mode -> MAILBOX (%s)\n", ok ? "ok" : SDL_GetError());
         if (ok) {
+            sLastVsyncState = 0;
             return true;
         }
     }

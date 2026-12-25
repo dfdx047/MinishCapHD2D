@@ -245,6 +245,7 @@ struct Hd2dGpuState {
     SDL_GPUDevice* dev = nullptr;
     SDL_GPUTextureFormat swap_fmt = SDL_GPU_TEXTUREFORMAT_INVALID;
     SDL_GPUTextureFormat hdr_fmt = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    SDL_GPUTextureFormat bloom_fmt = SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
 
     SDL_GPUShader* vert_quad = nullptr;
     SDL_GPUShader* frag_mrt = nullptr;
@@ -471,6 +472,10 @@ void ReleaseTexture(SDL_GPUDevice* dev, SDL_GPUTexture*& tex) {
 
 void ReleaseTargets(void) {
     SDL_GPUDevice* d = sGpu.dev;
+    if (d && (sGpu.world_color || sGpu.world_meta || sGpu.hud_color || sGpu.normal_rough || sGpu.surface_aux ||
+              sGpu.world_styled || sGpu.light_tex || sGpu.bloom_down[0] || sGpu.bloom_up[0])) {
+        SDL_WaitForGPUIdle(d);
+    }
     ReleaseTexture(d, sGpu.world_color);
     ReleaseTexture(d, sGpu.world_meta);
     ReleaseTexture(d, sGpu.hud_color);
@@ -491,6 +496,7 @@ void ReleaseTargets(void) {
     sGpu.light_w = 0;
     sGpu.light_h = 0;
     sGpu.targets_cleared = false;
+    sGpu.occ_mat_uploaded = false;
 }
 
 bool EnsureSsbo(int slot, Uint32 size) {
@@ -499,6 +505,7 @@ bool EnsureSsbo(int slot, Uint32 size) {
         return true;
     }
     if (sGpu.ssbo[slot]) {
+        SDL_WaitForGPUIdle(sGpu.dev);
         SDL_ReleaseGPUBuffer(sGpu.dev, sGpu.ssbo[slot]);
         sGpu.ssbo[slot] = nullptr;
     }
@@ -520,6 +527,7 @@ bool EnsureArena(Uint32 size) {
         return true;
     }
     if (sGpu.arena) {
+        SDL_WaitForGPUIdle(sGpu.dev);
         SDL_ReleaseGPUTransferBuffer(sGpu.dev, sGpu.arena);
         sGpu.arena = nullptr;
     }
@@ -597,10 +605,19 @@ bool EnsureInit(void) {
     } else {
         sGpu.hdr_fmt = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     }
+    /* RGB-only Bloom pyramid uses compact 32-bit R11G11B10_UFLOAT (half the bandwidth
+     * of 64-bit RGBA16F on Arm Mali-G615 & Adreno TBDR!) when supported by the GPU. */
+    if (!sGpu.low_end_mobile &&
+        SDL_GPUTextureSupportsFormat(dev, SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT, SDL_GPU_TEXTURETYPE_2D, hdrUse)) {
+        sGpu.bloom_fmt = SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
+    } else {
+        sGpu.bloom_fmt = sGpu.hdr_fmt;
+    }
     const char* gpuDrv = SDL_GetGPUDeviceDriver(dev);
     const char* hdrName = (sGpu.hdr_fmt == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) ? "RGBA16F" : "RGBA8";
-    std::fprintf(stderr, "[hd2d] Vulkan GPU driver=%s hdr_fmt=%s swap_fmt=%d low_end_mobile=%d\n",
-                 gpuDrv ? gpuDrv : "unknown", hdrName, (int)swapFmt, sGpu.low_end_mobile ? 1 : 0);
+    const char* bloomName = (sGpu.bloom_fmt == SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT) ? "R11G11B10F" : hdrName;
+    std::fprintf(stderr, "[hd2d] Vulkan GPU driver=%s hdr_fmt=%s bloom_fmt=%s swap_fmt=%d low_end_mobile=%d\n",
+                 gpuDrv ? gpuDrv : "unknown", hdrName, bloomName, (int)swapFmt, sGpu.low_end_mobile ? 1 : 0);
 
     sGpu.vert_quad = MakeSpirvShader(dev, kHd2dQuadVertSpv, sizeof(kHd2dQuadVertSpv), SDL_GPU_SHADERSTAGE_VERTEX, 0, 0,
                                      0, "hd2d_quad.vert");
@@ -649,10 +666,10 @@ bool EnsureInit(void) {
     sGpu.pipe_surface = MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_surface, surfFmts, 2, "hd2d_surface");
     sGpu.pipe_light = MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_light, &sGpu.hdr_fmt, 1, "hd2d_light");
     sGpu.pipe_water = MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_water, &sGpu.hdr_fmt, 1, "hd2d_water");
-    sGpu.pipe_bloom_pre = MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_bloom_pre, &sGpu.hdr_fmt, 1, "hd2d_bloom_pre");
+    sGpu.pipe_bloom_pre = MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_bloom_pre, &sGpu.bloom_fmt, 1, "hd2d_bloom_pre");
     sGpu.pipe_bloom_down =
-        MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_bloom_down, &sGpu.hdr_fmt, 1, "hd2d_bloom_down");
-    sGpu.pipe_bloom_up = MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_bloom_up, &sGpu.hdr_fmt, 1, "hd2d_bloom_up");
+        MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_bloom_down, &sGpu.bloom_fmt, 1, "hd2d_bloom_down");
+    sGpu.pipe_bloom_up = MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_bloom_up, &sGpu.bloom_fmt, 1, "hd2d_bloom_up");
     sGpu.pipe_composite =
         MakeQuadPipeline(dev, sGpu.vert_quad, sGpu.frag_composite, &sGpu.swap_fmt, 1, "hd2d_composite");
     sGpu.pipe_particle = MakeParticlePipeline(dev, sGpu.vert_particle, sGpu.frag_particle, sGpu.swap_fmt);
@@ -764,9 +781,9 @@ bool EnsureTargets(int logW, int logH, int preset) {
     for (int i = 0; i < kMaxBloomLevels; ++i) {
         sGpu.bloom_w[i] = bw;
         sGpu.bloom_h[i] = bh;
-        sGpu.bloom_down[i] = CreateTargetTex(sGpu.dev, bw, bh, sGpu.hdr_fmt, rtUsage);
+        sGpu.bloom_down[i] = CreateTargetTex(sGpu.dev, bw, bh, sGpu.bloom_fmt, rtUsage);
         if (i < kMaxBloomLevels - 1) {
-            sGpu.bloom_up[i] = CreateTargetTex(sGpu.dev, bw, bh, sGpu.hdr_fmt, rtUsage);
+            sGpu.bloom_up[i] = CreateTargetTex(sGpu.dev, bw, bh, sGpu.bloom_fmt, rtUsage);
         }
         bw = std::max(4, bw / 2);
         bh = std::max(4, bh / 2);
@@ -1629,10 +1646,67 @@ extern "C" void Port_HD2D_Shutdown(void) {
     sTelemetry.gpu_ready = false;
 }
 
+void Port_HD2D_PrepareTargetsBeforeCmd(int swap_w, int swap_h) {
+    const Hd2dConfig* cfg = Hd2d_Config_Get();
+    if (!cfg || !cfg->enabled || cfg->render_mode == HD2D_MODE_ORIGINAL) {
+        return;
+    }
+    if (swap_w <= 0 || swap_h <= 0) {
+        return;
+    }
+    if (!EnsureInit()) {
+        return;
+    }
+
+    const int logW = std::max(1, virtuappu_mode1_frame_width());
+    int logH = MODE1_GBA_HEIGHT;
+#ifdef __ANDROID__
+    if (swap_h > swap_w && cfg->portrait_layout_mode == 0 && cfg->render_mode == HD2D_MODE_MIRAGE &&
+        cfg->debug_view == HD2D_DEBUG_FINAL && !cfg->split_screen && Hd2d_Diorama_IsApplicable() &&
+        gRoomControls.height > MODE1_GBA_HEIGHT && sGpu.cpu_mrt_xfer != nullptr) {
+        const int wantH = (int)((float)logW * (float)swap_h / (float)std::max(1, swap_w) + 0.5f);
+        const int maxH = std::min(Hd2dGpuState::kMaxPortraitH, (int)gRoomControls.height);
+        logH = std::clamp(wantH, (int)MODE1_GBA_HEIGHT, maxH) & ~1;
+    }
+#endif
+    EnsureTargets(logW, logH, cfg->preset);
+
+    const bool useScreenFilter = cfg->screen_filter_enabled && cfg->screen_filter_preset > 0 &&
+                                 cfg->screen_filter_intensity > 0.005f && sGpu.pipe_screen_filter != nullptr;
+    if (useScreenFilter) {
+        if (!sGpu.filter_src_tex || sGpu.filter_w != swap_w || sGpu.filter_h != swap_h) {
+            if (sGpu.filter_src_tex) {
+                SDL_WaitForGPUIdle(sGpu.dev);
+                ReleaseTexture(sGpu.dev, sGpu.filter_src_tex);
+            }
+            sGpu.filter_src_tex = CreateTargetTex(sGpu.dev, swap_w, swap_h, sGpu.swap_fmt,
+                                                  SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+            sGpu.filter_w = sGpu.filter_src_tex ? swap_w : 0;
+            sGpu.filter_h = sGpu.filter_src_tex ? swap_h : 0;
+        }
+    }
+
+    if ((cfg->render_mode == HD2D_MODE_MIRAGE || cfg->render_mode == HD2D_MODE_DIORAMA) &&
+        cfg->debug_view == HD2D_DEBUG_FINAL && Hd2d_Diorama_IsApplicable()) {
+        Hd2dDioramaSharedGpu shared{};
+        shared.dev = sGpu.dev;
+        shared.swap_fmt = sGpu.swap_fmt;
+        shared.hdr_fmt = sGpu.hdr_fmt;
+        shared.bloom_fmt = sGpu.bloom_fmt;
+        shared.vert_quad = sGpu.vert_quad;
+        shared.pipe_bloom_down = sGpu.pipe_bloom_down;
+        shared.pipe_bloom_up = sGpu.pipe_bloom_up;
+        shared.pipe_particle = sGpu.pipe_particle;
+        shared.sampler_nearest = sGpu.sampler_nearest;
+        shared.sampler_linear = sGpu.sampler_linear;
+        shared.low_end_mobile = sGpu.low_end_mobile;
+        Hd2d_Diorama_PrepareTargetsBeforeCmd(shared, swap_w, swap_h, cfg->preset);
+    }
+}
+
 bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int swap_w, int swap_h,
                        SDL_GPUTexture* original_tex, int orig_w, int orig_h) {
 #ifdef __ANDROID__
-    Port_Android_ApplyPendingCommands();
     Port_Android_SetPortraitViewport(swap_h > swap_w);
 #endif
     const Hd2dConfig* cfg = Hd2d_Config_Get();
@@ -1646,14 +1720,14 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
         sTelemetry.diorama_active = false;
         return false;
     }
-    if (!EnsureInit()) {
+    if (!sGpu.ready && !EnsureInit()) {
         sTelemetry.active = false;
         sTelemetry.diorama_active = false;
         return false;
     }
 
-    const int logW = std::max(1, virtuappu_mode1_frame_width());
-    int logH = MODE1_GBA_HEIGHT;
+    const int wantLogW = std::max(1, virtuappu_mode1_frame_width());
+    int wantLogH = MODE1_GBA_HEIGHT;
     int portraitCamY0 = -1;
     int portraitBandY0 = 0;
     const int roomScrollX = std::max(0, (int)(gRoomControls.scroll_x - gRoomControls.origin_x));
@@ -1662,19 +1736,36 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
     if (swap_h > swap_w && cfg->portrait_layout_mode == 0 && cfg->render_mode == HD2D_MODE_MIRAGE &&
         cfg->debug_view == HD2D_DEBUG_FINAL && !cfg->split_screen && Hd2d_Diorama_IsApplicable() &&
         gRoomControls.height > MODE1_GBA_HEIGHT && sGpu.cpu_mrt_xfer != nullptr) {
-        const int wantH = (int)((float)logW * (float)swap_h / (float)std::max(1, swap_w) + 0.5f);
+        const int wantH = (int)((float)wantLogW * (float)swap_h / (float)std::max(1, swap_w) + 0.5f);
         const int maxH = std::min(Hd2dGpuState::kMaxPortraitH, (int)gRoomControls.height);
-        logH = std::clamp(wantH, (int)MODE1_GBA_HEIGHT, maxH) & ~1;
-        if (logH > (int)MODE1_GBA_HEIGHT) {
+        wantLogH = std::clamp(wantH, (int)MODE1_GBA_HEIGHT, maxH) & ~1;
+        if (wantLogH > (int)MODE1_GBA_HEIGHT) {
             portraitCamY0 =
-                std::clamp(roomScrollY - (logH - (int)MODE1_GBA_HEIGHT) / 2, 0, std::max(0, (int)gRoomControls.height - logH));
-            portraitBandY0 = std::clamp(roomScrollY - portraitCamY0, 0, logH - (int)MODE1_GBA_HEIGHT);
+                std::clamp(roomScrollY - (wantLogH - (int)MODE1_GBA_HEIGHT) / 2, 0,
+                           std::max(0, (int)gRoomControls.height - wantLogH));
+            portraitBandY0 = std::clamp(roomScrollY - portraitCamY0, 0, wantLogH - (int)MODE1_GBA_HEIGHT);
         }
     }
 #endif
-    if (!EnsureTargets(logW, logH, cfg->preset)) {
-        sTelemetry.active = false;
-        return false;
+    /* NEVER release/recreate Vulkan textures inside an open command buffer (causes
+     * Arm Mali-G615 freeze!). PrepareTargetsBeforeCmd() handles all resizes safely
+     * before SDL_AcquireGPUCommandBuffer(); here we only bootstrap if targets are null,
+     * otherwise render with the active targets for this one transition frame. */
+    if (!sGpu.world_color || !sGpu.light_tex || !sGpu.bloom_down[0]) {
+        if (!EnsureTargets(wantLogW, wantLogH, cfg->preset)) {
+            sTelemetry.active = false;
+            return false;
+        }
+    }
+    const int logW = sGpu.log_w;
+    const int logH = sGpu.log_h;
+    if (logH <= (int)MODE1_GBA_HEIGHT) {
+        portraitCamY0 = -1;
+        portraitBandY0 = 0;
+    } else if (logH != wantLogH) {
+        portraitCamY0 = std::clamp(roomScrollY - (logH - (int)MODE1_GBA_HEIGHT) / 2, 0,
+                                   std::max(0, (int)gRoomControls.height - logH));
+        portraitBandY0 = std::clamp(roomScrollY - portraitCamY0, 0, logH - (int)MODE1_GBA_HEIGHT);
     }
 
     const uint64_t nowNs = SDL_GetTicksNS();
@@ -1703,17 +1794,8 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
     const bool useScreenFilter = cfg->screen_filter_enabled && cfg->screen_filter_preset > 0 &&
                                  cfg->screen_filter_intensity > 0.005f && sGpu.pipe_screen_filter != nullptr;
     SDL_GPUTexture* finalTarget = swap_tex;
-    if (useScreenFilter) {
-        if (!sGpu.filter_src_tex || sGpu.filter_w != swap_w || sGpu.filter_h != swap_h) {
-            ReleaseTexture(sGpu.dev, sGpu.filter_src_tex);
-            sGpu.filter_src_tex = CreateTargetTex(sGpu.dev, swap_w, swap_h, sGpu.swap_fmt,
-                                                  SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
-            sGpu.filter_w = sGpu.filter_src_tex ? swap_w : 0;
-            sGpu.filter_h = sGpu.filter_src_tex ? swap_h : 0;
-        }
-        if (sGpu.filter_src_tex) {
-            finalTarget = sGpu.filter_src_tex;
-        }
+    if (useScreenFilter && sGpu.filter_src_tex && sGpu.filter_w == swap_w && sGpu.filter_h == swap_h) {
+        finalTarget = sGpu.filter_src_tex;
     }
 
     auto finishWithOptionalFilter = [&](bool renderedOk) -> bool {
@@ -1872,6 +1954,7 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
             shared.dev = sGpu.dev;
             shared.swap_fmt = sGpu.swap_fmt;
             shared.hdr_fmt = sGpu.hdr_fmt;
+            shared.bloom_fmt = sGpu.bloom_fmt;
             shared.vert_quad = sGpu.vert_quad;
             shared.pipe_bloom_down = sGpu.pipe_bloom_down;
             shared.pipe_bloom_up = sGpu.pipe_bloom_up;

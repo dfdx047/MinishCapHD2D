@@ -304,11 +304,12 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
         sMail.saveFlushRequested = false;
     }
 
+    bool needConfigSave = false;
     if (resetDef) {
         Hd2d_Config_ResetDefaults();
         Hd2dConfig* live = Hd2d_Config_GetMutable();
         live->enabled = true;
-        Hd2d_Config_Save();
+        needConfigSave = true;
         std::lock_guard<std::mutex> lk(sMail.mu);
         sMail.staged = *live;
         sMail.stagedInit = true;
@@ -318,13 +319,13 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
         Hd2dConfig* live = Hd2d_Config_GetMutable();
         *live = nextCfg;
         live->enabled = (live->render_mode != HD2D_MODE_ORIGINAL);
-        Hd2d_Config_Save();
+        needConfigSave = true;
     }
 
     if (pmDirty) {
         Hd2dConfig* live = Hd2d_Config_GetMutable();
         live->portrait_layout_mode = (pmMode == 1) ? 1 : 0;
-        Hd2d_Config_Save();
+        needConfigSave = true;
     }
     if (wcDirty) {
         Hd2dConfig* live = Hd2d_Config_GetMutable();
@@ -336,7 +337,7 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
             live->day_night_hour = wcDnHour;
             Hd2d_World_SetHour(wcDnHour);
         }
-        Hd2d_Config_Save();
+        needConfigSave = true;
     }
     if (advDirty) {
         Hd2dConfig* live = Hd2d_Config_GetMutable();
@@ -367,11 +368,14 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
         live->interior_remaster_enabled = advIntEn;
         live->interior_darkness = advIntDark;
         live->interior_light_strength = advIntLight;
+        live->internal_scale_override = (advScale >= 1 && advScale <= 4) ? advScale : 0;
         Port_Config_SetInternalScale((u8)((advScale >= 1 && advScale <= 4) ? advScale : 1));
-        Hd2d_Config_Save();
+        needConfigSave = true;
     }
     if (wsDirty) {
+        extern void Port_Widescreen_UpdateShadows(void);
         ApplyWidescreenMode(wsMode);
+        Port_Widescreen_UpdateShadows();
     }
     if (volDirty) {
         Port_Config_SetMasterVolume(vol);
@@ -418,6 +422,9 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
             }
         }
         Port_GPU_SetFilter(gpuF);
+        needConfigSave = true;
+    }
+    if (needConfigSave) {
         Hd2d_Config_Save();
     }
     if (saveSlot >= 1 && saveSlot <= 4) {

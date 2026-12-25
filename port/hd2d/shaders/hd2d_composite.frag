@@ -249,22 +249,27 @@ void main() {
             vec2 worldPx = vTexCoord * logicalSize + params.worldScrollAndTime.xy;
             float t = params.worldScrollAndTime.z;
 
+            /* Organic World-Space Dappled Sunlight Clearings (Pokémon-style, ZERO straight lines!)
+             * Active strictly in outdoor Overworld (0) and Forest (1); 0.0 in Interiors/Dungeons/Caves. */
             float rayOp = params.atmoParams.x;
-            if (rayOp > 0.005) {
-                float diagCoord = worldPx.x * 0.78 - worldPx.y * 0.56;
-                float shaft1 = sin(diagCoord * 0.065 + 0.4) * 0.5 + 0.5;
-                float shaft2 = sin(diagCoord * 0.125 - 1.3 + t * 0.14) * 0.5 + 0.5;
-                float s1 = clamp(shaft1, 0.0, 1.0);
-                float s2 = clamp(shaft2, 0.0, 1.0);
-                float s2_2 = s2 * s2;
-                float beam = (s1 * s1 * s1) * 0.65 + (s2_2 * s2_2) * 0.35;
-                float vertFade = smoothstep(0.95, 0.10, vTexCoord.y) * smoothstep(0.0, 0.08, vTexCoord.y);
-                float shimmer = 0.88 + 0.12 * sin(t * 0.65 + diagCoord * 0.02);
-                vec3 rayColor = (biome == 1) ? vec3(0.98, 1.00, 0.78)
-                              : (biome == 2) ? vec3(1.00, 0.90, 0.66)
-                              : (biome == 4) ? vec3(1.00, 0.55, 0.25)
-                              : vec3(0.95, 0.97, 1.00);
-                litWorld += rayColor * (beam * vertFade * shimmer * rayOp * 0.55);
+            if (rayOp > 0.005 && biome <= 1) {
+                vec2 rotPx = vec2(worldPx.x * 0.80 - worldPx.y * 0.60,
+                                  worldPx.x * 0.60 + worldPx.y * 0.80);
+                float dappled;
+                if (biome == 1) {
+                    float n1 = vNoise(worldPx * 0.025 + vec2(t * 0.06, t * 0.04));
+                    float n2 = vNoise(rotPx   * 0.047 + vec2(-t * 0.05, t * 0.07) + vec2(5.7, -3.4));
+                    dappled = smoothstep(0.45, 0.84, n1 * 0.58 + n2 * 0.42);
+                } else {
+                    float n1 = vNoise(worldPx * 0.011 + vec2(t * 0.045, t * 0.025));
+                    float n2 = vNoise(rotPx   * 0.021 + vec2(-t * 0.030, t * 0.040) + vec2(-4.2, 6.9));
+                    dappled = smoothstep(0.42, 0.82, n1 * 0.62 + n2 * 0.38);
+                }
+                float maxCh = max(litWorld.r, max(litWorld.g, litWorld.b));
+                float hiGuard = smoothstep(0.95, 0.45, maxCh);
+                vec3 poolColor = (biome == 1) ? vec3(1.00, 0.96, 0.74) : vec3(1.00, 0.96, 0.80);
+                litWorld *= (1.0 - (1.0 - dappled) * clamp(rayOp * 0.22, 0.0, 0.12));
+                litWorld += poolColor * (dappled * rayOp * 0.42 * (0.30 + 0.70 * hiGuard));
             }
 
             float fogOp = params.atmoParams.y;

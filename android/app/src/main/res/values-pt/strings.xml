@@ -124,7 +124,7 @@
     <string name="slider_dynamic_light">Luzes Dinâmicas</string>
     <string name="slider_cloud_strength">Sombras de Nuvens</string>
     <string name="slider_cloud_drift">Velocidade das Nuvens</string>
-    <string name="slider_sun_rays">Raios de Sol Diagonais</string>
+    <string name="slider_sun_rays">Clareiras de Sol (Dappled Sunlight)</string>
     <string name="slider_low_fog">Névoa Atmosférica</string>
     <string name="toggle_water">Shader de Água Animada</string>
     <string name="toggle_particles">Partículas HD (Esporos e Faíscas)</string>

@@ -124,32 +124,36 @@ fun ZeldaTouchControls(
     val density = LocalDensity.current
     val currentSettings by rememberUpdatedState(settings)
 
-    var dpadMask by remember { mutableIntStateOf(0) }
+    val dpadMaskState = remember { mutableIntStateOf(0) }
     var btnAMask by remember { mutableIntStateOf(0) }
     var btnBMask by remember { mutableIntStateOf(0) }
     var btnLMask by remember { mutableIntStateOf(0) }
     var btnRMask by remember { mutableIntStateOf(0) }
     var btnStartMask by remember { mutableIntStateOf(0) }
     var btnSelectMask by remember { mutableIntStateOf(0) }
+    val lastPublishedRef = remember { intArrayOf(-1) }
 
     fun publishMask() {
-        if (editLayoutMode) {
-            onMaskChanged(0)
-            return
+        val total = if (editLayoutMode) 0
+        else (dpadMaskState.intValue or btnAMask or btnBMask or btnLMask or btnRMask or btnStartMask or btnSelectMask)
+        if (total != lastPublishedRef[0]) {
+            lastPublishedRef[0] = total
+            onMaskChanged(total)
         }
-        val total = dpadMask or btnAMask or btnBMask or btnLMask or btnRMask or btnStartMask or btnSelectMask
-        onMaskChanged(total)
     }
 
     fun clearAllMasks() {
-        dpadMask = 0
+        dpadMaskState.intValue = 0
         btnAMask = 0
         btnBMask = 0
         btnLMask = 0
         btnRMask = 0
         btnStartMask = 0
         btnSelectMask = 0
-        onMaskChanged(0)
+        if (lastPublishedRef[0] != 0) {
+            lastPublishedRef[0] = 0
+            onMaskChanged(0)
+        }
     }
 
     LaunchedEffect(editLayoutMode) {
@@ -472,13 +476,14 @@ fun ZeldaTouchControls(
         ) {
             LiquidGlassDpad(
                 size = dpadSize,
-                activeMask = dpadMask,
+                activeMaskProvider = { dpadMaskState.intValue },
                 glassGlow = glassGlow,
                 interactive = !editLayoutMode,
                 onMaskChange = { nextMask ->
-                    if (nextMask != dpadMask) {
-                        if (nextMask != 0 && dpadMask == 0) hapticTap()
-                        dpadMask = nextMask
+                    val prev = dpadMaskState.intValue
+                    if (nextMask != prev) {
+                        if (nextMask != 0 && prev == 0) hapticTap()
+                        dpadMaskState.intValue = nextMask
                         publishMask()
                     }
                 }
@@ -961,7 +966,7 @@ fun LiquidGlassControlsPreview(
             ) {
                 LiquidGlassDpad(
                     size = ((if (previewInMenu) 104f else 120f) * scale).dp,
-                    activeMask = previewDpad,
+                    activeMaskProvider = { previewDpad },
                     glassGlow = glassGlow,
                     onMaskChange = { previewDpad = it }
                 )
@@ -1421,7 +1426,7 @@ private fun LiquidGlassIconOrb(
 @Composable
 private fun LiquidGlassDpad(
     size: Dp,
-    activeMask: Int,
+    activeMaskProvider: () -> Int,
     glassGlow: Float,
     interactive: Boolean = true,
     modifier: Modifier = Modifier,
@@ -1440,6 +1445,13 @@ private fun LiquidGlassDpad(
         Modifier.pointerInput(interactive) {
             awaitEachGesture {
                 var activePointerId: PointerId? = null
+                var lastEmitted = 0
+                fun emitIfChanged(m: Int) {
+                    if (m != lastEmitted) {
+                        lastEmitted = m
+                        currentOnMask(m)
+                    }
+                }
                 try {
                     while (true) {
                         val event = awaitPointerEvent()
@@ -1451,7 +1463,7 @@ private fun LiquidGlassDpad(
                         val pointer = tracked ?: event.changes.firstOrNull { it.pressed }
                         if (pointer == null) {
                             activePointerId = null
-                            currentOnMask(0)
+                            emitIfChanged(0)
                             break
                         }
                         activePointerId = pointer.id
@@ -1463,7 +1475,7 @@ private fun LiquidGlassDpad(
                         val dist = hypot(dx, dy)
                         val deadzone = this.size.width * 0.12f
                         if (dist < deadzone) {
-                            currentOnMask(0)
+                            emitIfChanged(0)
                         } else {
                             val deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble()))
                             var mask = 0
@@ -1471,11 +1483,11 @@ private fun LiquidGlassDpad(
                             if (deg >= 112.5 || deg <= -112.5) mask = mask or NativeBridge.GBA_MASK_LEFT
                             if (deg in 22.5..157.5) mask = mask or NativeBridge.GBA_MASK_DOWN
                             if (deg in -157.5..-22.5) mask = mask or NativeBridge.GBA_MASK_UP
-                            currentOnMask(mask)
+                            emitIfChanged(mask)
                         }
                     }
                 } finally {
-                    currentOnMask(0)
+                    emitIfChanged(0)
                 }
             }
         }
@@ -1490,6 +1502,9 @@ private fun LiquidGlassDpad(
             .then(dpadTouchMod)
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            /* Reading activeMaskProvider() strictly inside draw scope guarantees ZERO
+             * Compose recompositions of ZeldaTouchControls when the thumb moves! */
+            val activeMask = activeMaskProvider()
             val w = this.size.width
             val h = this.size.height
             val cx = w * 0.5f

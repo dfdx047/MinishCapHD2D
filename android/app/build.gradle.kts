@@ -57,12 +57,12 @@ tasks.named("preBuild").configure { dependsOn(stagePublicAssets) }
 
 android {
     namespace = "dev.picori.tmc"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "dev.picori.tmc"
-        minSdk = 28
-        targetSdk = 35
+        minSdk = 29
+        targetSdk = 37
         versionCode = tmcVersionCode
         versionName = "$tmcVersion-hd2d"
 

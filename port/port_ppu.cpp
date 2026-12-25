@@ -1403,8 +1403,32 @@ extern "C" void Port_PPU_PresentFrame(void) {
     sSuperValid = false; /* set true only if TryGpuRaster renders the Sx buffer this frame */
 #endif
 
+#ifdef __ANDROID__
+    /* Apply all pending JNI commands (Render Mode, Quality Preset, Aspect Ratio,
+     * Filters, Sliders, VSync, Save/Load) ATOMICALLY at frame start — strictly
+     * BEFORE any SDL_GPU command buffer or swapchain texture is acquired, and
+     * BEFORE the HD-2D fast-skip decides whether VirtuaPPU CPU rasterization is
+     * needed (eliminates Mali-G615 swapchain freeze + fixes live Aspect Ratio!).
+     * NOTE: Do NOT call Port_Widescreen_UpdateShadows() unconditionally here —
+     * during decoupled >60 FPS rendering it would race ahead of VBlank HOFS and
+     * cause the x >= 240 right-hand widescreen strip to jump! It is called only
+     * on VBlank (src/interrupts.c) and on explicit wsDirty changes in hd2d_jni.cpp. */
+    {
+        extern void Port_Android_ApplyPendingCommands(void);
+        if (sWindow != nullptr) {
+            int winW = 0, winH = 0;
+            SDL_GetWindowSizeInPixels(sWindow, &winW, &winH);
+            if (winW > 0 && winH > 0) {
+                Port_Widescreen_SetWindowPixels(winW, winH);
+            }
+        }
+        Port_Android_ApplyPendingCommands();
+    }
+#endif
+
     virtuappu_registers.frame_width = Port_PPU_VisibleFrameWidth();
     virtuappu_registers.frame_pitch = MODE1_GBA_WIDTH;
+    virtuappu_mode1_set_frame_geometry(&virtuappu_registers);
 
     dispcnt = (uint16_t)(gIoMem[0x00] | (gIoMem[0x01] << 8));
     gbaMode = (uint8_t)(dispcnt & 0x07);

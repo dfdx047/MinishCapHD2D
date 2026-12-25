@@ -383,7 +383,10 @@ void main() {
                                ? bg2StructContour(albedo) : 0.0;
 
         if (!isBg1Canopy) {
-            int steps = (preset <= 0) ? 3 : ((preset == 1) ? 8 : 10);
+            /* Mali-G615 / mobile TBDR friendly step & tap budgets:
+             * Low: 3 steps (1-tap); Balanced: 5 steps (3-tap BG1, 1-tap OBJ/BG2 -> ~4x faster!);
+             * High: 8 steps (3-tap BG1, 3-tap OBJ, 1-tap BG2). Zero grid/stipple artifacts! */
+            int steps = (preset <= 0) ? 3 : ((preset == 1) ? 5 : 8);
             vec2 perp2d = vec2(-sun2d.y, sun2d.x);
             float softPx = clamp(u.sunColorAndSoft.w, 0.4, 2.5) * 1.05;
             vec2 invLog = 1.0 / logicalSize;
@@ -392,7 +395,7 @@ void main() {
 
             float occAccum = 0.0;
             float wTotal = 0.0;
-            for (int k = 0; k < 10; ++k) {
+            for (int k = 0; k < 8; ++k) {
                 if (k >= steps) break;
                 float frac = (float(k) + 0.5) / float(steps);
                 float distPx = frac * maxReachPx;
@@ -409,10 +412,8 @@ void main() {
                     continue;
                 }
 
-                /* Deterministic smooth spatial kernel (1-tap on Low preset, 5-tap on Med/High). */
                 float rad = softPx * (0.45 + 1.00 * frac);
                 vec2 oP = perp2d * rad * invLog;
-                vec2 oS = sun2d  * (rad * 0.70) * invLog;
 
                 /* 1. BG1 tree canopies & roofs (with subtle gentle canopy breeze!) */
                 vec2 bg1Uv = clamp(baseUv + perp2d * (windSway * frac) * invLog, vec2(0.002), vec2(0.998));
@@ -420,11 +421,9 @@ void main() {
                 if (preset <= 0) {
                     bg1Cov = step(0.5, texture(uWorldMeta, bg1Uv).a);
                 } else {
-                    bg1Cov = step(0.5, texture(uWorldMeta, bg1Uv).a) * 0.36
-                           + step(0.5, texture(uWorldMeta, clamp(bg1Uv + oP, vec2(0.002), vec2(0.998))).a) * 0.16
-                           + step(0.5, texture(uWorldMeta, clamp(bg1Uv - oP, vec2(0.002), vec2(0.998))).a) * 0.16
-                           + step(0.5, texture(uWorldMeta, clamp(bg1Uv + oS, vec2(0.002), vec2(0.998))).a) * 0.16
-                           + step(0.5, texture(uWorldMeta, clamp(bg1Uv - oS, vec2(0.002), vec2(0.998))).a) * 0.16;
+                    bg1Cov = step(0.5, texture(uWorldMeta, bg1Uv).a) * 0.50
+                           + step(0.5, texture(uWorldMeta, clamp(bg1Uv + oP, vec2(0.002), vec2(0.998))).a) * 0.25
+                           + step(0.5, texture(uWorldMeta, clamp(bg1Uv - oP, vec2(0.002), vec2(0.998))).a) * 0.25;
                 }
 
                 float sampleOcc = 0.0;
@@ -438,14 +437,19 @@ void main() {
                  * penumbra -> NEVER floats behind Link's head and NEVER causes a 16x16 tall-grass jump! */
                 if (!isEntity && distPx <= objReachPx) {
                     vec2 footOff = vec2(0.0, 3.5 * invLog.y);
-                    vec2 oObjP = perp2d * (min(softPx, 1.35) * 0.42) * invLog;
                     float e0 = step(0.5, texture(uWorldMeta, baseUv).b)
                              * (1.0 - step(0.5, texture(uWorldMeta, clamp(baseUv + footOff, vec2(0.002), vec2(0.998))).b));
-                    float e1 = step(0.5, texture(uWorldMeta, clamp(baseUv + oObjP, vec2(0.002), vec2(0.998))).b)
-                             * (1.0 - step(0.5, texture(uWorldMeta, clamp(baseUv + oObjP + footOff, vec2(0.002), vec2(0.998))).b));
-                    float e2 = step(0.5, texture(uWorldMeta, clamp(baseUv - oObjP, vec2(0.002), vec2(0.998))).b)
-                             * (1.0 - step(0.5, texture(uWorldMeta, clamp(baseUv - oObjP + footOff, vec2(0.002), vec2(0.998))).b));
-                    float entCov = e0 * 0.52 + (e1 + e2) * 0.24;
+                    float entCov;
+                    if (preset >= 2) {
+                        vec2 oObjP = perp2d * (min(softPx, 1.35) * 0.42) * invLog;
+                        float e1 = step(0.5, texture(uWorldMeta, clamp(baseUv + oObjP, vec2(0.002), vec2(0.998))).b)
+                                 * (1.0 - step(0.5, texture(uWorldMeta, clamp(baseUv + oObjP + footOff, vec2(0.002), vec2(0.998))).b));
+                        float e2 = step(0.5, texture(uWorldMeta, clamp(baseUv - oObjP, vec2(0.002), vec2(0.998))).b)
+                                 * (1.0 - step(0.5, texture(uWorldMeta, clamp(baseUv - oObjP + footOff, vec2(0.002), vec2(0.998))).b));
+                        entCov = e0 * 0.52 + (e1 + e2) * 0.24;
+                    } else {
+                        entCov = e0;
+                    }
                     if (entCov > 0.01) {
                         float entFade = 1.0 - smoothstep(objReachPx * 0.25, objReachPx, distPx);
                         float wallGuard = (selfStruct > 0.55) ? 0.10 : 1.0;
@@ -464,10 +468,7 @@ void main() {
                         bool sLiquid = (sMatId >= 4 && sMatId <= 7);
                         bool sTall = (sMatId == 2 && sAux >= 185 && sAux <= 215);
                         if (sMc.b > 0.5 && !sLiquid && !sTall) {
-                            float c0 = bg2StructContour(texture(uWorldColor, baseUv).rgb);
-                            float c1 = bg2StructContour(texture(uWorldColor, clamp(baseUv + oP, vec2(0.002), vec2(0.998))).rgb);
-                            float c2 = bg2StructContour(texture(uWorldColor, clamp(baseUv - oP, vec2(0.002), vec2(0.998))).rgb);
-                            float structCov = c0 * 0.50 + (c1 + c2) * 0.25;
+                            float structCov = bg2StructContour(texture(uWorldColor, baseUv).rgb);
                             if (structCov > 0.12) {
                                 float lowFade = (1.0 - smoothstep(bg2ReachPx * 0.25, bg2ReachPx, distPx)) * 0.78;
                                 sampleOcc = max(sampleOcc, structCov * lowFade * (1.0 - selfStruct));
@@ -634,20 +635,40 @@ void main() {
             totalLight *= mix(vec3(1.0), vec3(0.64, 0.78, 0.86), forestEdge * 0.40);
         }
 
-        if (rayStr > 0.001) {
-            vec2 sDir  = safeNormalize2(vec2(u.sunDirAndShadow.x, u.sunDirAndShadow.z), vec2(0.55, 0.83));
-            vec2 sPerp = vec2(-sDir.y, sDir.x);
-            float across = dot(worldAbs, sPerp) * 0.022 + drift * 0.075;
-            float along  = dot(worldAbs, sDir) * 0.007 - drift * 0.035;
-            float b1 = 0.5 + 0.5 * sin(across * 1.9 + cA * 2.4);
-            float b2 = 0.5 + 0.5 * sin(across * 3.4 - 1.1 + along);
-            float shaft = smoothstep(0.34, 0.90, b1 * 0.62 + b2 * 0.38);
+        /* Organic World-Space Pokémon-Style Dappled Sunlight & Sunlit Clearings:
+         * ZERO linear/diagonal stripes! Two non-aligned rotated value-noise octaves
+         * create soft irregular sunlit pools anchored to world coordinates (worldAbs):
+         *   - biome == 1 (Minish Woods / Forest): smaller organic dappled leaf sun pools
+         *   - biome == 0 (Hyrule Town / Field / Lake Hylia): broad soft cloud-gap clearings
+         *   - biome >= 2 (Interiors / Dungeons / Caves): strictly 0.0 (disabled!). */
+        if (rayStr > 0.001 && biome <= 1) {
+            vec2 rotPos = vec2(worldAbs.x * 0.80 - worldAbs.y * 0.60,
+                               worldAbs.x * 0.60 + worldAbs.y * 0.80);
+            float dappled;
+            if (biome == 1) {
+                /* Forest dappled sun pools filtering gently through swaying leaves */
+                vec2 fUv1 = worldAbs * 0.025 + vec2(drift * 0.065, drift * 0.042);
+                vec2 fUv2 = rotPos   * 0.047 + vec2(-drift * 0.052, drift * 0.074);
+                float n1 = vNoise(fUv1);
+                float n2 = vNoise(fUv2 + vec2(5.7, -3.4));
+                dappled = smoothstep(0.45, 0.84, n1 * 0.58 + n2 * 0.42);
+            } else {
+                /* Overworld broad soft sunlit clearings drifting slowly across meadows & town */
+                vec2 oUv1 = worldAbs * 0.011 + vec2(drift * 0.048, drift * 0.026);
+                vec2 oUv2 = rotPos   * 0.021 + vec2(-drift * 0.032, drift * 0.044);
+                float n1 = vNoise(oUv1);
+                float n2 = vNoise(oUv2 + vec2(-4.2, 6.9));
+                dappled = smoothstep(0.42, 0.82, n1 * 0.62 + n2 * 0.38);
+            }
 
-            float sunOpening = (cloudStr > 0.001) ? (1.0 - clamp(stack * 0.75, 0.0, 1.0)) : 0.80;
-            float openVis  = mix(0.16, 1.0, sunOpening) * mix(0.30, 1.0, shadowVis);
-            float shaftAmt = shaft * openVis * rayStr * 1.15 * ((biome == 1) ? 1.25 : 1.05);
-            vec3 rayColor  = vec3(1.00, 0.93, 0.68);
-            sunShaftAdd = rayColor * shaftAmt;
+            float sunOpening = (cloudStr > 0.001) ? (1.0 - clamp(stack * 0.72, 0.0, 1.0)) : 0.86;
+            float openVis    = mix(0.14, 1.0, sunOpening) * mix(0.28, 1.0, shadowVis);
+            float poolAmt    = dappled * openVis * rayStr * ((biome == 1) ? 0.92 : 0.76);
+            vec3 sunPoolRgb  = (biome == 1) ? vec3(1.00, 0.95, 0.72) : vec3(1.00, 0.95, 0.78);
+            /* Subtle natural shadow contrast outside sunlit clearings */
+            float softContrast = (1.0 - dappled) * clamp(rayStr * 0.30, 0.0, 0.14);
+            totalLight *= (1.0 - softContrast);
+            sunShaftAdd = sunPoolRgb * poolAmt;
         }
     }
 

@@ -69,12 +69,14 @@ private object Hd2dSettingsJsonSerializer : Serializer<Hd2dSettings> {
 
     private fun decode(j: JSONObject): Hd2dSettings {
         val d = Hd2dSettings()
+        val qp = j.optInt("qualityPreset", d.qualityPreset).coerceIn(0, 3)
+        val defaultShadowQ = if (qp in 0..2) qp else d.shadowQuality
         return Hd2dSettings(
             renderMode = j.optInt("renderMode", d.renderMode).coerceIn(0, 3),
-            qualityPreset = j.optInt("qualityPreset", d.qualityPreset).coerceIn(0, 3),
+            qualityPreset = qp,
             internalScale = j.optInt("internalScale", d.internalScale).coerceIn(0, 4),
             shadowsEnabled = j.optBoolean("shadowsEnabled", d.shadowsEnabled),
-            shadowQuality = j.optInt("shadowQuality", d.shadowQuality).coerceIn(0, 2),
+            shadowQuality = j.optInt("shadowQuality", defaultShadowQ).coerceIn(0, 2),
             contactAoEnabled = j.optBoolean("contactAoEnabled", d.contactAoEnabled),
             lightingEnabled = j.optBoolean("lightingEnabled", d.lightingEnabled),
             bloomEnabled = j.optBoolean("bloomEnabled", d.bloomEnabled),

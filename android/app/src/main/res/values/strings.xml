@@ -124,7 +124,7 @@
     <string name="slider_dynamic_light">Dynamic Lights</string>
     <string name="slider_cloud_strength">Cloud Shadows</string>
     <string name="slider_cloud_drift">Cloud Drift Speed</string>
-    <string name="slider_sun_rays">Diagonal Sun Rays</string>
+    <string name="slider_sun_rays">Dappled Sunlight Clearings</string>
     <string name="slider_low_fog">Atmospheric Fog</string>
     <string name="toggle_water">Animated Water Shader</string>
     <string name="toggle_particles">HD Particles (Spores &amp; Sparks)</string>

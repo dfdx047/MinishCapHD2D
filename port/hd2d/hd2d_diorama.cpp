@@ -1687,6 +1687,10 @@ void RelTex(SDL_GPUDevice* dev, SDL_GPUTexture*& t) {
 }
 
 void ReleaseSizedTargets(SDL_GPUDevice* dev) {
+    if (dev && (sD.shadow_tex || sD.scene_tex || sD.depth_tex || sD.dof_tmp || sD.dof_out || sD.bloom_down[0] ||
+                sD.bloom_up[0])) {
+        SDL_WaitForGPUIdle(dev);
+    }
     RelTex(dev, sD.shadow_tex);
     RelTex(dev, sD.scene_tex);
     RelTex(dev, sD.depth_tex);
@@ -1857,7 +1861,8 @@ bool EnsureInit(const Hd2dDioramaSharedGpu& sh) {
         pci.target_info.color_target_descriptions = &ctd;
         return SDL_CreateGPUGraphicsPipeline(dev, &pci);
     };
-    sD.pipe_bloom_pre = makeQuad(sD.fs_bloom_pre, sh.hdr_fmt);
+    const SDL_GPUTextureFormat bFmt = (sh.bloom_fmt != SDL_GPU_TEXTUREFORMAT_INVALID) ? sh.bloom_fmt : sh.hdr_fmt;
+    sD.pipe_bloom_pre = makeQuad(sD.fs_bloom_pre, bFmt);
     sD.pipe_dof = makeQuad(sD.fs_dof, sh.hdr_fmt);
     sD.pipe_comp = makeQuad(sD.fs_comp, sh.swap_fmt);
     if (sD.fs_comp_mobile) {
@@ -1915,14 +1920,26 @@ bool EnsureInit(const Hd2dDioramaSharedGpu& sh) {
 
 bool EnsureTargets(const Hd2dDioramaSharedGpu& sh, int swapW, int swapH, int preset) {
 #ifdef __ANDROID__
-    /* Multi-GPU Android scalability:
-     * Low (Adreno 610 / Mali entry): 512 shadow, 0.34x-0.38x scene, 0.25x DoF
-     * Medium (POCO X6 Pro Mali-G615 / RP5): 1024 shadow, 0.72x scene, 0.45x DoF
-     * High (Odin 3 Adreno 830 / flagships): 2048 shadow, 1.00x scene, 0.65x DoF */
+    /* Multi-GPU Android TBDR scalability (POCO X6 Pro 2712x1220 Mali-G615, Mi A3, Odin 3):
+     * Respects explicit manual Internal Scale (1x..4x) from Bloco 7 when set (> 0);
+     * otherwise auto-tunes sceneScale for ultra-high-res screens (> 2000px wide) so
+     * Balanced stays locked at 60 FPS while walking while remaining ~4x native GBA res! */
     const int wantShadow = (preset <= HD2D_PRESET_LOW) ? 512 : (preset == HD2D_PRESET_MEDIUM ? 1024 : 2048);
-    const float lowScale = sh.low_end_mobile ? 0.34f : 0.38f;
-    const float sceneScale = (preset <= HD2D_PRESET_LOW) ? lowScale : (preset == HD2D_PRESET_MEDIUM ? 0.72f : 1.0f);
-    const float dofScale = (preset <= HD2D_PRESET_LOW) ? 0.25f : (preset == HD2D_PRESET_MEDIUM ? 0.45f : 0.65f);
+    const bool ultraHiRes = (std::max(swapW, swapH) > 2000);
+    const float lowScale = sh.low_end_mobile ? 0.34f : (ultraHiRes ? 0.34f : 0.38f);
+    const float medScale = ultraHiRes ? 0.50f : 0.68f;
+    const float hiScale = ultraHiRes ? 0.76f : 1.0f;
+    float sceneScale = (preset <= HD2D_PRESET_LOW) ? lowScale : (preset == HD2D_PRESET_MEDIUM ? medScale : hiScale);
+    const Hd2dConfig* hcfg = Hd2d_Config_Get();
+    const int userScale = hcfg ? hcfg->internal_scale_override : 0;
+    if (userScale >= 1 && userScale <= 4) {
+        const float targetW = (float)(std::max(240, virtuappu_mode1_frame_width()) * userScale);
+        sceneScale = std::clamp(targetW / (float)std::max(1, swapW), 0.25f, 1.0f);
+    }
+    const float dofScale = (preset <= HD2D_PRESET_LOW)
+                               ? 0.25f
+                               : (preset == HD2D_PRESET_MEDIUM ? (ultraHiRes ? 0.34f : 0.45f)
+                                                               : (ultraHiRes ? 0.52f : 0.65f));
 #else
     const int wantShadow = (preset >= HD2D_PRESET_HIGH) ? 2048 : 1024;
     const float sceneScale = (preset <= HD2D_PRESET_LOW) ? 0.75f : (preset == HD2D_PRESET_MEDIUM ? 0.85f : 1.0f);
@@ -1942,6 +1959,7 @@ bool EnsureTargets(const Hd2dDioramaSharedGpu& sh, int swapW, int swapH, int pre
     const SDL_GPUTextureUsageFlags rtUse = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
     const SDL_GPUTextureUsageFlags depUse = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
     const SDL_GPUTextureUsageFlags shUse = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    const SDL_GPUTextureFormat bFmt = (sh.bloom_fmt != SDL_GPU_TEXTUREFORMAT_INVALID) ? sh.bloom_fmt : sh.hdr_fmt;
 
     sD.shadow_tex = MakeTex(sh.dev, (Uint32)wantShadow, (Uint32)wantShadow, sD.shadow_fmt, shUse);
     sD.scene_tex = MakeTex(sh.dev, (Uint32)wantSceneW, (Uint32)wantSceneH, sh.hdr_fmt, rtUse);
@@ -1954,9 +1972,9 @@ bool EnsureTargets(const Hd2dDioramaSharedGpu& sh, int swapW, int swapH, int pre
     for (int i = 0; i < kMaxBloomLevels; ++i) {
         sD.bloom_w[i] = bw;
         sD.bloom_h[i] = bh;
-        sD.bloom_down[i] = MakeTex(sh.dev, (Uint32)bw, (Uint32)bh, sh.hdr_fmt, rtUse);
+        sD.bloom_down[i] = MakeTex(sh.dev, (Uint32)bw, (Uint32)bh, bFmt, rtUse);
         if (i < kMaxBloomLevels - 1) {
-            sD.bloom_up[i] = MakeTex(sh.dev, (Uint32)bw, (Uint32)bh, sh.hdr_fmt, rtUse);
+            sD.bloom_up[i] = MakeTex(sh.dev, (Uint32)bw, (Uint32)bh, bFmt, rtUse);
         }
         bw = std::max(8, bw / 2);
         bh = std::max(8, bh / 2);
@@ -2043,13 +2061,26 @@ void Hd2d_Diorama_Shutdown(SDL_GPUDevice* dev) {
     sD.map_vert_count = 0;
 }
 
+void Hd2d_Diorama_PrepareTargetsBeforeCmd(const Hd2dDioramaSharedGpu& sh, int swap_w, int swap_h, int preset) {
+    if (swap_w <= 0 || swap_h <= 0) return;
+    if (!EnsureInit(sh)) return;
+    EnsureTargets(sh, swap_w, swap_h, preset);
+}
+
 bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& sh, SDL_GPUTexture* swap_tex,
                          int swap_w, int swap_h, SDL_GPUTexture* original_tex, SDL_GPUTexture* world_color,
                          SDL_GPUTexture* world_meta, SDL_GPUTexture* mat_tex, SDL_GPUTexture* hud_color,
                          SDL_GPUTexture* occ_tex, SDL_GPUBuffer* particle_vb, int particle_verts, int log_w, int log_h,
                          int view_scroll_y, const Hd2dWorldSnapshot* world, const Hd2dConfig* cfg) {
-    if (!EnsureInit(sh) || !EnsureTargets(sh, swap_w, swap_h, cfg->preset)) {
+    if (!sD.ready && !EnsureInit(sh)) {
         return false;
+    }
+    /* NEVER release/recreate textures inside an open command buffer (PrepareTargetsBeforeCmd
+     * handles all resizes safely after SDL_WaitForGPUIdle before acquiring cmd!). */
+    if (!sD.scene_tex || !sD.shadow_tex || !sD.dof_out || !sD.bloom_down[0] || !sD.bloom_up[0]) {
+        if (!EnsureTargets(sh, swap_w, swap_h, cfg->preset)) {
+            return false;
+        }
     }
 
     const bool mirageMode = (cfg->render_mode == HD2D_MODE_MIRAGE) && world_color && world_meta && mat_tex;
@@ -2632,13 +2663,12 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         const bool isOpenSky = isOpenSkyArea && isOutdoor && !world->is_twilight_area;
         const float presetAtmMul = (cfg->preset == HD2D_PRESET_LOW) ? 0.90f : 1.0f;
         const bool atmOn = cfg->atmosphere_enabled && isOpenSky;
-        const bool interiorRays = cfg->atmosphere_enabled && (world->biome == HD2D_BIOME_INTERIOR);
         const float dayRayFactor = world->day_night_active ? (1.0f - world->night_factor * 0.78f) : 1.0f;
         mu.cloudAndRays[0] = atmOn ? (cfg->cloud_shadow_strength * presetAtmMul * (1.0f - world->night_factor * 0.45f)) : 0.0f;
         mu.cloudAndRays[1] = cfg->cloud_scale;
         mu.cloudAndRays[2] = world->time_sec * cfg->cloud_drift_speed;
-        mu.cloudAndRays[3] = atmOn ? (cfg->sun_rays_overworld * presetAtmMul * dayRayFactor)
-                           : (interiorRays ? (cfg->sun_rays_overworld * 0.45f * presetAtmMul) : 0.0f);
+        /* Organic dappled sunlight: strictly open-sky outdoors only (0.0 in interiors/dungeons/caves!). */
+        mu.cloudAndRays[3] = atmOn ? (cfg->sun_rays_overworld * presetAtmMul * dayRayFactor) : 0.0f;
         mu.worldOrigin[0] = (float)gRoomControls.origin_x;
         mu.worldOrigin[1] = (float)gRoomControls.origin_y;
         mu.worldOrigin[2] = world->player_valid ? (float)(gPlayerEntity.base.x.HALF.HI - gRoomControls.origin_x)
@@ -3011,8 +3041,8 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
          * Classic Top / Landscape stretch-free 16:9 / Ultrawide 20:9-21:9 / GBA 3:2 / Stretch). */
         float vpX = 0.0f, vpY = 0.0f, vpW = (float)swap_w, vpH = (float)swap_h;
         float hx = 0.0f, hy = 0.0f, hw = vpW, hh = vpH;
-        const bool isPortrait = (swap_h > swap_w);
 #ifdef __ANDROID__
+        const bool isPortrait = (swap_h > swap_w);
         if (isPortrait) {
             const float frameAsp = (float)std::max(1, log_w) / (float)std::max(1, log_h);
             vpW = (float)swap_w;

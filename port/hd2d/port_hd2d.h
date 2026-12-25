@@ -40,6 +40,11 @@ void Port_HD2D_Shutdown(void);
 struct SDL_GPUCommandBuffer;
 struct SDL_GPUTexture;
 
+/* Prepare/resize all HD-2D & Diorama render targets BEFORE acquiring the
+ * SDL_GPU command buffer so SDL_WaitForGPUIdle + texture release NEVER runs
+ * mid-frame inside an open command buffer (critical on Arm Mali-G615). */
+void Port_HD2D_PrepareTargetsBeforeCmd(int swap_w, int swap_h);
+
 /* Present one frame through the 6-pass HD-2D SDL_GPU pipeline.
  * Returns false when HD-2D is disabled or unavailable (zero cost in Original
  * mode; caller falls through to stock presentation).

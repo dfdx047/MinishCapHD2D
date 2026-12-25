@@ -72,6 +72,8 @@ class GameActivity : SDLActivity() {
     private val gamepadActiveState = mutableStateOf(false)
     private val ffSpeedState = mutableIntStateOf(1)
     private val toastState = mutableStateOf<String?>(null)
+    private var showFpsPillEnabled: Boolean = true
+    private var pendingSaveJob: kotlinx.coroutines.Job? = null
 
     private var lastChordSeq: Int = 0
     private var lastToastSeq: Int = 0
@@ -216,10 +218,13 @@ class GameActivity : SDLActivity() {
                         },
                         onUpdateSettings = { updated ->
                             activeQuickSlot = updated.quickStateSlot.coerceIn(1, 3)
+                            showFpsPillEnabled = updated.showFpsPill
                             applyGameOrientation(updated.gameOrientation)
                             applyDisplayRefreshRate(updated.targetFps)
                             NativeBridge.applySettings(updated)
-                            uiScope.launch {
+                            pendingSaveJob?.cancel()
+                            pendingSaveJob = uiScope.launch {
+                                delay(160L)
                                 settingsWriteMutex.withLock {
                                     withContext(NonCancellable) {
                                         settingsRepo.save(updated)
@@ -276,13 +281,40 @@ class GameActivity : SDLActivity() {
     }
 
     private fun startTelemetryAndChordLoop() {
+        showFpsPillEnabled = initialSettingsSnapshot.showFpsPill
         uiScope.launch {
+            var lastUiPublishMs = 0L
+            var lastShownFps = -1
+            var lastShownFtTenth = -1
+            var lastShownBiome = -1
+            var lastShownMode = -1
+            var lastShownHdr = ""
             while (isActive) {
                 val snap = NativeBridge.readTelemetry()
                 if (inMenuState.value != snap.inMenu) inMenuState.value = snap.inMenu
                 if (gamepadActiveState.value != snap.gamepad) gamepadActiveState.value = snap.gamepad
                 if (ffSpeedState.intValue != snap.ffSpeed) ffSpeedState.intValue = snap.ffSpeed
-                telemetryState.value = snap
+
+                /* Throttle Compose telemetry writes to 2 Hz (500 ms) AND skip completely when
+                 * the FPS pill is hidden and overlay is closed — prevents full-screen 2712x1220
+                 * transparent Compose queueBuffer stalls (~18 FPS / 110-216ms) on Mali-G615! */
+                val needTelemetryUi = showFpsPillEnabled || overlayOpenState.value
+                val nowMs = android.os.SystemClock.uptimeMillis()
+                if (needTelemetryUi && (nowMs - lastUiPublishMs) >= 500L) {
+                    val fpsInt = kotlin.math.round(snap.fps).toInt()
+                    val ftTenth = kotlin.math.round(snap.frametimeMs * 2f).toInt() // 0.5 ms granularity
+                    if (fpsInt != lastShownFps || ftTenth != lastShownFtTenth ||
+                        snap.biome != lastShownBiome || snap.renderMode != lastShownMode ||
+                        snap.hdr != lastShownHdr) {
+                        lastUiPublishMs = nowMs
+                        lastShownFps = fpsInt
+                        lastShownFtTenth = ftTenth
+                        lastShownBiome = snap.biome
+                        lastShownMode = snap.renderMode
+                        lastShownHdr = snap.hdr
+                        telemetryState.value = snap
+                    }
+                }
                 if (snap.toastSeq != lastToastSeq) {
                     lastToastSeq = snap.toastSeq
                     when (snap.toastCode) {
@@ -310,7 +342,7 @@ class GameActivity : SDLActivity() {
                     lastChordSeq = seq
                     toggleOverlay()
                 }
-                delay(110L)
+                delay(120L)
             }
         }
     }

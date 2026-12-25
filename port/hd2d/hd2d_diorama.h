@@ -22,6 +22,7 @@ typedef struct Hd2dDioramaSharedGpu {
     SDL_GPUDevice* dev;
     SDL_GPUTextureFormat swap_fmt;
     SDL_GPUTextureFormat hdr_fmt;
+    SDL_GPUTextureFormat bloom_fmt;
     SDL_GPUShader* vert_quad;
     SDL_GPUGraphicsPipeline* pipe_bloom_down;
     SDL_GPUGraphicsPipeline* pipe_bloom_up;
@@ -33,6 +34,10 @@ typedef struct Hd2dDioramaSharedGpu {
 
 /* True when the current room can render in 2.5D Diorama mode (not title/menu/subtask/barrel). */
 bool Hd2d_Diorama_IsApplicable(void);
+
+/* Prepare/resize all Diorama render targets BEFORE acquiring the SDL_GPU
+ * command buffer (calls SDL_WaitForGPUIdle before releasing in-flight targets). */
+void Hd2d_Diorama_PrepareTargetsBeforeCmd(const Hd2dDioramaSharedGpu& shared, int swap_w, int swap_h, int preset);
 
 /* Render one frame through the 5-pass 2.5D Diorama pipeline (`Diorama Mirage`
  * continuous plane + shadow mirage OR `Diorama Extruded` 3D geometry) into

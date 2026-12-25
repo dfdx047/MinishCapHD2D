@@ -130,6 +130,7 @@ typedef struct Hd2dConfig {
     float interior_darkness;        /* 0.0..1.0 (default 0.62: darker intimate room so real lights shine) */
     float interior_light_strength;  /* 0.3..1.8 (default 1.00: forge/hearth/lamp/window intensity multiplier) */
     int particle_limit;             /* -1 = preset auto, 0 = off, or explicit 32/64/96/128/160 */
+    int internal_scale_override;    /* 0 = Auto (GPU-tuned), 1..4 = explicit 1x..4x internal scale */
 } Hd2dConfig;
 
 void Hd2d_Config_SetDefaults(Hd2dConfig* cfg);

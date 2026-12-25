@@ -244,6 +244,7 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
     cfg->interior_darkness = 0.62f;
     cfg->interior_light_strength = 1.00f;
     cfg->particle_limit = -1;
+    cfg->internal_scale_override = 0;
 }
 
 extern "C" void Hd2d_Config_Load(void) {
