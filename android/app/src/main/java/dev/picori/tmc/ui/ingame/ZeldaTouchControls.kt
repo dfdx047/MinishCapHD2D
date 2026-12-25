@@ -1,5 +1,6 @@
 package dev.picori.tmc.ui.ingame
 
+import android.content.res.Configuration
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -61,6 +63,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -168,15 +171,19 @@ fun ZeldaTouchControls(
     val scale = settings.touchScale.coerceIn(0.75f, 1.35f)
     val opacity = if (editLayoutMode) 0.96f else settings.touchOpacity.coerceIn(0.25f, 1.0f)
     val glassGlow = settings.touchGlassGlow.coerceIn(0.20f, 1.40f)
+    val isPortrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
     val bottomOffset = settings.touchBottomOffsetDp.coerceIn(4f, 48f).dp
-    val dpadSize = ((if (inMenu && !editLayoutMode) 124f else 146f) * scale).dp
+    val portraitThumbPad = if (isPortrait) bottomOffset + 62.dp else bottomOffset
+    val effectiveScale = if (isPortrait) (scale * 0.94f).coerceIn(0.72f, 1.25f) else scale
+    val dpadSize = ((if (inMenu && !editLayoutMode) 124f else 146f) * effectiveScale).dp
     val isXbox = settings.buttonLayout == Hd2dSettings.LAYOUT_XBOX
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .displayCutoutPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .navigationBarsPadding()
+            .padding(horizontal = if (isPortrait) 10.dp else 16.dp, vertical = 10.dp)
             .alpha(opacity)
     ) {
         // Live Layout Editor Floating Banner (when dragging controls in real time)
@@ -223,32 +230,19 @@ fun ZeldaTouchControls(
             }
         }
 
-        // Top-Right Compact Utility Pair: Ezlo (SELECT) + Menu/Close (START) — Draggable!
-        DraggableControlGroup(
-            enabled = editLayoutMode,
-            offsetX = settings.menuOffsetX,
-            offsetY = settings.menuOffsetY,
-            density = density,
-            onDrag = { dx, dy ->
-                val s = currentSettings
-                onUpdateLayout(
-                    s.copy(
-                        menuOffsetX = (s.menuOffsetX + dx).coerceIn(-300f, 120f),
-                        menuOffsetY = (s.menuOffsetY + dy).coerceIn(-40f, 260f)
-                    )
-                )
-            },
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 6.dp, end = 48.dp)
-        ) {
+        if (isPortrait) {
+            // Dedicated Portrait Console Bottom Utility Bar: Select (Ezlo) + Start (Menu) + Fast-Forward + Save/Load
+            // Keeps the entire upper vertical viewport 100% clear for gameplay & HUD!
             Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = (bottomOffset - 4.dp).coerceAtLeast(2.dp)),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 LiquidGlassIconOrb(
                     glyph = MinishGlyph.EZLO_CAP,
-                    size = (42f * scale).coerceIn(38f, 52f).dp,
+                    size = (42f * effectiveScale).coerceIn(38f, 50f).dp,
                     pressed = btnSelectMask != 0,
                     accent = ZeldaColors.HyruleEmerald,
                     glassGlow = glassGlow,
@@ -259,9 +253,30 @@ fun ZeldaTouchControls(
                         publishMask()
                     }
                 )
+                if (settings.showTouchFastForward || editLayoutMode) {
+                    val ffOn = ffActiveSpeed > 1
+                    val targetMul = settings.fastForwardMultiplier.coerceIn(2, 3)
+                    LiquidGlassShortcutPill(
+                        text = "» ${targetMul}x",
+                        active = ffOn,
+                        accent = ZeldaColors.PicoriGoldBright,
+                        glassGlow = glassGlow,
+                        interactive = !editLayoutMode,
+                        holdMode = settings.fastForwardHoldMode,
+                        onPressChange = { down ->
+                            if (settings.fastForwardHoldMode) {
+                                if (down) hapticTap()
+                                onSetFastForward(if (down) targetMul else 1)
+                            } else if (down) {
+                                hapticTap()
+                                onSetFastForward(if (ffActiveSpeed > 1) 1 else targetMul)
+                            }
+                        }
+                    )
+                }
                 LiquidGlassIconOrb(
                     glyph = if (inMenu && !editLayoutMode) MinishGlyph.MENU_CLOSE else MinishGlyph.MENU_PAUSE,
-                    size = (44f * scale).coerceIn(40f, 54f).dp,
+                    size = (42f * effectiveScale).coerceIn(38f, 50f).dp,
                     pressed = btnStartMask != 0,
                     accent = if (inMenu) ZeldaColors.PicoriGoldBright else ZeldaColors.TextPrimary,
                     glassGlow = glassGlow,
@@ -272,83 +287,165 @@ fun ZeldaTouchControls(
                         publishMask()
                     }
                 )
+                if (settings.showTouchQuickSaveLoad || editLayoutMode) {
+                    LiquidGlassIconOrb(
+                        glyph = MinishGlyph.QUICK_SAVE,
+                        size = (38f * effectiveScale).coerceIn(34f, 46f).dp,
+                        pressed = false,
+                        accent = ZeldaColors.HyruleEmerald,
+                        glassGlow = glassGlow,
+                        interactive = !editLayoutMode,
+                        onPressChange = { down ->
+                            if (down) {
+                                hapticTap()
+                                onQuickSave()
+                            }
+                        }
+                    )
+                    LiquidGlassIconOrb(
+                        glyph = MinishGlyph.QUICK_LOAD,
+                        size = (38f * effectiveScale).coerceIn(34f, 46f).dp,
+                        pressed = false,
+                        accent = ZeldaColors.PicoriGoldBright,
+                        glassGlow = glassGlow,
+                        interactive = !editLayoutMode,
+                        onPressChange = { down ->
+                            if (down) {
+                                hapticTap()
+                                onQuickLoad()
+                            }
+                        }
+                    )
+                }
             }
-        }
-
-        // Top-Left / Center-Top Liquid Glass Quick Shortcuts Cluster (Fast-Forward 2x/3x + Optional Save/Load)
-        if (settings.showTouchFastForward || settings.showTouchQuickSaveLoad || editLayoutMode) {
+        } else {
+            // Landscape Top-Right Compact Utility Pair: Ezlo (SELECT) + Menu/Close (START) — Draggable!
             DraggableControlGroup(
                 enabled = editLayoutMode,
-                offsetX = settings.shortcutsOffsetX,
-                offsetY = settings.shortcutsOffsetY,
+                offsetX = settings.menuOffsetX,
+                offsetY = settings.menuOffsetY,
                 density = density,
                 onDrag = { dx, dy ->
                     val s = currentSettings
                     onUpdateLayout(
                         s.copy(
-                            shortcutsOffsetX = (s.shortcutsOffsetX + dx).coerceIn(-260f, 260f),
-                            shortcutsOffsetY = (s.shortcutsOffsetY + dy).coerceIn(-220f, 220f)
+                            menuOffsetX = (s.menuOffsetX + dx).coerceIn(-300f, 120f),
+                            menuOffsetY = (s.menuOffsetY + dy).coerceIn(-40f, 260f)
                         )
                     )
                 },
                 modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(top = 38.dp, start = 4.dp)
+                    .align(Alignment.TopEnd)
+                    .padding(top = 6.dp, end = 48.dp)
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (settings.showTouchFastForward || editLayoutMode) {
-                        val ffOn = ffActiveSpeed > 1
-                        val targetMul = settings.fastForwardMultiplier.coerceIn(2, 3)
-                        LiquidGlassShortcutPill(
-                            text = "» ${targetMul}x",
-                            active = ffOn,
-                            accent = ZeldaColors.PicoriGoldBright,
-                            glassGlow = glassGlow,
-                            interactive = !editLayoutMode,
-                            holdMode = settings.fastForwardHoldMode,
-                            onPressChange = { down ->
-                                if (settings.fastForwardHoldMode) {
-                                    if (down) hapticTap()
-                                    onSetFastForward(if (down) targetMul else 1)
-                                } else if (down) {
-                                    hapticTap()
-                                    onSetFastForward(if (ffActiveSpeed > 1) 1 else targetMul)
-                                }
-                            }
+                    LiquidGlassIconOrb(
+                        glyph = MinishGlyph.EZLO_CAP,
+                        size = (42f * scale).coerceIn(38f, 52f).dp,
+                        pressed = btnSelectMask != 0,
+                        accent = ZeldaColors.HyruleEmerald,
+                        glassGlow = glassGlow,
+                        interactive = !editLayoutMode,
+                        onPressChange = { down ->
+                            if (down && btnSelectMask == 0) hapticTap()
+                            btnSelectMask = if (down) NativeBridge.GBA_MASK_SELECT else 0
+                            publishMask()
+                        }
+                    )
+                    LiquidGlassIconOrb(
+                        glyph = if (inMenu && !editLayoutMode) MinishGlyph.MENU_CLOSE else MinishGlyph.MENU_PAUSE,
+                        size = (44f * scale).coerceIn(40f, 54f).dp,
+                        pressed = btnStartMask != 0,
+                        accent = if (inMenu) ZeldaColors.PicoriGoldBright else ZeldaColors.TextPrimary,
+                        glassGlow = glassGlow,
+                        interactive = !editLayoutMode,
+                        onPressChange = { down ->
+                            if (down && btnStartMask == 0) hapticTap()
+                            btnStartMask = if (down) NativeBridge.GBA_MASK_START else 0
+                            publishMask()
+                        }
+                    )
+                }
+            }
+
+            // Landscape Top-Left Quick Shortcuts Cluster (Fast-Forward 2x/3x + Optional Save/Load)
+            if (settings.showTouchFastForward || settings.showTouchQuickSaveLoad || editLayoutMode) {
+                DraggableControlGroup(
+                    enabled = editLayoutMode,
+                    offsetX = settings.shortcutsOffsetX,
+                    offsetY = settings.shortcutsOffsetY,
+                    density = density,
+                    onDrag = { dx, dy ->
+                        val s = currentSettings
+                        onUpdateLayout(
+                            s.copy(
+                                shortcutsOffsetX = (s.shortcutsOffsetX + dx).coerceIn(-260f, 260f),
+                                shortcutsOffsetY = (s.shortcutsOffsetY + dy).coerceIn(-220f, 220f)
+                            )
                         )
-                    }
-                    if (settings.showTouchQuickSaveLoad || editLayoutMode) {
-                        LiquidGlassIconOrb(
-                            glyph = MinishGlyph.QUICK_SAVE,
-                            size = (40f * scale).coerceIn(36f, 48f).dp,
-                            pressed = false,
-                            accent = ZeldaColors.HyruleEmerald,
-                            glassGlow = glassGlow,
-                            interactive = !editLayoutMode,
-                            onPressChange = { down ->
-                                if (down) {
-                                    hapticTap()
-                                    onQuickSave()
+                    },
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(top = 38.dp, start = 4.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (settings.showTouchFastForward || editLayoutMode) {
+                            val ffOn = ffActiveSpeed > 1
+                            val targetMul = settings.fastForwardMultiplier.coerceIn(2, 3)
+                            LiquidGlassShortcutPill(
+                                text = "» ${targetMul}x",
+                                active = ffOn,
+                                accent = ZeldaColors.PicoriGoldBright,
+                                glassGlow = glassGlow,
+                                interactive = !editLayoutMode,
+                                holdMode = settings.fastForwardHoldMode,
+                                onPressChange = { down ->
+                                    if (settings.fastForwardHoldMode) {
+                                        if (down) hapticTap()
+                                        onSetFastForward(if (down) targetMul else 1)
+                                    } else if (down) {
+                                        hapticTap()
+                                        onSetFastForward(if (ffActiveSpeed > 1) 1 else targetMul)
+                                    }
                                 }
-                            }
-                        )
-                        LiquidGlassIconOrb(
-                            glyph = MinishGlyph.QUICK_LOAD,
-                            size = (40f * scale).coerceIn(36f, 48f).dp,
-                            pressed = false,
-                            accent = ZeldaColors.PicoriGoldBright,
-                            glassGlow = glassGlow,
-                            interactive = !editLayoutMode,
-                            onPressChange = { down ->
-                                if (down) {
-                                    hapticTap()
-                                    onQuickLoad()
+                            )
+                        }
+                        if (settings.showTouchQuickSaveLoad || editLayoutMode) {
+                            LiquidGlassIconOrb(
+                                glyph = MinishGlyph.QUICK_SAVE,
+                                size = (40f * scale).coerceIn(36f, 48f).dp,
+                                pressed = false,
+                                accent = ZeldaColors.HyruleEmerald,
+                                glassGlow = glassGlow,
+                                interactive = !editLayoutMode,
+                                onPressChange = { down ->
+                                    if (down) {
+                                        hapticTap()
+                                        onQuickSave()
+                                    }
                                 }
-                            }
-                        )
+                            )
+                            LiquidGlassIconOrb(
+                                glyph = MinishGlyph.QUICK_LOAD,
+                                size = (40f * scale).coerceIn(36f, 48f).dp,
+                                pressed = false,
+                                accent = ZeldaColors.PicoriGoldBright,
+                                glassGlow = glassGlow,
+                                interactive = !editLayoutMode,
+                                onPressChange = { down ->
+                                    if (down) {
+                                        hapticTap()
+                                        onQuickLoad()
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -357,8 +454,8 @@ fun ZeldaTouchControls(
         // Bottom-Left: Liquid Glass 8-way D-Pad — Draggable!
         DraggableControlGroup(
             enabled = editLayoutMode,
-            offsetX = settings.dpadOffsetX,
-            offsetY = settings.dpadOffsetY,
+            offsetX = if (isPortrait) 0f else settings.dpadOffsetX,
+            offsetY = if (isPortrait) 0f else settings.dpadOffsetY,
             density = density,
             onDrag = { dx, dy ->
                 val s = currentSettings
@@ -371,7 +468,7 @@ fun ZeldaTouchControls(
             },
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(bottom = bottomOffset, start = 4.dp)
+                .padding(bottom = portraitThumbPad, start = 4.dp)
         ) {
             LiquidGlassDpad(
                 size = dpadSize,
@@ -391,8 +488,8 @@ fun ZeldaTouchControls(
         // Bottom-Right: Context-Aware Action Cluster — Draggable!
         DraggableControlGroup(
             enabled = editLayoutMode,
-            offsetX = settings.actionOffsetX,
-            offsetY = settings.actionOffsetY,
+            offsetX = if (isPortrait) 0f else settings.actionOffsetX,
+            offsetY = if (isPortrait) 0f else settings.actionOffsetY,
             density = density,
             onDrag = { dx, dy ->
                 val s = currentSettings
@@ -405,7 +502,7 @@ fun ZeldaTouchControls(
             },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(bottom = bottomOffset, end = 6.dp)
+                .padding(bottom = portraitThumbPad, end = if (isPortrait) 2.dp else 6.dp)
         ) {
             AnimatedContent(
                 targetState = inMenu && !editLayoutMode,
@@ -414,7 +511,7 @@ fun ZeldaTouchControls(
             ) { menuMode ->
                 if (!menuMode) {
                     GameplayActionCluster(
-                        scale = scale,
+                        scale = effectiveScale,
                         glassGlow = glassGlow,
                         isXbox = isXbox,
                         interactive = !editLayoutMode,
@@ -445,7 +542,7 @@ fun ZeldaTouchControls(
                     )
                 } else {
                     CompactMenuActionCluster(
-                        scale = scale,
+                        scale = effectiveScale,
                         glassGlow = glassGlow,
                         isXbox = isXbox,
                         interactive = !editLayoutMode,

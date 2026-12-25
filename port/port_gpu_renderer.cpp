@@ -1117,26 +1117,63 @@ extern "C" bool Port_GPU_PresentFrame(const uint32_t* fb, int fb_w, int fb_h, in
     int frameX = 0, frameY = 0, frameW = (int)swap_w, frameH = (int)swap_h;
     {
 #ifdef __ANDROID__
-        const PortAspectMode mode = Port_Config_AspectMode();
-        if (mode == PORT_ASPECT_ULTRAWIDE_21_9) {
-            /* Tela Cheia: fill entire screen cleanly. */
-            stageX = 0; stageY = 0; stageW = (int)swap_w; stageH = (int)swap_h;
-            frameX = 0; frameY = 0; frameW = (int)swap_w; frameH = (int)swap_h;
-        } else {
-            const int aspW = (mode == PORT_ASPECT_WIDESCREEN_16_9) ? 16 : 3;
-            const int aspH = (mode == PORT_ASPECT_WIDESCREEN_16_9) ? 9 : 2;
+        {
+            extern void Port_Android_SetPortraitViewport(bool is_portrait);
+            Port_Android_SetPortraitViewport(swap_h > swap_w);
+            const PortAspectMode mode = Port_Config_AspectMode();
             const int w = (int)swap_w;
             const int h = (int)swap_h;
-            if (w * aspH >= h * aspW) {
-                frameH = h;
-                frameW = (h * aspW) / aspH;
-            } else {
+            const int safeFbW = (fb_w > 0) ? (int)fb_w : 240;
+            const int safeFbH = (fb_h > 0) ? (int)fb_h : 160;
+            if (h > w) {
+                /* Portrait mode (Original GBA): crisp 1:1 240x160 zero-stretch at top-safe or upper-center */
                 frameW = w;
-                frameH = (w * aspH) / aspW;
+                frameH = (w * safeFbH) / safeFbW;
+                if (frameH > h) {
+                    frameH = h;
+                    frameW = (h * safeFbW) / safeFbH;
+                }
+                frameX = (w - frameW) / 2;
+                const Hd2dConfig* hcfg = Hd2d_Config_Get();
+                const int topSafe = (int)(h * 0.055f);
+                if (hcfg && hcfg->portrait_layout_mode == 1) {
+                    frameY = topSafe;
+                } else {
+                    const int upperCenter = (int)((h - frameH) * 0.30f);
+                    frameY = (upperCenter > topSafe) ? upperCenter : topSafe;
+                }
+                if (frameY + frameH > h) frameY = (h > frameH) ? (h - frameH) : 0;
+                stageX = frameX; stageY = frameY; stageW = frameW; stageH = frameH;
+            } else if (mode == PORT_ASPECT_SUPER_ULTRAWIDE_32_9) {
+                /* Explicit Stretch mode */
+                stageX = 0; stageY = 0; stageW = w; stageH = h;
+                frameX = 0; frameY = 0; frameW = w; frameH = h;
+            } else {
+                int sW = w, sH = h;
+                if (mode == PORT_ASPECT_WIDESCREEN_16_9 || mode == PORT_ASPECT_NATIVE_3_2) {
+                    const int aspW = (mode == PORT_ASPECT_WIDESCREEN_16_9) ? 16 : 3;
+                    const int aspH = (mode == PORT_ASPECT_WIDESCREEN_16_9) ? 9 : 2;
+                    if (w * aspH >= h * aspW) {
+                        sH = h;
+                        sW = (h * aspW) / aspH;
+                    } else {
+                        sW = w;
+                        sH = (w * aspH) / aspW;
+                    }
+                }
+                const int sX = (w - sW) / 2;
+                const int sY = (h - sH) / 2;
+                if (sW * safeFbH >= sH * safeFbW) {
+                    frameH = sH;
+                    frameW = (sH * safeFbW) / safeFbH;
+                } else {
+                    frameW = sW;
+                    frameH = (sW * safeFbH) / safeFbW;
+                }
+                frameX = sX + (sW - frameW) / 2;
+                frameY = sY + (sH - frameH) / 2;
+                stageX = sX; stageY = sY; stageW = sW; stageH = sH;
             }
-            frameX = (w - frameW) / 2;
-            frameY = (h - frameH) / 2;
-            stageX = frameX; stageY = frameY; stageW = frameW; stageH = frameH;
         }
 #else
         const int FW = fb_w;

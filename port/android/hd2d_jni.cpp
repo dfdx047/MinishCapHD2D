@@ -51,6 +51,8 @@ struct LiveMailbox {
     float masterVolume = 1.0f;
 
     bool displayFilterDirty = false;
+    bool portraitModeDirty = false;
+    int portraitLayoutMode = 0;    /* 0 = Native Expanded Full-Screen, 1 = Classic Top */
     int targetFps = -1;            /* -1 = Display/Auto, 0 = Unlimited, 30/60/90/120/144 */
     bool vsyncEnabled = true;
     bool gbaColorCorrection = true;
@@ -87,6 +89,7 @@ std::atomic<int> sOverlayChordSeq{ 0 };
 std::atomic<int> sTouchFastForwardMul{ 1 };
 std::atomic<int> sPadFastForwardMul{ 1 };
 std::atomic<int> sDisplayRefreshHz{ 60 };
+std::atomic<bool> sPortraitViewport{ false };
 std::atomic<int> sHotkeyToastSeq{ 0 };
 std::atomic<int> sHotkeyToastCode{ 0 }; /* 1=saved, 2=loaded, 3=hd2d_toggled */
 
@@ -183,6 +186,8 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
     bool volDirty = false;
     float vol = 1.0f;
     bool dfDirty = false;
+    bool pmDirty = false;
+    int pmMode = 0;
     int dfTargetFps = -1;
     bool dfVsync = true;
     bool dfGbaCc = true;
@@ -226,6 +231,11 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
             dfSfSharp = sMail.screenFilterSharpness;
             sMail.displayFilterDirty = false;
         }
+        if (sMail.portraitModeDirty) {
+            pmDirty = true;
+            pmMode = sMail.portraitLayoutMode;
+            sMail.portraitModeDirty = false;
+        }
         saveSlot = sMail.pendingSaveSlot;
         sMail.pendingSaveSlot = 0;
         loadSlot = sMail.pendingLoadSlot;
@@ -251,6 +261,11 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
         Hd2d_Config_Save();
     }
 
+    if (pmDirty) {
+        Hd2dConfig* live = Hd2d_Config_GetMutable();
+        live->portrait_layout_mode = (pmMode == 1) ? 1 : 0;
+        Hd2d_Config_Save();
+    }
     if (wsDirty) {
         ApplyWidescreenMode(wsMode);
     }
@@ -457,6 +472,14 @@ extern "C" const char* Port_Android_GetDataDir(void) {
     return sMail.dataDir.empty() ? nullptr : sMail.dataDir.c_str();
 }
 
+extern "C" void Port_Android_SetPortraitViewport(bool is_portrait) {
+    sPortraitViewport.store(is_portrait, std::memory_order_relaxed);
+}
+
+extern "C" bool Port_Android_IsPortraitViewport(void) {
+    return sPortraitViewport.load(std::memory_order_relaxed);
+}
+
 /* =========================================================================
  * JNI Exports for dev.picori.tmc.NativeBridge
  * ========================================================================= */
@@ -554,6 +577,15 @@ JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeApplyAllSettings(
 JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeResetHd2dDefaults(JNIEnv*, jclass) {
     std::lock_guard<std::mutex> lk(sMail.mu);
     sMail.resetDefaultsRequested = true;
+}
+
+JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeSetPortraitLayoutMode(JNIEnv*, jclass, jint mode) {
+    std::lock_guard<std::mutex> lk(sMail.mu);
+    EnsureStagedLocked();
+    const int clamped = (mode == 1) ? 1 : 0;
+    sMail.staged.portrait_layout_mode = clamped;
+    sMail.portraitLayoutMode = clamped;
+    sMail.portraitModeDirty = true;
 }
 
 JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeSetDisplayRefreshHz(JNIEnv*, jclass, jint hz) {

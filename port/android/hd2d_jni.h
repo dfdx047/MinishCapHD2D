@@ -61,6 +61,10 @@ void Port_Android_HandleGamepadEvent(const union SDL_Event* e);
  * or NULL if unset. */
 const char* Port_Android_GetDataDir(void);
 
+/* Portrait viewport state (updated by GPU present path when swap_h > swap_w). */
+void Port_Android_SetPortraitViewport(bool is_portrait);
+bool Port_Android_IsPortraitViewport(void);
+
 #ifdef __cplusplus
 }
 #endif

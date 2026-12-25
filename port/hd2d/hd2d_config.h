@@ -114,6 +114,9 @@ typedef struct Hd2dConfig {
     float screen_filter_curvature;  /* 0.0..0.35 (default 0.10) */
     float screen_filter_lcd_grid;   /* 0.0..1.0 (default 0.55) */
     float screen_filter_sharpness;  /* 0.0..1.0 (default 1.00) */
+
+    /* Android Portrait Layout Mode: 0 = Native Expanded Full-Screen (1:1), 1 = Classic Top */
+    int portrait_layout_mode;
 } Hd2dConfig;
 
 void Hd2d_Config_SetDefaults(Hd2dConfig* cfg);

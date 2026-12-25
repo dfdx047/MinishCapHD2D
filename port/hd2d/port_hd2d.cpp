@@ -65,6 +65,17 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
 #endif
 
 extern "C" {
+#define this this_ptr
+#include "global.h"
+#include "area.h"
+#include "main.h"
+#include "map.h"
+#include "room.h"
+#include "screen.h"
+#include "tileMap.h"
+#include "tiles.h"
+#undef this
+extern int Port_Profile_Enabled(void);
 #include "cpu/mode1.h"
 #include "port_gpu_obj_cull.h"
 #include "port_gpu_renderer.h"
@@ -283,10 +294,15 @@ struct Hd2dGpuState {
     uint8_t last_occ[HD2D_OCC_W * HD2D_OCC_H] = {};
     uint8_t last_mat[HD2D_OCC_W * HD2D_OCC_H * 4] = {};
 
-    /* Entry-level mobile GPU fast CPU-MRT upload buffer (avoids 8-SSBO GPU stall on Adreno 610). */
+    /* Entry-level mobile GPU & Portrait Native Expanded fast CPU-MRT upload buffer. */
+    static constexpr int kMaxPortraitH = 544;
+    static constexpr size_t kMaxCpuMrtPx =
+        ((size_t)MODE1_GBA_WIDTH * MODE1_GBA_HEIGHT > (size_t)(240 * kMaxPortraitH))
+            ? (size_t)MODE1_GBA_WIDTH * MODE1_GBA_HEIGHT
+            : (size_t)(240 * kMaxPortraitH);
     SDL_GPUTransferBuffer* cpu_mrt_xfer = nullptr;
-    uint32_t cpu_world_color[MODE1_GBA_WIDTH * MODE1_GBA_HEIGHT] = {};
-    uint32_t cpu_world_meta[MODE1_GBA_WIDTH * MODE1_GBA_HEIGHT] = {};
+    uint32_t cpu_world_color[kMaxCpuMrtPx] = {};
+    uint32_t cpu_world_meta[kMaxCpuMrtPx] = {};
     uint32_t cpu_hud_color[MODE1_GBA_WIDTH * MODE1_GBA_HEIGHT] = {};
 
     /* Fixed-capacity dynamic vertex buffer for native-res HD particles. */
@@ -687,10 +703,20 @@ bool EnsureInit(void) {
         bci.size = pBytes;
         sGpu.particle_vb = SDL_CreateGPUBuffer(dev, &bci);
 
+#ifdef __ANDROID__
+        {
+            const Uint32 mrtBytes = (Uint32)((2u * Hd2dGpuState::kMaxCpuMrtPx +
+                                              (size_t)MODE1_GBA_WIDTH * MODE1_GBA_HEIGHT) *
+                                             sizeof(uint32_t));
+            tci.size = mrtBytes;
+            sGpu.cpu_mrt_xfer = SDL_CreateGPUTransferBuffer(dev, &tci);
+        }
+#else
         if (sGpu.low_end_mobile) {
             tci.size = (Uint32)(3u * (size_t)MODE1_GBA_WIDTH * MODE1_GBA_HEIGHT * sizeof(uint32_t));
             sGpu.cpu_mrt_xfer = SDL_CreateGPUTransferBuffer(dev, &tci);
         }
+#endif
     }
 
     Hd2d_Pack_Init(dev);
@@ -727,7 +753,7 @@ bool EnsureTargets(int logW, int logH, int preset) {
 
     sGpu.world_color = CreateTargetTex(sGpu.dev, logW, logH, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, rtUsage);
     sGpu.world_meta = CreateTargetTex(sGpu.dev, logW, logH, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, rtUsage);
-    sGpu.hud_color = CreateTargetTex(sGpu.dev, logW, logH, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, rtUsage);
+    sGpu.hud_color = CreateTargetTex(sGpu.dev, logW, MODE1_GBA_HEIGHT, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, rtUsage);
     sGpu.normal_rough = CreateTargetTex(sGpu.dev, logW, logH, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, rtUsage);
     sGpu.surface_aux = CreateTargetTex(sGpu.dev, logW, logH, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, rtUsage);
     sGpu.world_styled = CreateTargetTex(sGpu.dev, logW, logH, sGpu.hdr_fmt, rtUsage);
@@ -762,6 +788,28 @@ bool EnsureTargets(int logW, int logH, int preset) {
 
 void ComputeViewportRect(int swapW, int swapH, int fbW, int fbH, int& outX, int& outY, int& outW, int& outH) {
 #ifdef __ANDROID__
+    const int safeFbW = std::max(1, fbW);
+    const int safeFbH = std::max(1, fbH);
+    if (swapH > swapW) {
+        /* Portrait mode (menus / small interiors / 2D Flat): crisp 1:1 zero-stretch */
+        outW = swapW;
+        outH = (swapW * safeFbH) / safeFbW;
+        if (outH > swapH) {
+            outH = swapH;
+            outW = (swapH * safeFbW) / safeFbH;
+        }
+        outX = (swapW - outW) / 2;
+        const Hd2dConfig* hcfg = Hd2d_Config_Get();
+        const int topSafe = (int)(swapH * 0.055f);
+        if (hcfg && hcfg->portrait_layout_mode == 1) {
+            outY = topSafe;
+        } else {
+            const int upperCenter = (int)((swapH - outH) * 0.30f);
+            outY = (upperCenter > topSafe) ? upperCenter : topSafe;
+        }
+        if (outY + outH > swapH) outY = std::max(0, swapH - outH);
+        return;
+    }
     const PortAspectMode aMode = Port_Config_AspectMode();
     if (aMode == PORT_ASPECT_SUPER_ULTRAWIDE_32_9) {
         /* Explicit Stretch mode: only stretches when user explicitly selects Stretch. */
@@ -773,8 +821,6 @@ void ComputeViewportRect(int swapW, int swapH, int fbW, int fbH, int& outX, int&
      *     natively in large outdoor rooms, cleanly pillarboxes 240x160 interiors/menus!).
      *   - PORT_ASPECT_WIDESCREEN_16_9: stage capped to 16:9, frame fits fbW:fbH cleanly.
      *   - PORT_ASPECT_NATIVE_3_2: stage capped to 3:2, frame fits fbW:fbH cleanly. */
-    const int safeFbW = std::max(1, fbW);
-    const int safeFbH = std::max(1, fbH);
     int stageW = swapW;
     int stageH = swapH;
     if (aMode == PORT_ASPECT_WIDESCREEN_16_9 || aMode == PORT_ASPECT_NATIVE_3_2) {
@@ -1057,10 +1103,15 @@ bool UploadFrameGpuData(SDL_GPUCommandBuffer* cmd, int logW, int logH, int parti
  * using VirtuaPPU's existing scanline helpers and uploads all 3 textures + dirty
  * occ/mat/particles in a single CopyPass — completely eliminating the 8-SSBO GPU
  * fragment shader that stalls Adreno 610 for ~220 ms/frame! */
-bool BuildAndUploadCpuMrtFrame(SDL_GPUCommandBuffer* cmd, int logW, int logH, int particleVertCount) {
-    if (!sGpu.cpu_mrt_xfer || logW <= 0 || logH <= 0 || logW > MODE1_GBA_WIDTH || logH > MODE1_GBA_HEIGHT) {
+bool BuildAndUploadCpuMrtFrame(SDL_GPUCommandBuffer* cmd, int logW, int worldH, int bandY0, int scrollX, int camY0,
+                               int particleVertCount) {
+    if (!sGpu.cpu_mrt_xfer || logW <= 0 || worldH < MODE1_GBA_HEIGHT || logW > MODE1_GBA_WIDTH ||
+        worldH > Hd2dGpuState::kMaxPortraitH ||
+        (size_t)logW * (size_t)worldH > Hd2dGpuState::kMaxCpuMrtPx) {
         return false;
     }
+    const int logH = MODE1_GBA_HEIGHT;
+    bandY0 = std::clamp(bandY0, 0, worldH - logH);
     VirtuaPPUMode1GbaMemory mem;
     virtuappu_mode1_get_bound_gba_memory(&mem);
     if (!mem.vram || !mem.bg_palette || !mem.obj_palette || !mem.oam_mem) {
@@ -1176,8 +1227,8 @@ bool BuildAndUploadCpuMrtFrame(SDL_GPUCommandBuffer* cmd, int logW, int logH, in
             }
         }
 
-        uint32_t* dstW = &sGpu.cpu_world_color[(size_t)y * (size_t)logW];
-        uint32_t* dstM = &sGpu.cpu_world_meta[(size_t)y * (size_t)logW];
+        uint32_t* dstW = &sGpu.cpu_world_color[(size_t)(bandY0 + y) * (size_t)logW];
+        uint32_t* dstM = &sGpu.cpu_world_meta[(size_t)(bandY0 + y) * (size_t)logW];
         uint32_t* dstH = &sGpu.cpu_hud_color[(size_t)y * (size_t)logW];
         const uint32_t* wObjRow = obj_on ? &worldObjBuf[(size_t)y * (size_t)logW] : nullptr;
         const uint8_t* wObjPri = obj_on ? &worldObjPriBuf[(size_t)y * (size_t)logW] : nullptr;
@@ -1238,19 +1289,118 @@ bool BuildAndUploadCpuMrtFrame(SDL_GPUCommandBuffer* cmd, int logW, int logH, in
         }
     }
 
-    if (Port_PPU_ColorCorrectionEnabled()) {
-        Port_PPU_ColorCorrectBuffer(sGpu.cpu_world_color, (int)totalPx);
-        if (isolate_hud) {
-            Port_PPU_ColorCorrectBuffer(sGpu.cpu_hud_color, (int)totalPx);
+    /* Portrait Native Expanded vertical bands (above & below the 160px active PPU strip):
+     * Blit true room tiles directly from gMapDataBottomSpecial & gMapDataTopSpecial + VRAM
+     * strictly clamped within [0, roomH) so there is ZERO stretching and ZERO tilemap garbage! */
+    if (worldH > logH && gMapBottom.bgSettings != nullptr) {
+        auto layerCntOf = [](const void* settings) -> uint16_t {
+            if (settings == &gScreen.bg1) return virtuappu_mode1_io_read16(0x0A);
+            if (settings == &gScreen.bg2) return virtuappu_mode1_io_read16(0x0C);
+            return 0u;
+        };
+        const uint16_t cb = layerCntOf(gMapBottom.bgSettings);
+        const uint32_t bChar = ((cb >> 2) & 3u) * 0x4000u;
+        const bool b8 = (cb & 0x80u) != 0u;
+        const uint16_t ct = layerCntOf(gMapTop.bgSettings);
+        const uint32_t tChar = ((ct >> 2) & 3u) * 0x4000u;
+        const bool t8 = (ct & 0x80u) != 0u;
+        const bool hasTop = (gMapTop.bgSettings != nullptr) &&
+                            ((((const void*)gMapTop.bgSettings == (const void*)&gScreen.bg1) && bg_on[1]) ||
+                             (((const void*)gMapTop.bgSettings == (const void*)&gScreen.bg2) && bg_on[2]));
+        const int roomW = std::max(16, (int)gRoomControls.width);
+        const int roomH = std::max(160, (int)gRoomControls.height);
+
+        uint32_t pal32[256];
+        for (int i = 0; i < 256; ++i) {
+            const uint16_t c = mem.bg_palette[i];
+            pal32[i] = (((uint32_t)(c & 31u) << 3) | (((uint32_t)(c >> 5) & 31u) << 11) |
+                        (((uint32_t)(c >> 10) & 31u) << 19) | 0xFF000000u);
+        }
+
+        /* Fast scanline-cached tile blit for vertical Portrait Expanded strips (<0.3 ms on ARM64). */
+        const uint8_t* vram = mem.vram;
+        auto sampleRowFast = [&](const u16* mapData, int wy, uint32_t charBase, bool bpp8, uint32_t* outRow,
+                                 uint32_t* outMeta, bool isTopLayer) {
+            const int ty = wy >> 3;
+            if (ty < 0 || ty >= 128) return;
+            const u16* mapRow = &mapData[ty * 128];
+            const int py = wy & 7;
+            int prevTx = -1;
+            u16 curE = 0u;
+            uint32_t rowAddr = 0u;
+            uint32_t palBase = 0u;
+            bool hflip = false;
+            bool validTile = false;
+
+            for (int x = 0; x < logW; ++x) {
+                const int wx = std::clamp(scrollX + x, 0, roomW - 1);
+                const int tx = wx >> 3;
+                if (tx != prevTx) {
+                    prevTx = tx;
+                    curE = (tx >= 0 && tx < 128) ? mapRow[tx] : 0u;
+                    validTile = !(isTopLayer && curE == 0u);
+                    if (validTile) {
+                        const int sy = (curE & 0x800u) ? (7 - py) : py;
+                        const uint32_t tile = curE & 0x3FFu;
+                        hflip = (curE & 0x400u) != 0u;
+                        palBase = ((uint32_t)(curE >> 12) << 4);
+                        rowAddr = charBase + (bpp8 ? (tile * 64u + (uint32_t)sy * 8u) : (tile * 32u + (uint32_t)sy * 4u));
+                        if (rowAddr >= 0x10000u) {
+                            validTile = false;
+                        }
+                    }
+                }
+                if (!validTile) continue;
+                const int sx = hflip ? (7 - (wx & 7)) : (wx & 7);
+                uint32_t ci;
+                if (bpp8) {
+                    ci = vram[rowAddr + (uint32_t)sx];
+                } else {
+                    const uint8_t b = vram[rowAddr + (uint32_t)(sx >> 1)];
+                    ci = (sx & 1) ? (b >> 4) : (b & 15u);
+                }
+                if (ci != 0u) {
+                    const uint32_t idx = bpp8 ? ci : (palBase | ci);
+                    outRow[x] = pal32[idx & 255u];
+                    if (isTopLayer) {
+                        outMeta[x] = 102u | (255u << 24);
+                    }
+                }
+            }
+        };
+
+        for (int y = 0; y < worldH; ++y) {
+            if (y >= bandY0 && y < bandY0 + logH) continue;
+            const int wy = std::clamp(camY0 + y, 0, roomH - 1);
+            uint32_t* dstW = &sGpu.cpu_world_color[(size_t)y * (size_t)logW];
+            uint32_t* dstM = &sGpu.cpu_world_meta[(size_t)y * (size_t)logW];
+            for (int x = 0; x < logW; ++x) {
+                dstW[x] = backdrop;
+                dstM[x] = 0u;
+            }
+            sampleRowFast(gMapDataBottomSpecial, wy, bChar, b8, dstW, dstM, false);
+            if (hasTop) {
+                sampleRowFast(gMapDataTopSpecial, wy, tChar, t8, dstW, dstM, true);
+            }
         }
     }
 
-    const Uint32 planeBytes = (Uint32)(totalPx * sizeof(uint32_t));
+    const size_t worldTotalPx = (size_t)logW * (size_t)worldH;
+    const size_t hudTotalPx = (size_t)logW * (size_t)logH;
+    if (Port_PPU_ColorCorrectionEnabled()) {
+        Port_PPU_ColorCorrectBuffer(sGpu.cpu_world_color, (int)worldTotalPx);
+        if (isolate_hud) {
+            Port_PPU_ColorCorrectBuffer(sGpu.cpu_hud_color, (int)hudTotalPx);
+        }
+    }
+
+    const Uint32 worldBytes = (Uint32)(worldTotalPx * sizeof(uint32_t));
+    const Uint32 hudBytes = (Uint32)(hudTotalPx * sizeof(uint32_t));
     uint8_t* mrtBase = static_cast<uint8_t*>(SDL_MapGPUTransferBuffer(sGpu.dev, sGpu.cpu_mrt_xfer, /*cycle=*/true));
     if (!mrtBase) return false;
-    std::memcpy(mrtBase, sGpu.cpu_world_color, planeBytes);
-    std::memcpy(mrtBase + planeBytes, sGpu.cpu_world_meta, planeBytes);
-    std::memcpy(mrtBase + planeBytes * 2u, sGpu.cpu_hud_color, planeBytes);
+    std::memcpy(mrtBase, sGpu.cpu_world_color, worldBytes);
+    std::memcpy(mrtBase + worldBytes, sGpu.cpu_world_meta, worldBytes);
+    std::memcpy(mrtBase + worldBytes * 2u, sGpu.cpu_hud_color, hudBytes);
     SDL_UnmapGPUTransferBuffer(sGpu.dev, sGpu.cpu_mrt_xfer);
 
     const bool occDirty = !sGpu.occ_mat_uploaded ||
@@ -1289,22 +1439,22 @@ bool BuildAndUploadCpuMrtFrame(SDL_GPUCommandBuffer* cmd, int logW, int logH, in
     }
 
     SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cmd);
-    auto upMrt = [&](SDL_GPUTexture* tex, Uint32 off) {
+    auto upMrt = [&](SDL_GPUTexture* tex, Uint32 off, int h) {
         SDL_GPUTextureTransferInfo tsrc{};
         tsrc.transfer_buffer = sGpu.cpu_mrt_xfer;
         tsrc.offset = off;
         tsrc.pixels_per_row = (Uint32)logW;
-        tsrc.rows_per_layer = (Uint32)logH;
+        tsrc.rows_per_layer = (Uint32)h;
         SDL_GPUTextureRegion tdst{};
         tdst.texture = tex;
         tdst.w = (Uint32)logW;
-        tdst.h = (Uint32)logH;
+        tdst.h = (Uint32)h;
         tdst.d = 1;
         SDL_UploadToGPUTexture(cp, &tsrc, &tdst, false);
     };
-    upMrt(sGpu.world_color, 0u);
-    upMrt(sGpu.world_meta, planeBytes);
-    upMrt(sGpu.hud_color, planeBytes * 2u);
+    upMrt(sGpu.world_color, 0u, worldH);
+    upMrt(sGpu.world_meta, worldBytes, worldH);
+    upMrt(sGpu.hud_color, worldBytes * 2u, logH);
     if (occMapped) {
         SDL_GPUTextureTransferInfo tsrc{};
         tsrc.transfer_buffer = sGpu.occ_xfer;
@@ -1483,6 +1633,7 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
                        SDL_GPUTexture* original_tex, int orig_w, int orig_h) {
 #ifdef __ANDROID__
     Port_Android_ApplyPendingCommands();
+    Port_Android_SetPortraitViewport(swap_h > swap_w);
 #endif
     const Hd2dConfig* cfg = Hd2d_Config_Get();
     if (!cfg || !cfg->enabled || cfg->render_mode == HD2D_MODE_ORIGINAL) {
@@ -1502,7 +1653,25 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
     }
 
     const int logW = std::max(1, virtuappu_mode1_frame_width());
-    const int logH = MODE1_GBA_HEIGHT;
+    int logH = MODE1_GBA_HEIGHT;
+    int portraitCamY0 = -1;
+    int portraitBandY0 = 0;
+    const int roomScrollX = std::max(0, (int)(gRoomControls.scroll_x - gRoomControls.origin_x));
+    const int roomScrollY = std::max(0, (int)(gRoomControls.scroll_y - gRoomControls.origin_y));
+#ifdef __ANDROID__
+    if (swap_h > swap_w && cfg->portrait_layout_mode == 0 && cfg->render_mode == HD2D_MODE_MIRAGE &&
+        cfg->debug_view == HD2D_DEBUG_FINAL && !cfg->split_screen && Hd2d_Diorama_IsApplicable() &&
+        gRoomControls.height > MODE1_GBA_HEIGHT && sGpu.cpu_mrt_xfer != nullptr) {
+        const int wantH = (int)((float)logW * (float)swap_h / (float)std::max(1, swap_w) + 0.5f);
+        const int maxH = std::min(Hd2dGpuState::kMaxPortraitH, (int)gRoomControls.height);
+        logH = std::clamp(wantH, (int)MODE1_GBA_HEIGHT, maxH) & ~1;
+        if (logH > (int)MODE1_GBA_HEIGHT) {
+            portraitCamY0 =
+                std::clamp(roomScrollY - (logH - (int)MODE1_GBA_HEIGHT) / 2, 0, std::max(0, (int)gRoomControls.height - logH));
+            portraitBandY0 = std::clamp(roomScrollY - portraitCamY0, 0, logH - (int)MODE1_GBA_HEIGHT);
+        }
+    }
+#endif
     if (!EnsureTargets(logW, logH, cfg->preset)) {
         sTelemetry.active = false;
         return false;
@@ -1588,10 +1757,10 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
     };
 
     /* Collect read-only C-side world snapshot + simulate native HD particles. */
-    Hd2d_World_Collect(&sWorld, logW, logH, dtSec);
+    Hd2d_World_Collect(&sWorld, logW, MODE1_GBA_HEIGHT, dtSec);
     int activeParticles = 0;
     const int particleVerts =
-        Hd2d_Particles_UpdateAndBuild(&sWorld, cfg, logW, logH, dtSec, sGpu.particle_cpu, &activeParticles);
+        Hd2d_Particles_UpdateAndBuild(&sWorld, cfg, logW, MODE1_GBA_HEIGHT, dtSec, sGpu.particle_cpu, &activeParticles);
 
     /* Resolve optional external HD Texture/Material pack overrides. */
     const Hd2dPackGpuBindings pack = Hd2d_Pack_Resolve(sGpu.dev, cmd, sWorld.area_id, sWorld.tileset_id);
@@ -1644,10 +1813,13 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
 
     if (!menuFastPath) {
         const uint64_t tProf0 = SDL_GetTicksNS();
-        /* On entry-level mobile GPUs (Adreno 600-619 / Mi A3), build MRT planes in ~1.8 ms on
-         * ARM64 CPU instead of stalling the GPU for ~220 ms in the 8-SSBO fragment shader! */
-        const bool usedCpuMrt = (sGpu.low_end_mobile && sGpu.cpu_mrt_xfer != nullptr &&
-                                 BuildAndUploadCpuMrtFrame(cmd, logW, logH, particleVerts));
+        /* Use fast CPU-MRT builder on entry-level mobile GPUs (Adreno 600-619 / Mi A3)
+         * AND whenever Native Expanded Portrait (logH > 160) renders full vertical room strips! */
+        const bool wantCpuMrt = (sGpu.low_end_mobile || logH > MODE1_GBA_HEIGHT);
+        const bool usedCpuMrt =
+            (wantCpuMrt && sGpu.cpu_mrt_xfer != nullptr &&
+             BuildAndUploadCpuMrtFrame(cmd, logW, logH, portraitBandY0, roomScrollX,
+                                       portraitCamY0 >= 0 ? portraitCamY0 : roomScrollY, particleVerts));
         const uint64_t tProf1 = SDL_GetTicksNS();
         if (!usedCpuMrt) {
             /* Upload PPU SSBOs + OccluderTex + MaterialMapTex + Particle VB in one copy pass. */
@@ -1712,7 +1884,7 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
 
             if (Hd2d_Diorama_Render(cmd, shared, finalTarget, swap_w, swap_h, original_tex, sGpu.world_color,
                                     sGpu.world_meta, sGpu.mat_tex, sGpu.hud_color, sGpu.occ_tex, sGpu.particle_vb,
-                                    particleVerts, logW, logH, &sWorld, cfg)) {
+                                    particleVerts, logW, logH, portraitCamY0, &sWorld, cfg)) {
                 const uint64_t tProf2 = SDL_GetTicksNS();
                 static uint64_t sLastProfLogNs = 0;
                 if (Port_Profile_Enabled() && tProf2 - sLastProfLogNs > 2000000000ull) {

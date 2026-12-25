@@ -52,7 +52,9 @@ data class Hd2dSettings(
     val normalStrength: Float = 0.80f,             // 0..1.5
 
     // ---- Display, Performance (>60 FPS + VSync), Screen Filters & Liquid Glass Controls ----
-    val widescreenMode: Int = WIDESCREEN_16_9,     // 0 = 16:9, 1 = Fullscreen (21:9), 2 = GBA 3:2
+    val widescreenMode: Int = WIDESCREEN_16_9,     // 0 = 16:9, 1 = Ultrawide (20:9/21:9), 2 = GBA 3:2, 3 = Stretch
+    val gameOrientation: Int = ORIENTATION_AUTO,   // 0 = Auto (Sensor), 1 = Landscape, 2 = Portrait
+    val portraitLayoutMode: Int = PORTRAIT_EXPANDED, // 0 = Native Full-Screen Expanded, 1 = Classic Top + Controls Below
     val targetFps: Int = FPS_AUTO,                 // -1 = Auto (Display Hz), 0 = Unlimited, 30/60/90/120/144
     val vsyncEnabled: Boolean = true,              // true = FIFO (display Hz), false = IMMEDIATE/MAILBOX
     val gbaColorCorrection: Boolean = true,        // GBA reflective-LCD color transform
@@ -166,6 +168,13 @@ data class Hd2dSettings(
         const val WIDESCREEN_FULL = 1
         const val WIDESCREEN_GBA_3_2 = 2
         const val WIDESCREEN_STRETCH = 3
+
+        const val ORIENTATION_AUTO = 0
+        const val ORIENTATION_LANDSCAPE = 1
+        const val ORIENTATION_PORTRAIT = 2
+
+        const val PORTRAIT_EXPANDED = 0
+        const val PORTRAIT_CLASSIC = 1
 
         const val FPS_AUTO = -1
         const val FPS_UNLIMITED = 0

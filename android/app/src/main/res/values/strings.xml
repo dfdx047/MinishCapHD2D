@@ -242,4 +242,13 @@
     <string name="slider_filter_lcd_grid">LCD Grid Strength</string>
     <string name="slider_filter_sharpness">Sharpness (Pixel ↔ Smooth)</string>
     <string name="toggle_gba_color_correction">GBA Color Correction</string>
+
+    <!-- Portrait Mode & Orientation -->
+    <string name="orientation_label">In-Game Orientation</string>
+    <string name="orientation_auto">Auto (Sensor)</string>
+    <string name="orientation_landscape">Landscape</string>
+    <string name="orientation_portrait">Portrait</string>
+    <string name="portrait_layout_label">Portrait Screen Mode</string>
+    <string name="portrait_layout_expanded">Native Full-Screen (Expanded)</string>
+    <string name="portrait_layout_classic">Classic (Top + Controls Below)</string>
 </resources>

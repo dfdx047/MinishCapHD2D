@@ -2047,7 +2047,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
                          int swap_w, int swap_h, SDL_GPUTexture* original_tex, SDL_GPUTexture* world_color,
                          SDL_GPUTexture* world_meta, SDL_GPUTexture* mat_tex, SDL_GPUTexture* hud_color,
                          SDL_GPUTexture* occ_tex, SDL_GPUBuffer* particle_vb, int particle_verts, int log_w, int log_h,
-                         const Hd2dWorldSnapshot* world, const Hd2dConfig* cfg) {
+                         int view_scroll_y, const Hd2dWorldSnapshot* world, const Hd2dConfig* cfg) {
     if (!EnsureInit(sh) || !EnsureTargets(sh, swap_w, swap_h, cfg->preset)) {
         return false;
     }
@@ -2056,6 +2056,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     const int viewW = Port_Widescreen_EffectiveViewWidth();
     const float scrollX = (float)(gRoomControls.scroll_x - gRoomControls.origin_x);
     const float scrollY = (float)(gRoomControls.scroll_y - gRoomControls.origin_y);
+    const float viewScrollY = (view_scroll_y >= 0 && log_h > 160) ? (float)view_scroll_y : scrollY;
     const bool obj1d = (gIoMem[0] & 0x40) != 0;
     const float hScale = cfg->diorama_height_scale;
     const float topLift = kBaseTopLayerLift * hScale;
@@ -2182,7 +2183,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     const int mirageFirstVert = dynN;
     if (mirageMode) {
         const float mx0 = scrollX, mx1 = scrollX + (float)log_w;
-        const float mz0 = scrollY * zScale, mz1 = (scrollY + (float)log_h) * zScale;
+        const float mz0 = viewScrollY * zScale, mz1 = (viewScrollY + (float)log_h) * zScale;
         const float mc[4][3] = { { mx0, 0.0f, mz0 }, { mx1, 0.0f, mz0 }, { mx0, 0.0f, mz1 }, { mx1, 0.0f, mz1 } };
         EmitQuad(sD.dyn_verts, kMaxDynVerts, dynN, mc, flatNorm, 0.0f, 0.0f, 1.0f, 1.0f, 3u, 0u, 0u, 0u);
     }
@@ -2369,8 +2370,9 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
 
     /* 4. Telephoto Camera & Texel-Snapped Orthographic Sun Shadow Matrix. */
     const float fovRad = cfg->diorama_fov_deg * kPi / 180.0f;
+    const float effHalfH = (mirageMode ? (float)log_h : 160.0f) * 0.5f;
     const float target3[3] = { scrollX + (mirageMode ? (float)log_w : (float)viewW) * 0.5f, 0.0f,
-                               (scrollY + 80.0f) * zScale };
+                               (viewScrollY + effHalfH) * zScale };
     /* Exact zero-black-corners telephoto guard in Mirage mode:
      * Top ray hits ground at distance H_cam / sin(pitch - fov/2), so top half-width
      * expands by sin(pitch) / sin(pitch - fov/2). Combined with aspectGuard and 2%
@@ -2378,18 +2380,18 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     const float topRayPitch = std::max(0.25f, pitchRad - fovRad * 0.5f);
     const float topWidthRatio = sinPitch / std::sin(topRayPitch);
     /* Match camera projection aspect to the stretch-free logical frame aspect so pixels
-     * stay 1:1 square across 3:2, 16:9, 20:9/21:9 Ultrawide, and small interior rooms! */
+     * stay 1:1 square across 3:2, 16:9, 20:9/21:9 Ultrawide, Portrait Expanded, and small rooms! */
     const float quadAspect = (float)std::max(1, log_w) / (float)std::max(1, log_h);
     const float rawSceneAspect = (float)sD.scene_w / (float)std::max(1, sD.scene_h);
 #ifdef __ANDROID__
-    const bool explicitStretch = (Port_Config_AspectMode() == PORT_ASPECT_SUPER_ULTRAWIDE_32_9);
+    const bool explicitStretch = (swap_w >= swap_h) && (Port_Config_AspectMode() == PORT_ASPECT_SUPER_ULTRAWIDE_32_9);
     const float sceneAspect = explicitStretch ? rawSceneAspect : quadAspect;
 #else
     const float sceneAspect = rawSceneAspect;
 #endif
     const float aspectGuard = std::max(1.0f, sceneAspect / std::max(0.1f, quadAspect));
     const float mirageGuard = mirageMode ? (topWidthRatio * aspectGuard * 1.005f) : 1.0f;
-    const float camDist = (80.0f / (std::max(0.5f, cfg->diorama_zoom) * mirageGuard)) / std::tan(fovRad * 0.5f);
+    const float camDist = (effHalfH / (std::max(0.5f, cfg->diorama_zoom) * mirageGuard)) / std::tan(fovRad * 0.5f);
     const float eye[3] = { target3[0], camDist * std::sin(pitchRad), target3[2] + camDist * std::cos(pitchRad) };
     const float upYAxis[3] = { 0.0f, 1.0f, 0.0f };
 
@@ -2554,7 +2556,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         mu.focusAndDof[3] = (float)cfg->preset;
 
         mu.scrollAndTime[0] = scrollX;
-        mu.scrollAndTime[1] = scrollY;
+        mu.scrollAndTime[1] = viewScrollY;
         mu.scrollAndTime[2] = world->time_sec;
         mu.scrollAndTime[3] = (float)world->light_count;
 
@@ -2564,7 +2566,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         mu.roomAndMaxH[3] = 1.0f / (float)sD.shadow_size;
 
         mu.occInfoAndWater[0] = world->occ_offset_x;
-        mu.occInfoAndWater[1] = world->occ_offset_y;
+        mu.occInfoAndWater[1] = world->occ_offset_y - (scrollY - viewScrollY);
         mu.occInfoAndWater[2] = (float)HD2D_OCC_W;
         mu.occInfoAndWater[3] = (float)HD2D_OCC_H;
 
@@ -2956,11 +2958,42 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
      * PASS E: Final Composite -> swap_tex + Pure 2D HudColor + Native HD Particles
      * ========================================================================= */
     {
-        /* Compute destination viewport inside swapchain (stretch-free 16:9 / Ultrawide 20:9-21:9
-         * / GBA 3:2, and explicit Stretch only when PORT_ASPECT_SUPER_ULTRAWIDE_32_9 is selected). */
+        /* Compute destination viewport inside swapchain (Portrait Native Expanded / Portrait
+         * Classic Top / Landscape stretch-free 16:9 / Ultrawide 20:9-21:9 / GBA 3:2 / Stretch). */
         float vpX = 0.0f, vpY = 0.0f, vpW = (float)swap_w, vpH = (float)swap_h;
+        float hx = 0.0f, hy = 0.0f, hw = vpW, hh = vpH;
+        const bool isPortrait = (swap_h > swap_w);
 #ifdef __ANDROID__
-        {
+        if (isPortrait) {
+            const float frameAsp = (float)std::max(1, log_w) / (float)std::max(1, log_h);
+            vpW = (float)swap_w;
+            vpH = vpW / frameAsp;
+            if (vpH > (float)swap_h) {
+                vpH = (float)swap_h;
+                vpW = vpH * frameAsp;
+            }
+            vpX = ((float)swap_w - vpW) * 0.5f;
+            const float topSafe = std::round((float)swap_h * 0.055f);
+            if (cfg->portrait_layout_mode == 1) {
+                /* Portrait Classic: crisp 3:2 pinned below display cutout, controls below */
+                vpY = topSafe;
+                if (vpY + vpH > (float)swap_h) vpY = std::max(0.0f, (float)swap_h - vpH);
+                hx = 0.0f; hy = 0.0f; hw = vpW; hh = vpH;
+            } else if (log_h > 160) {
+                /* Portrait Native Expanded Full-Screen (1:1 square pixels, zero stretch!) */
+                vpY = ((float)swap_h - vpH) * 0.5f;
+                /* Anchor 240x160 HUD safely below display cutout at exact 1:1 pixel width */
+                hw = vpW;
+                hh = vpW * (160.0f / (float)std::max(1, log_w));
+                hx = 0.0f;
+                hy = std::max(0.0f, topSafe - vpY);
+            } else {
+                /* Small interior or menu in Portrait Expanded: clean 1:1 upper-centered */
+                vpY = std::max(topSafe, ((float)swap_h - vpH) * 0.30f);
+                if (vpY + vpH > (float)swap_h) vpY = std::max(0.0f, (float)swap_h - vpH);
+                hx = 0.0f; hy = 0.0f; hw = vpW; hh = vpH;
+            }
+        } else {
             const PortAspectMode am = Port_Config_AspectMode();
             if (am != PORT_ASPECT_SUPER_ULTRAWIDE_32_9) {
                 float stageW = (float)swap_w;
@@ -2988,16 +3021,25 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
                 vpX = ((float)swap_w - vpW) * 0.5f;
                 vpY = ((float)swap_h - vpH) * 0.5f;
             }
+            hw = vpW;
+            hh = hw * (float)log_h / (float)std::max(1, log_w);
+            if (hh > vpH) {
+                hh = vpH;
+                hw = hh * (float)log_w / (float)std::max(1, log_h);
+            }
+            hx = (vpW - hw) * 0.5f;
+            hy = (vpH - hh) * 0.5f;
         }
-#endif
-        /* Compute centered GBA rect inside the active viewport for 100% pure 2D HUD & Original split. */
-        float hw = vpW, hh = hw * (float)log_h / (float)std::max(1, log_w);
+#else
+        hw = vpW;
+        hh = hw * (float)log_h / (float)std::max(1, log_w);
         if (hh > vpH) {
             hh = vpH;
             hw = hh * (float)log_w / (float)std::max(1, log_h);
         }
-        const float hx = (vpW - hw) * 0.5f;
-        const float hy = (vpH - hh) * 0.5f;
+        hx = (vpW - hw) * 0.5f;
+        hy = (vpH - hh) * 0.5f;
+#endif
 
         DioramaCompUbo cu{};
         cu.hudRect[0] = hx / std::max(1.0f, vpW);

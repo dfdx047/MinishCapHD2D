@@ -621,6 +621,33 @@ fun Hd2dGraphicsControlsList(
             selectedValue = settings.widescreenMode,
             onSelected = { onUpdate(settings.copy(widescreenMode = it)) }
         )
+        Text(
+            text = stringResource(R.string.orientation_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = ZeldaColors.TextSecondary
+        )
+        ZeldaChoiceRow(
+            options = listOf(
+                Hd2dSettings.ORIENTATION_AUTO to stringResource(R.string.orientation_auto),
+                Hd2dSettings.ORIENTATION_LANDSCAPE to stringResource(R.string.orientation_landscape),
+                Hd2dSettings.ORIENTATION_PORTRAIT to stringResource(R.string.orientation_portrait)
+            ),
+            selectedValue = settings.gameOrientation,
+            onSelected = { onUpdate(settings.copy(gameOrientation = it)) }
+        )
+        Text(
+            text = stringResource(R.string.portrait_layout_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = ZeldaColors.TextSecondary
+        )
+        ZeldaChoiceRow(
+            options = listOf(
+                Hd2dSettings.PORTRAIT_EXPANDED to stringResource(R.string.portrait_layout_expanded),
+                Hd2dSettings.PORTRAIT_CLASSIC to stringResource(R.string.portrait_layout_classic)
+            ),
+            selectedValue = settings.portraitLayoutMode,
+            onSelected = { onUpdate(settings.copy(portraitLayoutMode = it)) }
+        )
         ZeldaLabeledSlider(
             label = stringResource(R.string.slider_master_volume),
             value = settings.audioMasterVolume,

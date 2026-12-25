@@ -119,6 +119,9 @@ object NativeBridge {
     external fun nativeResetHd2dDefaults()
 
     @JvmStatic
+    external fun nativeSetPortraitLayoutMode(mode: Int)
+
+    @JvmStatic
     external fun nativeSetDisplayRefreshHz(hz: Int)
 
     @JvmStatic
@@ -242,6 +245,7 @@ object NativeBridge {
                 lcdGrid = settings.screenFilterLcdGrid,
                 sharpness = settings.screenFilterSharpness
             )
+            nativeSetPortraitLayoutMode(settings.portraitLayoutMode)
         } catch (t: Throwable) {
             Log.w(TAG, "applySettings ignored before native init", t)
         }

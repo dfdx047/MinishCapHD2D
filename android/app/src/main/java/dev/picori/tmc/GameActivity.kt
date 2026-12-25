@@ -76,6 +76,7 @@ class GameActivity : SDLActivity() {
     private var lastChordSeq: Int = 0
     private var lastToastSeq: Int = 0
     private var activeQuickSlot: Int = 1
+    private var currentOrientationMode: Int = Hd2dSettings.ORIENTATION_AUTO
     private var composeOwner: OverlayLifecycleOwner? = null
     private var overlayContainer: FrameLayout? = null
     private var overlayComposeView: ComposeView? = null
@@ -90,9 +91,21 @@ class GameActivity : SDLActivity() {
 
     override fun getLibraries(): Array<String> = arrayOf("main")
 
+    private fun applyGameOrientation(mode: Int) {
+        currentOrientationMode = mode
+        val desired = when (mode) {
+            Hd2dSettings.ORIENTATION_LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            Hd2dSettings.ORIENTATION_PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+        }
+        if (requestedOrientation != desired) {
+            requestedOrientation = desired
+        }
+    }
+
     override fun setOrientationBis(w: Int, h: Int, resizable: Boolean, hint: String?) {
-        // Always keep gameplay in sensor landscape regardless of system auto-rotate lock.
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        // Respect user's selected in-game orientation (Auto / Landscape / Portrait) without restart.
+        applyGameOrientation(currentOrientationMode)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -117,6 +130,7 @@ class GameActivity : SDLActivity() {
         }
 
         super.onCreate(savedInstanceState)
+        applyGameOrientation(initialSettings.gameOrientation)
         configureImmersiveWindow()
         hideSystemBars()
         applyDisplayRefreshRate(initialSettings.targetFps)
@@ -199,6 +213,7 @@ class GameActivity : SDLActivity() {
                         },
                         onUpdateSettings = { updated ->
                             activeQuickSlot = updated.quickStateSlot.coerceIn(1, 3)
+                            applyGameOrientation(updated.gameOrientation)
                             applyDisplayRefreshRate(updated.targetFps)
                             NativeBridge.applySettings(updated)
                             uiScope.launch {

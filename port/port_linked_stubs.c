@@ -1152,6 +1152,12 @@ int Port_Widescreen_FallbackNative(void) {
 }
 
 int Port_Widescreen_IsActive(void) {
+#ifdef __ANDROID__
+    extern bool Port_Android_IsPortraitViewport(void);
+    if (Port_Android_IsPortraitViewport()) {
+        return 0;
+    }
+#endif
     /* No message/controlMode gate here: snapping the viewport wide->240 for
      * every textbox (and back on close) was the single worst widescreen UX
      * issue. Dialogue now stays wide — the PPU centers the BG0 textbox via

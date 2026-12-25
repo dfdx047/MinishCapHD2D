@@ -41,7 +41,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
                          int swap_w, int swap_h, SDL_GPUTexture* original_tex, SDL_GPUTexture* world_color,
                          SDL_GPUTexture* world_meta, SDL_GPUTexture* mat_tex, SDL_GPUTexture* hud_color,
                          SDL_GPUTexture* occ_tex, SDL_GPUBuffer* particle_vb, int particle_verts, int log_w, int log_h,
-                         const Hd2dWorldSnapshot* world, const Hd2dConfig* cfg);
+                         int view_scroll_y, const Hd2dWorldSnapshot* world, const Hd2dConfig* cfg);
 
 void Hd2d_Diorama_Shutdown(SDL_GPUDevice* dev);
 #endif

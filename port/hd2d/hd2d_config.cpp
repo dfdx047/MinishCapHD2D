@@ -131,6 +131,9 @@ void SanitizeConfig(Hd2dConfig* cfg) {
     cfg->screen_filter_curvature = ClampF(cfg->screen_filter_curvature, 0.00f, 0.35f);
     cfg->screen_filter_lcd_grid = ClampF(cfg->screen_filter_lcd_grid, 0.00f, 1.00f);
     cfg->screen_filter_sharpness = ClampF(cfg->screen_filter_sharpness, 0.00f, 1.00f);
+    if (cfg->portrait_layout_mode < 0 || cfg->portrait_layout_mode > 1) {
+        cfg->portrait_layout_mode = 0;
+    }
 }
 
 } // namespace
@@ -215,6 +218,7 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
     cfg->screen_filter_curvature = 0.10f;
     cfg->screen_filter_lcd_grid = 0.55f;
     cfg->screen_filter_sharpness = 1.00f;
+    cfg->portrait_layout_mode = 0;
 }
 
 extern "C" void Hd2d_Config_Load(void) {
@@ -295,6 +299,7 @@ extern "C" void Hd2d_Config_Load(void) {
                     sCfg.screen_filter_curvature = ReadOr(j, "screen_filter_curvature", sCfg.screen_filter_curvature);
                     sCfg.screen_filter_lcd_grid = ReadOr(j, "screen_filter_lcd_grid", sCfg.screen_filter_lcd_grid);
                     sCfg.screen_filter_sharpness = ReadOr(j, "screen_filter_sharpness", sCfg.screen_filter_sharpness);
+                    sCfg.portrait_layout_mode = ReadOr(j, "portrait_layout_mode", sCfg.portrait_layout_mode);
                 }
             }
         } catch (const std::exception& e) {
@@ -400,6 +405,7 @@ extern "C" void Hd2d_Config_Save(void) {
         { "screen_filter_curvature", sCfg.screen_filter_curvature },
         { "screen_filter_lcd_grid", sCfg.screen_filter_lcd_grid },
         { "screen_filter_sharpness", sCfg.screen_filter_sharpness },
+        { "portrait_layout_mode", sCfg.portrait_layout_mode },
     };
 
     const std::filesystem::path p = ResolveConfigPath();

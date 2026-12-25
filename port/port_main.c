@@ -102,9 +102,9 @@ static bool Port_InitVideo(void) {
     const char* waylandDisplay = getenv("WAYLAND_DISPLAY");
 
 #ifdef __ANDROID__
-    /* Lock SDL Android orientation hint to landscape so SDLActivity.setOrientationBis()
-     * never flips GameActivity back into portrait when system auto-rotate is off. */
-    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    /* Allow all orientations so GameActivity.applyGameOrientation() can live-switch
+     * between Auto (Full Sensor), Landscape, and Portrait without SDL overriding it. */
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight Portrait PortraitUpsideDown");
     /* On Android minSdk 28+ with TMC_GPU_RENDERER, SDL3's native Vulkan 1.1
      * SDL_GPU backend drives our HD-2D Diorama Mirage pipeline; let SDL_Init
      * pick the standard Android video driver (with GLES2/software fallback only

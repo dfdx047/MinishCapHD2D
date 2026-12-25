@@ -1,10 +1,13 @@
 package dev.picori.tmc.ui.ingame
 
+import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -57,6 +61,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import kotlinx.coroutines.delay
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -100,6 +105,7 @@ fun InGameHudAndSideOverlay(
     onExitToLauncher: () -> Unit,
     onTouchMaskChanged: (Int) -> Unit
 ) {
+    val isPortrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
     val showTouch = editLayoutMode || (!overlayOpen && when (settings.touchMode) {
         Hd2dSettings.TOUCH_ALWAYS -> true
         Hd2dSettings.TOUCH_HIDDEN -> false
@@ -133,6 +139,7 @@ fun InGameHudAndSideOverlay(
                 gamepadActive = gamepadActive,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .displayCutoutPadding()
                     .padding(top = 6.dp)
             )
         }
@@ -144,6 +151,7 @@ fun InGameHudAndSideOverlay(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .displayCutoutPadding()
+                    .padding(bottom = if (isPortrait) 150.dp else 0.dp)
                     .systemGestureExclusion()
                     .defaultMinSize(minWidth = 48.dp, minHeight = 56.dp)
                     .clip(handleShape)
@@ -186,12 +194,20 @@ fun InGameHudAndSideOverlay(
             }
         }
 
-        // 5. Live Translucent Right Side Overlay (~38% width, NO full-screen dark scrim!)
+        // 5. Live Translucent Side Overlay (Right Drawer in Landscape / Bottom Sheet in Portrait)
         AnimatedVisibility(
             visible = overlayOpen && !editLayoutMode,
-            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
-            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
-            modifier = Modifier.align(Alignment.CenterEnd)
+            enter = if (isPortrait) {
+                slideInVertically(initialOffsetY = { it }) + fadeIn()
+            } else {
+                slideInHorizontally(initialOffsetX = { it }) + fadeIn()
+            },
+            exit = if (isPortrait) {
+                slideOutVertically(targetOffsetY = { it }) + fadeOut()
+            } else {
+                slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+            },
+            modifier = Modifier.align(if (isPortrait) Alignment.BottomCenter else Alignment.CenterEnd)
         ) {
             val closeBtnFocus = remember { FocusRequester() }
             LaunchedEffect(overlayOpen) {
@@ -200,14 +216,27 @@ fun InGameHudAndSideOverlay(
                     runCatching { closeBtnFocus.requestFocus() }
                 }
             }
-            Surface(
-                modifier = Modifier
+            val panelModifier = if (isPortrait) {
+                Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.54f)
+                    .navigationBarsPadding()
+            } else {
+                Modifier
                     .fillMaxHeight()
                     .fillMaxWidth(0.40f)
                     .widthIn(min = 296.dp, max = 420.dp)
-                    .displayCutoutPadding(),
-                shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp),
-                color = ZeldaColors.SurfaceGlass.safeAlpha(0.80f),
+                    .displayCutoutPadding()
+            }
+            val panelShape = if (isPortrait) {
+                RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+            } else {
+                RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
+            }
+            Surface(
+                modifier = panelModifier,
+                shape = panelShape,
+                color = ZeldaColors.SurfaceGlass.safeAlpha(0.84f),
                 border = BorderStroke(1.2.dp, ZeldaColors.PicoriGold.safeAlpha(0.55f))
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {

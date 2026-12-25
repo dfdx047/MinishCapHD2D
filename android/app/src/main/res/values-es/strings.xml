@@ -242,4 +242,13 @@
     <string name="slider_filter_lcd_grid">Fuerza de Rejilla LCD</string>
     <string name="slider_filter_sharpness">Nitidez (Píxel ↔ Suave)</string>
     <string name="toggle_gba_color_correction">Corrección de Color GBA</string>
+
+    <!-- Modo Vertical y Orientación -->
+    <string name="orientation_label">Orientación en Juego</string>
+    <string name="orientation_auto">Automático (Sensor)</string>
+    <string name="orientation_landscape">Horizontal</string>
+    <string name="orientation_portrait">Vertical</string>
+    <string name="portrait_layout_label">Modo de Pantalla Vertical</string>
+    <string name="portrait_layout_expanded">Pantalla Completa Nativa (Expandido)</string>
+    <string name="portrait_layout_classic">Clásico (Arriba + Controles abajo)</string>
 </resources>

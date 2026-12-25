@@ -98,6 +98,8 @@ private object Hd2dSettingsJsonSerializer : Serializer<Hd2dSettings> {
             microTextureStrength = j.optFloat("microTextureStrength", d.microTextureStrength).coerceIn(0f, 1.5f),
             normalStrength = j.optFloat("normalStrength", d.normalStrength).coerceIn(0f, 1.5f),
             widescreenMode = j.optInt("widescreenMode", d.widescreenMode).coerceIn(0, 3),
+            gameOrientation = j.optInt("gameOrientation", d.gameOrientation).coerceIn(0, 2),
+            portraitLayoutMode = j.optInt("portraitLayoutMode", d.portraitLayoutMode).coerceIn(0, 1),
             targetFps = j.optInt("targetFps", d.targetFps),
             vsyncEnabled = j.optBoolean("vsyncEnabled", d.vsyncEnabled),
             gbaColorCorrection = j.optBoolean("gbaColorCorrection", d.gbaColorCorrection),
@@ -169,6 +171,8 @@ private object Hd2dSettingsJsonSerializer : Serializer<Hd2dSettings> {
         put("microTextureStrength", s.microTextureStrength.toDouble())
         put("normalStrength", s.normalStrength.toDouble())
         put("widescreenMode", s.widescreenMode)
+        put("gameOrientation", s.gameOrientation)
+        put("portraitLayoutMode", s.portraitLayoutMode)
         put("targetFps", s.targetFps)
         put("vsyncEnabled", s.vsyncEnabled)
         put("gbaColorCorrection", s.gbaColorCorrection)
