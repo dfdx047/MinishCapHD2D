@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_diorama_dof.frag — Pass D: 2-Pass Separable Miniature Tilt-Shift Bokeh DoF.
  *
@@ -28,7 +30,9 @@ void main() {
         return;
     }
 
-    vec2 stepUv = params.dirAndRadius.xy * (radius / 6.0);
+    bool fastKernel = (params.dirAndRadius.z <= 7.0);
+    int taps = fastKernel ? 2 : 6;
+    vec2 stepUv = params.dirAndRadius.xy * (radius / float(taps));
 
     /* Broad disc-like separable bokeh weights (creamy miniature toy-lens feel, zero banding). */
     const float kWeights[7] = float[7](0.128, 0.124, 0.112, 0.092, 0.068, 0.044, 0.024);
@@ -37,6 +41,7 @@ void main() {
     float maxCoc = coc;
 
     for (int i = 1; i <= 6; ++i) {
+        if (i > taps) break;
         vec2 off = stepUv * float(i);
         vec4 sPos = texture(uSrcTex, clamp(vTexCoord + off, vec2(0.001), vec2(0.999)));
         vec4 sNeg = texture(uSrcTex, clamp(vTexCoord - off, vec2(0.001), vec2(0.999)));
@@ -51,5 +56,7 @@ void main() {
         maxCoc = max(maxCoc, max(sPos.a, sNeg.a) * 0.90);
     }
 
-    oDof = vec4(acc / max(wSum, 1e-4), mix(coc, maxCoc, 0.30));
+    vec3 res = acc / max(wSum, 1e-4);
+    bvec3 bad = bvec3(isnan(res.x) || isinf(res.x), isnan(res.y) || isinf(res.y), isnan(res.z) || isinf(res.z));
+    oDof = vec4(clamp(mix(res, vec3(0.0), bad), vec3(0.0), vec3(16.0)), clamp(mix(coc, maxCoc, 0.30), 0.0, 1.0));
 }

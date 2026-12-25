@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_light.frag — Pass 3: 2D Dynamic Lighting + Real 2D Raymarched Shadows
  * + Dynamic Cast Sprite Shadows (Sea of Stars) + Contact AO + PBR-Lite Specular
@@ -38,6 +40,16 @@ const uint FLAG_CASTS_SHADOW = 1u;
 const uint FLAG_FLICKER      = 2u;
 const uint FLAG_EMISSIVE     = 4u;
 const uint FLAG_SOFT_PULSE   = 8u;
+
+vec3 safeNormalize3(vec3 v, vec3 fallback) {
+    float l2 = dot(v, v);
+    return (l2 > 1e-8) ? (v * inversesqrt(l2)) : fallback;
+}
+
+vec3 sanitizeHdr(vec3 c) {
+    bvec3 bad = bvec3(isnan(c.x) || isinf(c.x), isnan(c.y) || isinf(c.y), isnan(c.z) || isinf(c.z));
+    return clamp(mix(c, vec3(0.02), bad), vec3(0.02), vec3(8.0));
+}
 
 float sampleOccluder(vec2 screenPx) {
     vec2 cell = (screenPx + scene.occOffsetAndTime.xy) * (1.0 / 8.0);
@@ -165,7 +177,7 @@ void main() {
     vec4 normRough = texture(uNormalRough, vTexCoord);
     vec4 surfAux = texture(uSurfaceAux, vTexCoord);
 
-    vec3 normal = normalize(normRough.rgb * 2.0 - 1.0);
+    vec3 normal = safeNormalize3(normRough.rgb * 2.0 - 1.0, vec3(0.0, 0.0, 1.0));
     float roughness = clamp(normRough.a, 0.08, 1.0);
     float contactAo = mix(1.0, surfAux.r, clamp(scene.featureParams.w, 0.0, 1.5));
     float specMask = surfAux.b * scene.featureParams.z;
@@ -189,7 +201,7 @@ void main() {
     float shadowStr = scene.sunRgbAndShadowStr.w;
 
     /* 1. Biome Ambient + Directional Sun Key + Foliage SSS + Contact AO. */
-    vec3 sunDir = normalize(scene.sunDirAndDynInt.xyz);
+    vec3 sunDir = safeNormalize3(scene.sunDirAndDynInt.xyz, vec3(0.0, 0.0, 1.0));
     float wrapSun = isEntity ? 0.68 : 0.46;
     float sunNdotL = clamp((dot(normal, sunDir) + wrapSun) / (1.0 + wrapSun), 0.0, 1.0);
 
@@ -200,16 +212,17 @@ void main() {
 
     /* Warm sunlit subsurface scattering on Grass/Foliage in Overworld & Forest. */
     if (matId == 2 && (biome == 0 || biome == 1)) {
-        float sss = pow(sunNdotL, 1.5) * 0.14 * scene.ambientAndInt.w;
+        float sss = pow(max(sunNdotL, 1e-5), 1.5) * 0.14 * scene.ambientAndInt.w;
         totalLight += vec3(0.32, 0.42, 0.12) * sss;
     }
 
     /* Sun specular glint (strongest on water/ice/metallic accents). */
     vec3 V = vec3(0.0, 0.0, 1.0);
     if (specMask > 0.04 && (biome == 0 || biome == 1 || biome == 2)) {
-        vec3 Hsun = normalize(sunDir + V);
+        vec3 Hsun = safeNormalize3(sunDir + V, V);
         float shininess = mix(64.0, 10.0, roughness);
-        float sunSpec = pow(max(dot(normal, Hsun), 0.0), shininess) * specMask * 0.28;
+        float ndh = max(dot(normal, Hsun), 1e-5);
+        float sunSpec = pow(ndh, shininess) * specMask * 0.28;
         totalLight += scene.sunRgbAndShadowStr.rgb * sunSpec;
     }
 
@@ -268,16 +281,16 @@ void main() {
         }
 
         float lightZ = max(14.0, rad * 0.26);
-        vec3 L = normalize(vec3(toLight.x, toLight.y, lightZ));
+        vec3 L = safeNormalize3(vec3(toLight.x, toLight.y, lightZ), vec3(0.0, 0.0, 1.0));
         float wrap = isEntity ? 0.72 : 0.46;
         float ndotl = clamp((dot(normal, L) + wrap) / (1.0 + wrap), 0.0, 1.0);
 
         /* Blinn-Phong PBR-Lite specular under torch/lantern/crystal light. */
         float specTerm = 0.0;
         if (specMask > 0.04) {
-            vec3 H = normalize(L + V);
+            vec3 H = safeNormalize3(L + V, V);
             float shininess = mix(72.0, 12.0, roughness);
-            specTerm = pow(max(dot(normal, H), 0.0), shininess) * specMask * 0.55;
+            specTerm = pow(max(dot(normal, H), 1e-5), shininess) * specMask * 0.55;
         }
 
         /* Cold stone/dungeon brick picks up slightly crisper torch sheen. */
@@ -306,5 +319,5 @@ void main() {
         totalLight = max(totalLight, vec3(1.18, 0.88, 0.68));
     }
 
-    oLight = vec4(max(totalLight, vec3(0.02)), minShadowVis);
+    oLight = vec4(sanitizeHdr(totalLight), clamp(minShadowVis, 0.0, 1.0));
 }

@@ -1,6 +1,7 @@
 package dev.picori.tmc
 
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
@@ -36,12 +37,16 @@ import dev.picori.tmc.ui.ingame.InGameHudAndSideOverlay
 import dev.picori.tmc.ui.theme.MinishZeldaTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.libsdl.app.SDLActivity
 
 /**
@@ -55,6 +60,8 @@ class GameActivity : SDLActivity() {
 
     private lateinit var settingsRepo: SettingsRepository
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val settingsWriteMutex = Mutex()
+    private lateinit var initialSettingsSnapshot: Hd2dSettings
 
     private val overlayOpenState = mutableStateOf(false)
     private val editLayoutModeState = mutableStateOf(false)
@@ -67,12 +74,27 @@ class GameActivity : SDLActivity() {
     private var activeQuickSlot: Int = 1
     private var composeOwner: OverlayLifecycleOwner? = null
     private var overlayContainer: FrameLayout? = null
+    private var overlayComposeView: ComposeView? = null
+
+    /* Java-side chord tracker so L3+R3 and Select+L1 can ALSO close the Side Overlay
+     * while the Compose overlay holds input focus on physical gamepads (AYN Odin 3). */
+    private var javaL3Down = false
+    private var javaR3Down = false
+    private var javaSelDown = false
+    private var javaL1Down = false
+    private var javaChordConsumed = false
 
     override fun getLibraries(): Array<String> = arrayOf("main")
+
+    override fun setOrientationBis(w: Int, h: Int, resizable: Boolean, hint: String?) {
+        // Always keep gameplay in sensor landscape regardless of system auto-rotate lock.
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         settingsRepo = SettingsRepository.getInstance(this)
         val initialSettings = runBlocking { settingsRepo.current() }
+        initialSettingsSnapshot = initialSettings
 
         val romPath = intent?.getStringExtra(EXTRA_ROM_PATH).orEmpty().ifBlank {
             val patched = RomManager.patchedRomFile(this)
@@ -84,17 +106,21 @@ class GameActivity : SDLActivity() {
         if (NativeBridge.ensureLoaded()) {
             NativeBridge.nativeConfigureLaunch(filesDir.absolutePath, romPath, isTranslated)
             activeQuickSlot = initialSettings.quickStateSlot.coerceIn(1, 3)
-            NativeBridge.applySettings(initialSettings)
+            NativeBridge.setOverlayOpen(false)
             NativeBridge.setFastForward(1)
             NativeBridge.nativeSetPaused(false)
-            NativeBridge.nativeSetTouchMask(0)
+            NativeBridge.clearTouchState()
         }
 
         super.onCreate(savedInstanceState)
         configureImmersiveWindow()
         hideSystemBars()
         applyDisplayRefreshRate(initialSettings.targetFps)
+        if (NativeBridge.ensureLoaded()) {
+            NativeBridge.applySettings(initialSettings)
+        }
         attachComposeOverlay()
+        updateOverlayFocusMode(false)
         startTelemetryAndChordLoop()
     }
 
@@ -119,7 +145,7 @@ class GameActivity : SDLActivity() {
             setViewTreeLifecycleOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
-                val settings by settingsRepo.settingsFlow.collectAsState(initial = Hd2dSettings())
+                val settings by settingsRepo.settingsFlow.collectAsState(initial = initialSettingsSnapshot)
                 val telemetry by telemetryState
                 val overlayOpen by overlayOpenState
                 val editLayoutMode by editLayoutModeState
@@ -148,14 +174,15 @@ class GameActivity : SDLActivity() {
                             NativeBridge.nativeSetPaused(next)
                         },
                         onEnterEditLayout = {
-                            overlayOpenState.value = false
+                            setOverlayOpenState(false)
                             editLayoutModeState.value = true
-                            NativeBridge.nativeSetTouchMask(0)
+                            NativeBridge.clearTouchState()
                             hideSystemBars()
                         },
                         onFinishEditLayout = {
                             editLayoutModeState.value = false
                             toastState.value = getString(R.string.toast_layout_saved)
+                            updateOverlayFocusMode(false)
                             hideSystemBars()
                         },
                         onSetFastForward = { mul ->
@@ -165,11 +192,21 @@ class GameActivity : SDLActivity() {
                             activeQuickSlot = updated.quickStateSlot.coerceIn(1, 3)
                             applyDisplayRefreshRate(updated.targetFps)
                             NativeBridge.applySettings(updated)
-                            uiScope.launch { settingsRepo.save(updated) }
+                            uiScope.launch {
+                                settingsWriteMutex.withLock {
+                                    withContext(NonCancellable) {
+                                        settingsRepo.save(updated)
+                                    }
+                                }
+                            }
                         },
                         onResetVisualDefaults = {
                             uiScope.launch {
-                                val reset = settingsRepo.update { it.resetVisualToLaunchCalibration() }
+                                val reset = settingsWriteMutex.withLock {
+                                    withContext(NonCancellable) {
+                                        settingsRepo.update { it.resetVisualToLaunchCalibration() }
+                                    }
+                                }
                                 NativeBridge.nativeResetHd2dDefaults()
                                 NativeBridge.applySettings(reset)
                                 toastState.value = getString(R.string.toast_defaults_restored)
@@ -190,6 +227,7 @@ class GameActivity : SDLActivity() {
             }
         }
 
+        overlayComposeView = composeView
         val container = FrameLayout(this).apply {
             setViewTreeLifecycleOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
@@ -220,7 +258,17 @@ class GameActivity : SDLActivity() {
                     when (snap.toastCode) {
                         1 -> toastState.value = getString(R.string.toast_state_saved, activeQuickSlot)
                         2 -> toastState.value = getString(R.string.toast_state_loaded, activeQuickSlot)
-                        3 -> toastState.value = getString(R.string.toast_hd2d_toggled)
+                        3 -> {
+                            toastState.value = getString(R.string.toast_hd2d_toggled)
+                            val newMode = snap.renderMode.coerceIn(0, 3)
+                            uiScope.launch {
+                                settingsWriteMutex.withLock {
+                                    withContext(NonCancellable) {
+                                        settingsRepo.update { it.copy(renderMode = newMode) }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 val seq = try {
@@ -237,34 +285,67 @@ class GameActivity : SDLActivity() {
         }
     }
 
+    private fun updateOverlayFocusMode(open: Boolean) {
+        val container = overlayContainer
+        val compose = overlayComposeView
+        val surface = findSurfaceView(mLayout)
+        if (open) {
+            surface?.clearFocus()
+            surface?.isFocusable = false
+            surface?.isFocusableInTouchMode = false
+            container?.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            container?.isFocusable = false
+            compose?.isFocusable = true
+            compose?.isFocusableInTouchMode = true
+            compose?.post { compose.requestFocus() }
+        } else {
+            container?.clearFocus()
+            container?.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            surface?.post {
+                surface.isFocusable = true
+                surface.isFocusableInTouchMode = true
+                surface.requestFocus()
+            }
+        }
+    }
+
+    private fun setOverlayOpenState(open: Boolean) {
+        overlayOpenState.value = open
+        NativeBridge.setOverlayOpen(open)
+        NativeBridge.clearTouchState()
+        updateOverlayFocusMode(open)
+        hideSystemBars()
+    }
+
     private fun toggleOverlay() {
         if (editLayoutModeState.value) {
             editLayoutModeState.value = false
             toastState.value = getString(R.string.toast_layout_saved)
+            updateOverlayFocusMode(false)
             hideSystemBars()
             return
         }
-        overlayOpenState.value = !overlayOpenState.value
-        if (overlayOpenState.value) {
-            NativeBridge.nativeSetTouchMask(0)
-        }
-        hideSystemBars()
+        setOverlayOpenState(!overlayOpenState.value)
     }
 
     private fun exitToLauncher() {
         overlayOpenState.value = false
         editLayoutModeState.value = false
         pausedState.value = false
+        NativeBridge.setOverlayOpen(false)
         NativeBridge.setFastForward(1)
-        NativeBridge.nativeSetTouchMask(0)
+        NativeBridge.clearTouchState()
         NativeBridge.nativeSetPaused(false)
         NativeBridge.nativeFlushSram()
-        NativeBridge.nativeRequestExitToLauncher()
         val intent = Intent(this, LauncherActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
         startActivity(intent)
-        finish()
+        uiScope.launch {
+            delay(100L)
+            NativeBridge.nativeRequestExitToLauncher()
+            finish()
+        }
     }
 
     @Deprecated("Intercepts Android Back so it toggles the live Side Overlay instead of killing gameplay.")
@@ -273,11 +354,61 @@ class GameActivity : SDLActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
-            if (event.action == KeyEvent.ACTION_UP && event.repeatCount == 0) {
+        val code = event.keyCode
+        val isDown = (event.action == KeyEvent.ACTION_DOWN)
+        val isUp = (event.action == KeyEvent.ACTION_UP)
+
+        if (code == KeyEvent.KEYCODE_BACK) {
+            if (isUp && event.repeatCount == 0) {
                 toggleOverlay()
             }
             return true
+        }
+
+        // Track physical gamepad chords on Java side so L3+R3 and Select+L1 can cleanly
+        // close the Side Overlay while Compose owns focus (AYN Odin 3).
+        when (code) {
+            KeyEvent.KEYCODE_BUTTON_THUMBL -> javaL3Down = isDown
+            KeyEvent.KEYCODE_BUTTON_THUMBR -> javaR3Down = isDown
+            KeyEvent.KEYCODE_BUTTON_SELECT -> javaSelDown = isDown
+            KeyEvent.KEYCODE_BUTTON_L1 -> javaL1Down = isDown
+        }
+        val chordActive = (javaL3Down && javaR3Down) || (javaSelDown && javaL1Down)
+        if (!chordActive) {
+            javaChordConsumed = false
+        }
+
+        if (overlayOpenState.value) {
+            if (chordActive && !javaChordConsumed) {
+                javaChordConsumed = true
+                setOverlayOpenState(false)
+                return true
+            }
+            if (code == KeyEvent.KEYCODE_BUTTON_B) {
+                if (isUp && event.repeatCount == 0) {
+                    setOverlayOpenState(false)
+                }
+                return true
+            }
+            // Route D-Pad / A / Enter to Compose overlay; never leak to SDL surface while open!
+            val dispatched = if (code == KeyEvent.KEYCODE_BUTTON_A) {
+                KeyEvent(
+                    event.downTime, event.eventTime, event.action,
+                    KeyEvent.KEYCODE_DPAD_CENTER, event.repeatCount, event.metaState,
+                    event.deviceId, event.scanCode, event.flags, event.source
+                )
+            } else {
+                event
+            }
+            val handled = overlayContainer?.dispatchKeyEvent(dispatched) == true
+            if (handled) return true
+            return super.dispatchKeyEvent(dispatched)
+        } else {
+            // Ensure SDL surface keeps focus while playing so physical gamepads never stall.
+            val surface = findSurfaceView(mLayout)
+            if (surface != null && !surface.hasFocus()) {
+                surface.requestFocus()
+            }
         }
         return super.dispatchKeyEvent(event)
     }
@@ -302,7 +433,7 @@ class GameActivity : SDLActivity() {
 
     override fun onPause() {
         NativeBridge.setFastForward(1)
-        NativeBridge.nativeSetTouchMask(0)
+        NativeBridge.clearTouchState()
         NativeBridge.nativeFlushSram()
         composeOwner?.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         super.onPause()
@@ -316,6 +447,7 @@ class GameActivity : SDLActivity() {
         composeOwner?.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         composeOwner = null
         overlayContainer = null
+        overlayComposeView = null
         super.onDestroy()
     }
 

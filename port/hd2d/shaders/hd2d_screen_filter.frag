@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_screen_filter.frag — Final Parameterized Screen Filter & Shader Pass
  * (Vulkan 1.1 Mobile-Safe, PC + Android arm64-v8a).

@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_particle.vert — Native-resolution HD 2D particle billboard vertex shader.
  * Renders above the 240x160 grid at full swapchain resolution (1080p/4K/mobile).

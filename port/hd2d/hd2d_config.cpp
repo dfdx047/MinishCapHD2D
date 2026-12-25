@@ -393,6 +393,13 @@ extern "C" void Hd2d_Config_Save(void) {
         { "vignette_intensity", sCfg.vignette_intensity },
         { "tilt_shift_enabled", sCfg.tilt_shift_enabled },
         { "tilt_shift_strength", sCfg.tilt_shift_strength },
+        { "screen_filter_enabled", sCfg.screen_filter_enabled },
+        { "screen_filter_preset", sCfg.screen_filter_preset },
+        { "screen_filter_intensity", sCfg.screen_filter_intensity },
+        { "screen_filter_scanlines", sCfg.screen_filter_scanlines },
+        { "screen_filter_curvature", sCfg.screen_filter_curvature },
+        { "screen_filter_lcd_grid", sCfg.screen_filter_lcd_grid },
+        { "screen_filter_sharpness", sCfg.screen_filter_sharpness },
     };
 
     const std::filesystem::path p = ResolveConfigPath();

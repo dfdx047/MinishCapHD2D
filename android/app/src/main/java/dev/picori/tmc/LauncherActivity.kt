@@ -1,8 +1,11 @@
 package dev.picori.tmc
 
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.view.KeyEvent
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,6 +15,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -26,7 +30,12 @@ import dev.picori.tmc.rom.RomManager
 import dev.picori.tmc.rom.RomStatus
 import dev.picori.tmc.ui.launcher.LauncherScreen
 import dev.picori.tmc.ui.theme.MinishZeldaTheme
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Hyrule Emerald & Picori Gold Jetpack Compose Launcher.
@@ -36,6 +45,8 @@ import kotlinx.coroutines.launch
 class LauncherActivity : AppCompatActivity() {
 
     private lateinit var settingsRepo: SettingsRepository
+    private val settingsWriteMutex = Mutex()
+    private val selectedTabState = mutableIntStateOf(0)
     private val romStatusState = mutableStateOf(RomStatus())
     private val busyMessageState = mutableStateOf<String?>(null)
     private val pendingSnackbar = mutableStateOf<String?>(null)
@@ -77,13 +88,21 @@ class LauncherActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+        )
         settingsRepo = SettingsRepository.getInstance(this)
+        val initialSettings = runBlocking { settingsRepo.current() }
+        if (savedInstanceState != null) {
+            selectedTabState.intValue = savedInstanceState.getInt(KEY_SELECTED_TAB, 0).coerceIn(0, 4)
+        }
 
         setContent {
-            val settings by settingsRepo.settingsFlow.collectAsState(initial = Hd2dSettings())
+            val settings by settingsRepo.settingsFlow.collectAsState(initial = initialSettings)
             val romStatus by romStatusState
             val busyMessage by busyMessageState
+            val selectedTab by selectedTabState
             val snackbarHostState = remember { SnackbarHostState() }
             val toastMsg by pendingSnackbar
 
@@ -99,6 +118,8 @@ class LauncherActivity : AppCompatActivity() {
                 LauncherScreen(
                     settings = settings,
                     romStatus = romStatus,
+                    selectedTab = selectedTab,
+                    onSelectTab = { selectedTabState.intValue = it.coerceIn(0, 4) },
                     busyMessage = busyMessage,
                     snackbarHostState = snackbarHostState,
                     onPlayClick = { launchGame(settings, romStatus) },
@@ -122,28 +143,63 @@ class LauncherActivity : AppCompatActivity() {
                         importSramLauncher.launch(arrayOf("*/*"))
                     },
                     onUpdateSettings = { updated ->
-                        lifecycleScope.launch { settingsRepo.save(updated) }
+                        lifecycleScope.launch {
+                            settingsWriteMutex.withLock {
+                                withContext(NonCancellable) {
+                                    settingsRepo.save(updated)
+                                }
+                            }
+                        }
                     },
                     onResetVisualDefaults = {
                         lifecycleScope.launch {
-                            settingsRepo.update { it.resetVisualToLaunchCalibration() }
+                            settingsWriteMutex.withLock {
+                                withContext(NonCancellable) {
+                                    settingsRepo.update { it.resetVisualToLaunchCalibration() }
+                                }
+                            }
                             pendingSnackbar.value = getString(R.string.toast_defaults_restored)
                         }
                     },
                     onLanguageSelected = { tag ->
                         lifecycleScope.launch {
-                            settingsRepo.update { it.copy(languageTag = tag) }
+                            settingsWriteMutex.withLock {
+                                withContext(NonCancellable) {
+                                    settingsRepo.update { it.copy(languageTag = tag) }
+                                }
+                            }
+                            val locales = if (tag.isBlank()) {
+                                LocaleListCompat.getEmptyLocaleList()
+                            } else {
+                                LocaleListCompat.forLanguageTags(tag)
+                            }
+                            AppCompatDelegate.setApplicationLocales(locales)
                         }
-                        val locales = if (tag.isBlank()) {
-                            LocaleListCompat.getEmptyLocaleList()
-                        } else {
-                            LocaleListCompat.forLanguageTags(tag)
-                        }
-                        AppCompatDelegate.setApplicationLocales(locales)
                     }
                 )
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(KEY_SELECTED_TAB, selectedTabState.intValue)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_BUTTON_L1 -> {
+                    selectedTabState.intValue = (selectedTabState.intValue + 4) % 5
+                    return true
+                }
+                KeyEvent.KEYCODE_BUTTON_R1 -> {
+                    selectedTabState.intValue = (selectedTabState.intValue + 1) % 5
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onResume() {
@@ -216,5 +272,9 @@ class LauncherActivity : AppCompatActivity() {
             putExtra(GameActivity.EXTRA_IS_TRANSLATED, usePatched)
         }
         startActivity(intent)
+    }
+
+    companion object {
+        private const val KEY_SELECTED_TAB = "selected_tab"
     }
 }

@@ -33,6 +33,9 @@ void Port_Android_NotifyOverlayToggleChord(void);
 /* True while the user paused the game from the Compose Side Overlay. */
 bool Port_Android_IsPaused(void);
 
+/* True while the Compose In-Game Side Overlay is open (masks GBA game input). */
+bool Port_Android_IsOverlayOpen(void);
+
 /* True when the user tapped "Return to Launcher" inside the Compose Overlay. */
 bool Port_Android_ConsumeExitRequested(void);
 

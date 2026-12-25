@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_bloom_up.frag — Pass 4c: Dual-Kawase 8-tap Tent Upsample + Combine.
  */
@@ -27,5 +29,7 @@ void main() {
 
     vec3 up = sum * (1.0 / 12.0);
     vec3 hi = texture(uHigher, vTexCoord).rgb;
-    oColor = vec4(up + hi * params.halfPixelAndWeight.w, 1.0);
+    vec3 res = up + hi * params.halfPixelAndWeight.w;
+    bvec3 bad = bvec3(isnan(res.x) || isinf(res.x), isnan(res.y) || isinf(res.y), isnan(res.z) || isinf(res.z));
+    oColor = vec4(clamp(mix(res, vec3(0.0), bad), vec3(0.0), vec3(16.0)), 1.0);
 }

@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_diorama_composite.frag — Pass E: Final 2.5D Diorama Presentation
  * Composite -> swapchain (swap_w x swap_h).
@@ -103,11 +105,12 @@ vec3 applyDioramaGrade(vec3 c, float strength, int biome) {
     return clamp(g, 0.0, 1.0);
 }
 
-void main() {
-    vec4 sceneRgba = texture(uDioramaScene, vTexCoord);
-    vec4 dofRgba   = texture(uDofTex, vTexCoord);
-    vec3 bloomRgb  = texture(uBloomTex, vTexCoord).rgb;
+vec3 sanitizeRgb(vec3 c) {
+    bvec3 bad = bvec3(isnan(c.x) || isinf(c.x), isnan(c.y) || isinf(c.y), isnan(c.z) || isinf(c.z));
+    return clamp(mix(c, vec3(0.0), bad), vec3(0.0), vec3(16.0));
+}
 
+void main() {
     float dofStr   = params.postParams.x;
     float bloomInt = params.postParams.y;
     float gradeStr = params.postParams.z;
@@ -115,27 +118,7 @@ void main() {
     float effW     = clamp(params.splitAndState.z, 0.0, 1.0);
     int biome      = int(params.splitAndState.w + 0.5);
 
-    /* 1. Blend sharp 2.5D Diorama with 2-pass Tilt-Shift Bokeh DoF (STRICT 0.0 bypass in focal band!) */
-    float coc = sceneRgba.a;
-    vec3 dioramaRgb = sceneRgba.rgb;
-    if (coc > 0.002 && dofStr > 0.001) {
-        float dofMix = clamp(smoothstep(0.002, 0.78, coc) * dofStr, 0.0, 1.0);
-        dioramaRgb = mix(dioramaRgb, dofRgba.rgb, dofMix);
-    }
-
-    /* 2. Add Selective Sun Bloom + Emissive Glow */
-    dioramaRgb += bloomRgb * bloomInt;
-    dioramaRgb = softHighlightRolloff(dioramaRgb);
-    dioramaRgb = applyDioramaGrade(dioramaRgb, gradeStr, biome);
-
-    /* 3. Subtle vignette (minimal in sunny overworld, atmospheric in dungeons) */
-    if (vigStr > 0.001) {
-        vec2 centered = vTexCoord - 0.5;
-        float vig = 1.0 - smoothstep(0.20, 0.72, dot(centered, centered)) * vigStr;
-        dioramaRgb *= vig;
-    }
-
-    /* 4. Map swapchain UV into the centered GBA rect for Original & Pure 2D HUD */
+    /* Map swapchain UV into the centered GBA rect for Original & Pure 2D HUD */
     vec2 rectOrig = params.hudRect.xy;
     vec2 rectSize = max(params.hudRect.zw, vec2(1e-4));
     vec2 gbaUv = (vTexCoord - rectOrig) / rectSize;
@@ -162,8 +145,35 @@ void main() {
         }
     }
 
-    /* 5. Smooth fade attenuation to Original 2D during fades/transitions */
-    vec3 outRgb = mix(origRgb, dioramaRgb, effW);
+    /* Clean interior / full fade bypass: avoid blending skipped HDR passes (Mali NaN guard). */
+    vec3 outRgb = origRgb;
+    if (effW > 0.001) {
+        vec4 sceneRgba = texture(uDioramaScene, vTexCoord);
+        vec4 dofRgba   = texture(uDofTex, vTexCoord);
+        vec3 bloomRgb  = sanitizeRgb(texture(uBloomTex, vTexCoord).rgb);
+
+        /* 1. Blend sharp 2.5D Diorama with 2-pass Tilt-Shift Bokeh DoF (STRICT 0.0 bypass in focal band!) */
+        float coc = (isnan(sceneRgba.a) || isinf(sceneRgba.a)) ? 0.0 : clamp(sceneRgba.a, 0.0, 1.0);
+        vec3 dioramaRgb = sanitizeRgb(sceneRgba.rgb);
+        if (coc > 0.002 && dofStr > 0.001) {
+            float dofMix = clamp(smoothstep(0.002, 0.78, coc) * dofStr, 0.0, 1.0);
+            dioramaRgb = mix(dioramaRgb, sanitizeRgb(dofRgba.rgb), dofMix);
+        }
+
+        /* 2. Add Selective Sun Bloom + Emissive Glow */
+        dioramaRgb += bloomRgb * bloomInt;
+        dioramaRgb = softHighlightRolloff(dioramaRgb);
+        dioramaRgb = applyDioramaGrade(dioramaRgb, gradeStr, biome);
+
+        /* 3. Subtle vignette (minimal in sunny overworld, atmospheric in dungeons) */
+        if (vigStr > 0.001) {
+            vec2 centered = vTexCoord - 0.5;
+            float vig = 1.0 - smoothstep(0.20, 0.72, dot(centered, centered)) * vigStr;
+            dioramaRgb *= vig;
+        }
+
+        outRgb = mix(origRgb, dioramaRgb, effW);
+    }
 
     /* 6. Split-Screen 50/50 comparison: Left = Original 2D, Right = 2.5D Diorama */
     if (params.splitAndState.x > 0.5) {
@@ -181,5 +191,5 @@ void main() {
         outRgb = mix(outRgb, hudRgba.rgb, hudRgba.a);
     }
 
-    oColor = vec4(outRgb, 1.0);
+    oColor = vec4(clamp(outRgb, 0.0, 1.0), 1.0);
 }

@@ -175,4 +175,6 @@ signing.properties
 
 # Third-party reference captures & local staging
 DOCS/refs/
+dumps/
+external/refs/
 

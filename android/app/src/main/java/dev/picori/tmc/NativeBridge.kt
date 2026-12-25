@@ -139,6 +139,9 @@ object NativeBridge {
     external fun nativeSetTouchMask(mask: Int)
 
     @JvmStatic
+    external fun nativeClearTouchState()
+
+    @JvmStatic
     external fun nativeSetTouchButtonState(bitIndex: Int, pressed: Boolean)
 
     @JvmStatic
@@ -152,6 +155,9 @@ object NativeBridge {
 
     @JvmStatic
     external fun nativeSetPaused(paused: Boolean)
+
+    @JvmStatic
+    external fun nativeSetOverlayOpen(open: Boolean)
 
     @JvmStatic
     external fun nativeRequestExitToLauncher()
@@ -245,6 +251,23 @@ object NativeBridge {
         if (!libraryLoaded) return
         try {
             nativeSetFastForward(multiplier)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun clearTouchState() {
+        if (!libraryLoaded) return
+        try {
+            nativeClearTouchState()
+        } catch (_: Throwable) {
+            try { nativeSetTouchMask(0) } catch (_: Throwable) {}
+        }
+    }
+
+    fun setOverlayOpen(open: Boolean) {
+        if (!libraryLoaded) return
+        try {
+            nativeSetOverlayOpen(open)
         } catch (_: Throwable) {
         }
     }

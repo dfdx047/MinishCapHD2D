@@ -45,10 +45,13 @@
             </intent-filter>
         </activity>
 
-        <!-- Native SDL3 + Vulkan 1.1 Game Activity with live Compose Side Overlay & Touch Controls -->
+        <!-- Native SDL3 + Vulkan 1.1 Game Activity with live Compose Side Overlay & Touch Controls.
+             Runs in isolated :game process so SDL_main/exit(0) on exit-to-launcher never kills
+             LauncherActivity in the main process, and every game launch starts with fresh GBA/SDL state. -->
         <activity
             android:name="dev.picori.tmc.GameActivity"
             android:label="@string/app_name"
+            android:process=":game"
             android:theme="@style/Theme.MinishCapHD2D.Game"
             android:alwaysRetainTaskState="true"
             android:launchMode="singleTask"

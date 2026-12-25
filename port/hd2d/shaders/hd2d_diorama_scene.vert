@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_diorama_scene.vert — Pass B: 2.5D Diorama main 3D perspective shader.
  * Outputs world position, true 3D face normal, GBA pixel UV, packed surface

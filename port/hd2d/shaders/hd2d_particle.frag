@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_particle.frag — Native-resolution HD 2D particle fragment shader.
  *
@@ -68,8 +70,9 @@ void main() {
         float vein = smoothstep(0.14, 0.0, abs(ly));
         col *= (0.85 + 0.25 * vein);
     } else if (shape == 2) {
-        /* Expanding water splash ring / droplet */
-        float ring = exp(-pow((r - 0.68) * 6.5, 2.0));
+        /* Expanding water splash ring / droplet (Mali-safe: avoid pow(negative, 2.0) NaN!) */
+        float rd = (r - 0.68) * 6.5;
+        float ring = exp(-(rd * rd));
         alpha = ring * smoothstep(1.0, 0.85, r);
     } else {
         /* Crisp 4-point pixel-art star sparkle (✦ — ALTTP t02/t08 forest spores,

@@ -77,7 +77,9 @@ struct LiveMailbox {
 LiveMailbox sMail;
 
 std::atomic<uint32_t> sTouchMask{ 0u };
+std::atomic<uint32_t> sTouchLatchMask{ 0u };
 std::atomic<bool> sPaused{ false };
+std::atomic<bool> sOverlayOpen{ false };
 std::atomic<bool> sExitRequested{ false };
 std::atomic<bool> sGamepadActive{ false };
 std::atomic<bool> sInMenu{ true };
@@ -309,7 +311,9 @@ extern "C" void Port_Android_ApplyPendingCommands(void) {
 }
 
 extern "C" uint16_t Port_Android_GetTouchMask(void) {
-    return (uint16_t)(sTouchMask.load(std::memory_order_relaxed) & 0x03FFu);
+    const uint32_t held = sTouchMask.load(std::memory_order_relaxed);
+    const uint32_t latched = sTouchLatchMask.exchange(0u, std::memory_order_acq_rel);
+    return (uint16_t)((held | latched) & 0x03FFu);
 }
 
 extern "C" void Port_Android_NotifyGamepadActivity(bool connected) {
@@ -322,6 +326,10 @@ extern "C" void Port_Android_NotifyOverlayToggleChord(void) {
 
 extern "C" bool Port_Android_IsPaused(void) {
     return sPaused.load(std::memory_order_relaxed);
+}
+
+extern "C" bool Port_Android_IsOverlayOpen(void) {
+    return sOverlayOpen.load(std::memory_order_relaxed);
 }
 
 extern "C" bool Port_Android_ConsumeExitRequested(void) {
@@ -396,6 +404,21 @@ extern "C" void Port_Android_HandleGamepadEvent(const union SDL_Event* ev) {
         slot = sHotkeys.activeSlot;
     }
 
+    const bool ovlOpen = sOverlayOpen.load(std::memory_order_relaxed);
+
+    /* Always support configured overlay chord (default L3+R3) AND secondary Select+L1
+     * whenever Select+L1 is not explicitly bound to another action. */
+    const bool secondarySelL1Allowed = (ovlBtn != 8 && saveBtn != 8 && loadBtn != 8 && ffBtn != 8 && hd2dBtn != 8);
+    const bool ovlChordNow = EvalHotkeyActive(ovlBtn, sPadHeld) || (secondarySelL1Allowed && EvalHotkeyActive(8, sPadHeld));
+    const bool ovlChordWas = EvalHotkeyActive(ovlBtn, prev) || (secondarySelL1Allowed && EvalHotkeyActive(8, prev));
+    if (ovlChordNow && !ovlChordWas) {
+        Port_Android_NotifyOverlayToggleChord();
+    }
+
+    if (ovlOpen) {
+        return; /* Do not fire gameplay hotkeys while navigating the Side Overlay */
+    }
+
     const bool ffNow = EvalHotkeyActive(ffBtn, sPadHeld);
     const bool ffWas = EvalHotkeyActive(ffBtn, prev);
     if (ffHold) {
@@ -416,9 +439,6 @@ extern "C" void Port_Android_HandleGamepadEvent(const union SDL_Event* ev) {
         sMail.pendingLoadSlot = slot;
         sHotkeyToastCode.store(2, std::memory_order_relaxed);
         sHotkeyToastSeq.fetch_add(1, std::memory_order_relaxed);
-    }
-    if (EvalHotkeyActive(ovlBtn, sPadHeld) && !EvalHotkeyActive(ovlBtn, prev)) {
-        Port_Android_NotifyOverlayToggleChord();
     }
     if (EvalHotkeyActive(hd2dBtn, sPadHeld) && !EvalHotkeyActive(hd2dBtn, prev)) {
         extern void Port_HD2D_Toggle(void);
@@ -534,7 +554,11 @@ JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeResetHd2dDefaults(
 
 JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeSetDisplayRefreshHz(JNIEnv*, jclass, jint hz) {
     if (hz >= 30 && hz <= 360) {
-        sDisplayRefreshHz.store((int)hz, std::memory_order_relaxed);
+        const int prev = sDisplayRefreshHz.exchange((int)hz, std::memory_order_relaxed);
+        if (prev != (int)hz) {
+            std::lock_guard<std::mutex> lk(sMail.mu);
+            sMail.displayFilterDirty = true;
+        }
     }
 }
 
@@ -558,7 +582,17 @@ JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeApplyDisplayAndFil
 }
 
 JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeSetTouchMask(JNIEnv*, jclass, jint mask) {
-    sTouchMask.store((uint32_t)(mask & 0x03FF), std::memory_order_relaxed);
+    const uint32_t next = (uint32_t)(mask & 0x03FF);
+    const uint32_t prev = sTouchMask.exchange(next, std::memory_order_relaxed);
+    const uint32_t rising = next & ~prev;
+    if (rising != 0u) {
+        sTouchLatchMask.fetch_or(rising, std::memory_order_release);
+    }
+}
+
+JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeClearTouchState(JNIEnv*, jclass) {
+    sTouchMask.store(0u, std::memory_order_relaxed);
+    sTouchLatchMask.store(0u, std::memory_order_release);
 }
 
 JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeSetTouchButtonState(JNIEnv*, jclass, jint bitIndex,
@@ -567,6 +601,7 @@ JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeSetTouchButtonStat
     const uint32_t bit = 1u << (unsigned)bitIndex;
     if (pressed == JNI_TRUE) {
         sTouchMask.fetch_or(bit, std::memory_order_relaxed);
+        sTouchLatchMask.fetch_or(bit, std::memory_order_release);
     } else {
         sTouchMask.fetch_and(~bit, std::memory_order_relaxed);
     }
@@ -589,10 +624,27 @@ JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeFlushSram(JNIEnv*,
 
 JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeSetPaused(JNIEnv*, jclass, jboolean paused) {
     sPaused.store(paused == JNI_TRUE, std::memory_order_relaxed);
+    if (paused == JNI_TRUE) {
+        sTouchMask.store(0u, std::memory_order_relaxed);
+        sTouchLatchMask.store(0u, std::memory_order_release);
+    }
+}
+
+JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeSetOverlayOpen(JNIEnv*, jclass, jboolean open) {
+    const bool isOpen = (open == JNI_TRUE);
+    sOverlayOpen.store(isOpen, std::memory_order_release);
+    sTouchMask.store(0u, std::memory_order_relaxed);
+    sTouchLatchMask.store(0u, std::memory_order_release);
+    if (!isOpen) {
+        sPadHeld = PadHeldState{};
+    }
 }
 
 JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeRequestExitToLauncher(JNIEnv*, jclass) {
     sPaused.store(false, std::memory_order_relaxed);
+    sOverlayOpen.store(false, std::memory_order_relaxed);
+    sTouchMask.store(0u, std::memory_order_relaxed);
+    sTouchLatchMask.store(0u, std::memory_order_release);
     sExitRequested.store(true, std::memory_order_release);
 }
 

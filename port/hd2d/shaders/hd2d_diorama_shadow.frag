@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_diorama_shadow.frag — Pass A: Depth-only alpha-cutout fragment shader
  * for the 3D Directional Shadow Map.

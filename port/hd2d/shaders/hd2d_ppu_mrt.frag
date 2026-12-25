@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_ppu_mrt.frag — Pass 1: Zero-readback MRT GPU PPU rasterizer (384x160).
  *
@@ -47,15 +49,19 @@ bool mask_test(uvec4 m, int idx) {
 }
 
 float srgb_oetf_ch(float lin) {
-    if (lin <= 0.0031308) {
-        return 12.92 * lin;
+    float c = clamp(lin, 0.0, 1.0);
+    if (c <= 0.0031308) {
+        return 12.92 * c;
     }
-    return 1.055 * pow(lin, 1.0 / 2.4) - 0.055;
+    return 1.055 * pow(max(c, 1e-6), 1.0 / 2.4) - 0.055;
 }
 
 vec3 apply_gba_color_correction(vec3 c) {
-    /* Mirrors port_ppu.cpp::Port_PPU_BuildColorLut (PORT_GBA_LCD_GAMMA = 4.0). */
-    vec3 p = pow(clamp(c, 0.0, 1.0), vec3(4.0));
+    /* Mirrors port_ppu.cpp::Port_PPU_BuildColorLut (PORT_GBA_LCD_GAMMA = 4.0).
+     * Uses exact multiplications instead of pow(0.0, 4.0) to prevent Mali Valhall NaNs. */
+    vec3 v = clamp(c, 0.0, 1.0);
+    vec3 v2 = v * v;
+    vec3 p = v2 * v2;
     return clamp(vec3(srgb_oetf_ch(p.r), srgb_oetf_ch(p.g), srgb_oetf_ch(p.b)), 0.0, 1.0);
 }
 
@@ -254,8 +260,8 @@ void obj_resolve_split(int x, int line, uint line_dispcnt, bool isolate_hud,
 }
 
 void main() {
-    int x = int(gl_FragCoord.x);
-    int line = int(gl_FragCoord.y);
+    int x = clamp(int(gl_FragCoord.x), 0, max(params.geom.x - 1, 0));
+    int line = clamp(int(gl_FragCoord.y), 0, max(params.geom.y - 1, 0));
     bool color_correct = (mrt.mrtFlags.z != 0u);
 
     if ((params.misc.x & DISP_FORCED_BLANK) != 0u) {

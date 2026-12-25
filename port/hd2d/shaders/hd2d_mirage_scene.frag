@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_mirage_scene.frag — Pass B (Diorama Mirage / Pokemon Style, RGBA16F).
  *
@@ -74,6 +76,22 @@ const vec2 kPoisson9[9] = vec2[9](
     vec2( 1.000000,  0.000000), vec2(-1.000000,  0.000000),
     vec2( 0.000000,  1.000000), vec2( 0.000000, -1.000000)
 );
+
+vec2 safeNormalize2(vec2 v, vec2 fallback) {
+    float l2 = dot(v, v);
+    return (l2 > 1e-8) ? (v * inversesqrt(l2)) : fallback;
+}
+
+vec3 safeNormalize3(vec3 v, vec3 fallback) {
+    float l2 = dot(v, v);
+    return (l2 > 1e-8) ? (v * inversesqrt(l2)) : fallback;
+}
+
+vec3 sanitizeHdr(vec3 c) {
+    bvec3 bad = bvec3(isnan(c.x) || isinf(c.x), isnan(c.y) || isinf(c.y), isnan(c.z) || isinf(c.z));
+    vec3 clean = mix(c, vec3(0.0), bad);
+    return clamp(clean, vec3(0.0), vec3(8.0));
+}
 
 float hash21(vec2 p) {
     vec2 q = fract(p * vec2(0.1031, 0.1030));
@@ -223,7 +241,8 @@ void main() {
             }
             vec2 p1 = vec2(qW.x * 0.10, qW.y * 0.14) + vec2(t * 0.32, t * 0.18);
             vec2 p2 = vec2(qW.x * 0.13, qW.y * 0.18) + vec2(-t * 0.24, t * 0.28);
-            float ridge = pow(clamp(1.0 - abs(vNoise(p1) - vNoise(p2)) * 2.1, 0.0, 1.0), 3.0);
+            float rBase = clamp(1.0 - abs(vNoise(p1) - vNoise(p2)) * 2.1, 0.0, 1.0);
+            float ridge = rBase * rBase * rBase;
             albedo += vec3(0.26, 0.80, 1.00) * (ridge * 0.15 * wInt);
 
             vec2 gc = vec2(qW.x * 0.15, qW.y * 0.52) + vec2(t * 0.34, sin(qW.x * 0.08 + t) * 0.3);
@@ -284,7 +303,7 @@ void main() {
                                ? bg2StructContour(albedo) : 0.0;
 
         if (!isBg1Canopy) {
-            int steps = (preset <= 0) ? 6 : ((preset == 1) ? 8 : 10);
+            int steps = (preset <= 0) ? 3 : ((preset == 1) ? 8 : 10);
             vec2 perp2d = vec2(-sun2d.y, sun2d.x);
             float softPx = clamp(u.sunColorAndSoft.w, 0.4, 2.5) * 1.05;
             vec2 invLog = 1.0 / logicalSize;
@@ -310,18 +329,23 @@ void main() {
                     continue;
                 }
 
-                /* Deterministic 5-tap smooth spatial kernel (ZERO stipple/grain!) */
+                /* Deterministic smooth spatial kernel (1-tap on Low preset, 5-tap on Med/High). */
                 float rad = softPx * (0.45 + 1.00 * frac);
                 vec2 oP = perp2d * rad * invLog;
                 vec2 oS = sun2d  * (rad * 0.70) * invLog;
 
                 /* 1. BG1 tree canopies & roofs (with subtle gentle canopy breeze!) */
                 vec2 bg1Uv = clamp(baseUv + perp2d * (windSway * frac) * invLog, vec2(0.002), vec2(0.998));
-                float bg1Cov = step(0.5, texture(uWorldMeta, bg1Uv).a) * 0.36
-                             + step(0.5, texture(uWorldMeta, clamp(bg1Uv + oP, vec2(0.002), vec2(0.998))).a) * 0.16
-                             + step(0.5, texture(uWorldMeta, clamp(bg1Uv - oP, vec2(0.002), vec2(0.998))).a) * 0.16
-                             + step(0.5, texture(uWorldMeta, clamp(bg1Uv + oS, vec2(0.002), vec2(0.998))).a) * 0.16
-                             + step(0.5, texture(uWorldMeta, clamp(bg1Uv - oS, vec2(0.002), vec2(0.998))).a) * 0.16;
+                float bg1Cov;
+                if (preset <= 0) {
+                    bg1Cov = step(0.5, texture(uWorldMeta, bg1Uv).a);
+                } else {
+                    bg1Cov = step(0.5, texture(uWorldMeta, bg1Uv).a) * 0.36
+                           + step(0.5, texture(uWorldMeta, clamp(bg1Uv + oP, vec2(0.002), vec2(0.998))).a) * 0.16
+                           + step(0.5, texture(uWorldMeta, clamp(bg1Uv - oP, vec2(0.002), vec2(0.998))).a) * 0.16
+                           + step(0.5, texture(uWorldMeta, clamp(bg1Uv + oS, vec2(0.002), vec2(0.998))).a) * 0.16
+                           + step(0.5, texture(uWorldMeta, clamp(bg1Uv - oS, vec2(0.002), vec2(0.998))).a) * 0.16;
+                }
 
                 float sampleOcc = 0.0;
                 if (bg1Cov > 0.01) {
@@ -350,8 +374,8 @@ void main() {
                 }
 
                 /* 3. BG2 pixel-contour relief shadow (cliffs, fences, bridges, woodpiles, bushes):
-                 * Driven smoothly by drawn pixel contour (0.0 on meadow/roads/tall grass -> ZERO 16x16 boxes!) */
-                if (!isEntity && selfStruct < 0.35 && distPx <= bg2ReachPx) {
+                 * Driven smoothly by drawn pixel contour (skipped on Low preset for entry mobile GPUs). */
+                if (preset > 0 && !isEntity && selfStruct < 0.35 && distPx <= bg2ReachPx) {
                     vec2 sMatUv = ((basePx + u.occInfoAndWater.xy) * (1.0 / 8.0)) / u.occInfoAndWater.zw;
                     if (sMatUv.x >= 0.0 && sMatUv.x <= 1.0 && sMatUv.y >= 0.0 && sMatUv.y <= 1.0) {
                         vec4 sMc = texture(uMatTex, sMatUv);
@@ -440,7 +464,7 @@ void main() {
      * lights structural bevels with dot(N, sunDir) coupled live to Sun Angle & Normal Strength. */
     float normalStr = u.reliefAndWind.x;
     vec3 reliefSunMod = vec3(1.0);
-    if (normalStr > 0.01 && !isEntity && !isWater && !isLava) {
+    if (preset > 0 && normalStr > 0.01 && !isEntity && !isWater && !isLava) {
         vec2 texCenter = (floor(clamp(baseClampedUv, 0.0, 0.9999) * logicalSize) + 0.5) / logicalSize;
         vec2 ts = 1.0 / logicalSize;
         float lL = dot(texture(uWorldColor, clamp(texCenter - vec2(ts.x, 0.0), vec2(0.0), vec2(1.0))).rgb, vec3(0.299, 0.587, 0.114));
@@ -449,8 +473,8 @@ void main() {
         float lD = dot(texture(uWorldColor, clamp(texCenter + vec2(0.0, ts.y), vec2(0.0), vec2(1.0))).rgb, vec3(0.299, 0.587, 0.114));
         vec2 g2 = vec2(lL - lR, lU - lD);
         float edgeGate = smoothstep(0.045, 0.16, length(g2));
-        vec3 pNorm = normalize(vec3(g2.x * (2.5 * normalStr), 1.0, g2.y * (2.5 * normalStr)));
-        vec3 sunN = normalize(vec3(u.sunDirAndShadow.x, max(u.sunDirAndShadow.y, 0.35), u.sunDirAndShadow.z));
+        vec3 pNorm = safeNormalize3(vec3(g2.x * (2.5 * normalStr), 1.0, g2.y * (2.5 * normalStr)), vec3(0.0, 1.0, 0.0));
+        vec3 sunN = safeNormalize3(vec3(u.sunDirAndShadow.x, max(u.sunDirAndShadow.y, 0.35), u.sunDirAndShadow.z), vec3(0.0, 1.0, 0.0));
         float ndl = clamp(dot(pNorm, sunN) - dot(vec3(0.0, 1.0, 0.0), sunN), -0.42, 0.42) * edgeGate;
         /* Sun-facing slopes get warm golden bevel highlight; opposite slopes deepen cleanly */
         vec3 bevelCol = (ndl >= 0.0) ? vec3(1.06, 1.02, 0.92) : vec3(0.86, 0.93, 1.06);
@@ -479,7 +503,7 @@ void main() {
         float cScale  = max(u.cloudAndRays.y, 0.35);
         float drift   = u.cloudAndRays.z;
 
-        vec2 windDir  = normalize(vec2(-0.84, 0.54));
+        vec2 windDir  = safeNormalize2(vec2(-0.84, 0.54), vec2(-0.84, 0.54));
         vec2 windPerp = vec2(-windDir.y, windDir.x);
         vec2 wCoord   = vec2(dot(worldAbs, windDir) * 0.58, dot(worldAbs, windPerp) * 1.05);
 
@@ -487,8 +511,8 @@ void main() {
         vec2 uvA = wCoord * (0.0074 / cScale) - vec2(drift * 0.22, drift * 0.075);
         vec2 uvB = wCoord * (0.0074 * 0.63 / cScale) - vec2(drift * 0.22 * 0.62, drift * 0.075 * 0.62) + vec2(7.3, -4.1);
 
-        float cA = vNoise(uvA) * 0.70 + vNoise(uvA * 2.08 + vec2(2.4, -1.7)) * 0.30;
-        float cB = vNoise(uvB) * 0.70 + vNoise(uvB * 2.04 + vec2(-3.1, 4.2)) * 0.30;
+        float cA = (preset <= 0) ? vNoise(uvA) : (vNoise(uvA) * 0.70 + vNoise(uvA * 2.08 + vec2(2.4, -1.7)) * 0.30);
+        float cB = (preset <= 0) ? vNoise(uvB) : (vNoise(uvB) * 0.70 + vNoise(uvB * 2.04 + vec2(-3.1, 4.2)) * 0.30);
 
         float cover = clamp(cloudStr * 2.2, 0.0, 0.92);
         float cut   = mix(0.60, 0.36, cover);
@@ -511,7 +535,7 @@ void main() {
         }
 
         if (rayStr > 0.001) {
-            vec2 sDir  = normalize(vec2(u.sunDirAndShadow.x, u.sunDirAndShadow.z));
+            vec2 sDir  = safeNormalize2(vec2(u.sunDirAndShadow.x, u.sunDirAndShadow.z), vec2(0.55, 0.83));
             vec2 sPerp = vec2(-sDir.y, sDir.x);
             float across = dot(worldAbs, sPerp) * 0.022 + drift * 0.075;
             float along  = dot(worldAbs, sDir) * 0.007 - drift * 0.035;
@@ -673,5 +697,5 @@ void main() {
         coc = (abs(screenY - focusY) < band * 1.15) ? 0.0 : (coc * 0.16);
     }
 
-    oScene = vec4(lit, clamp(coc, 0.0, 1.0));
+    oScene = vec4(sanitizeHdr(lit), clamp(coc, 0.0, 1.0));
 }

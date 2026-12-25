@@ -91,7 +91,7 @@ data class Hd2dSettings(
     val quickStateSlot: Int = 1,                   // 1..3 active slot for Quick Save/Load hotkeys
     val hotkeyFastForward: Int = NativeBridge.HOTKEY_R2,
     val hotkeyQuickSave: Int = NativeBridge.HOTKEY_SELECT_R1,
-    val hotkeyQuickLoad: Int = NativeBridge.HOTKEY_SELECT_L1,
+    val hotkeyQuickLoad: Int = NativeBridge.HOTKEY_L3,
     val hotkeyOverlay: Int = NativeBridge.HOTKEY_L3_R3,
     val hotkeyToggleHd2d: Int = NativeBridge.HOTKEY_L2,
 

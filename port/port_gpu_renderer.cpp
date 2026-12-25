@@ -209,6 +209,25 @@ static SDL_GPUDevice* Port_GPU_CreateDevice(SDL_GPUShaderFormat* out_format) {
     std::fprintf(stderr, "[gpu] Metal device unavailable, trying SPIR-V/Vulkan: %s\n", SDL_GetError());
 #endif
 
+    /* Disable optional Vulkan features unused by our shaders (notably shaderClipDistance,
+     * which Arm Mali Valhall / G615 MC6 and many mobile GPUs do not advertise). Without
+     * this, SDL_CreateGPUDevice() rejects every Arm Mali Vulkan GPU on Android! */
+    SDL_PropertiesID props = SDL_CreateProperties();
+    if (props != 0) {
+        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
+        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, false);
+        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, false);
+        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN, false);
+        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_INDIRECT_DRAW_FIRST_INSTANCE_BOOLEAN, false);
+        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_ANISOTROPY_BOOLEAN, false);
+        SDL_GPUDevice* device = SDL_CreateGPUDeviceWithProperties(props);
+        SDL_DestroyProperties(props);
+        if (device) {
+            *out_format = SDL_GPU_SHADERFORMAT_SPIRV;
+            return device;
+        }
+    }
+
     SDL_GPUDevice* device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV,
                                                 /*debug=*/false,
                                                 /*name=*/nullptr);
@@ -891,6 +910,7 @@ extern "C" bool Port_GPU_PresentFrame(const uint32_t* fb, int fb_w, int fb_h, in
         }
         SDL_GPUTexture* hd2dDst = hd2dCapture ? hd2dCapture : swap_tex;
         if (Port_HD2D_Present(cmd, hd2dDst, (int)swap_w, (int)swap_h, sSourceTexture, fb_w, fb_h)) {
+#ifndef __ANDROID__
             SDL_GPUColorTargetInfo ovl = {};
             ovl.texture = hd2dDst;
             ovl.load_op = SDL_GPU_LOADOP_LOAD;
@@ -898,6 +918,7 @@ extern "C" bool Port_GPU_PresentFrame(const uint32_t* fb, int fb_w, int fb_h, in
             SDL_GPURenderPass* orp = SDL_BeginGPURenderPass(cmd, &ovl, 1, nullptr);
             Port_ImGui_RenderDrawDataGpu(cmd, orp);
             SDL_EndGPURenderPass(orp);
+#endif
 
             if (hd2dCapture) {
                 SDL_GPUBlitInfo blit = {};

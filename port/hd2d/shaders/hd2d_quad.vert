@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_quad.vert — Fullscreen quad vertex shader for all HD-2D passes.
  *

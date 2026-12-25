@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_bloom_down.frag — Pass 4b: Dual-Kawase 5-tap Downsample (mobile-fast).
  */
@@ -19,5 +21,7 @@ void main() {
     sum += texture(uSource, vTexCoord + hp).rgb;
     sum += texture(uSource, vTexCoord + vec2(hp.x, -hp.y)).rgb;
     sum += texture(uSource, vTexCoord - vec2(hp.x, -hp.y)).rgb;
-    oColor = vec4(sum * 0.125, 1.0);
+    vec3 res = sum * 0.125;
+    bvec3 bad = bvec3(isnan(res.x) || isinf(res.x), isnan(res.y) || isinf(res.y), isnan(res.z) || isinf(res.z));
+    oColor = vec4(clamp(mix(res, vec3(0.0), bad), vec3(0.0), vec3(16.0)), 1.0);
 }

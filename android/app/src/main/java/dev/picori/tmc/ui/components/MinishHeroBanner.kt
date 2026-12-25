@@ -31,11 +31,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -390,6 +394,8 @@ fun AnimatedHyrulePlayButton(
         )
     }
 
+    var focused by remember { mutableStateOf(false) }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -439,16 +445,21 @@ fun AnimatedHyrulePlayButton(
             }
             .border(
                 BorderStroke(
-                    width = if (enabled) 1.5.dp else 1.dp,
-                    color = if (enabled) {
-                        ZeldaColors.PicoriGoldBright.safeAlpha(0.55f + 0.35f * pulse)
-                    } else {
-                        ZeldaColors.PicoriGold.safeAlpha(0.22f)
+                    width = when {
+                        focused -> 2.8.dp
+                        enabled -> 1.5.dp
+                        else -> 1.dp
+                    },
+                    color = when {
+                        focused -> Color.White
+                        enabled -> ZeldaColors.PicoriGoldBright.safeAlpha(0.55f + 0.35f * pulse)
+                        else -> ZeldaColors.PicoriGold.safeAlpha(0.38f)
                     }
                 ),
                 shape = shape
             )
-            .clickable(enabled = enabled, onClick = onClick)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center
     ) {

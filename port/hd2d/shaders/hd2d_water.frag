@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_water.frag — Pass 4: Surface Albedo Renewal + Living Water, Ice, Swamp
  * and Lava Shader (RGBA16F at logical W x 160).
@@ -51,8 +53,8 @@ float causticPattern(vec2 wp, float t) {
     vec2 p2 = p * 1.35 + vec2(-t * 0.28, t * 0.32);
     float n1 = vNoise(p1);
     float n2 = vNoise(p2);
-    float ridge = 1.0 - abs(n1 - n2) * 2.1;
-    return pow(clamp(ridge, 0.0, 1.0), 3.0);
+    float ridge = clamp(1.0 - abs(n1 - n2) * 2.1, 0.0, 1.0);
+    return ridge * ridge * ridge;
 }
 
 vec4 sampleMatCell(vec2 screenPx) {

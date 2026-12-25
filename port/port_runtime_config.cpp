@@ -897,7 +897,11 @@ extern "C" void Port_Config_CycleVoxelPitch(int dir) {
 }
 
 extern "C" bool Port_Config_PortSettingsMenuEnabled(void) {
+#ifdef __ANDROID__
+    return false;
+#else
     return sPortSettingsMenuEnabled;
+#endif
 }
 
 extern "C" const char* Port_Config_ActiveSaveProfile(void) {

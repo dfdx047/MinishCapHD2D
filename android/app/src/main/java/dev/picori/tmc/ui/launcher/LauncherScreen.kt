@@ -18,15 +18,22 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -63,11 +70,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -98,6 +100,8 @@ import dev.picori.tmc.ui.theme.safeAlpha
 fun LauncherScreen(
     settings: Hd2dSettings,
     romStatus: RomStatus,
+    selectedTab: Int,
+    onSelectTab: (Int) -> Unit,
     busyMessage: String?,
     snackbarHostState: SnackbarHostState,
     onPlayClick: () -> Unit,
@@ -110,7 +114,6 @@ fun LauncherScreen(
     onResetVisualDefaults: () -> Unit,
     onLanguageSelected: (String) -> Unit
 ) {
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val tabs = listOf(
@@ -140,9 +143,17 @@ fun LauncherScreen(
                     tabs.forEach { (idx, label, icon) ->
                         NavigationBarItem(
                             selected = selectedTab == idx,
-                            onClick = { selectedTab = idx },
+                            onClick = { onSelectTab(idx) },
                             icon = { Icon(icon, contentDescription = label) },
-                            label = { Text(label, maxLines = 1) },
+                            label = {
+                                Text(
+                                    text = label,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    fontSize = 11.sp,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = ZeldaColors.ForestDeep,
                                 selectedTextColor = ZeldaColors.PicoriGoldBright,
@@ -160,22 +171,27 @@ fun LauncherScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .displayCutoutPadding()
+                .then(if (isLandscape) Modifier.displayCutoutPadding() else Modifier)
         ) {
             if (isLandscape) {
                 NavigationRail(
                     containerColor = ZeldaColors.SurfaceCard,
                     modifier = Modifier.fillMaxHeight()
                 ) {
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     tabs.forEach { (idx, label, icon) ->
                         NavigationRailItem(
                             selected = selectedTab == idx,
-                            onClick = { selectedTab = idx },
+                            onClick = { onSelectTab(idx) },
                             icon = { Icon(icon, contentDescription = label) },
-                            label = { Text(label, maxLines = 1) },
+                            label = {
+                                Text(
+                                    text = label,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             colors = NavigationRailItemDefaults.colors(
                                 selectedIconColor = ZeldaColors.ForestDeep,
                                 selectedTextColor = ZeldaColors.PicoriGoldBright,
@@ -189,49 +205,51 @@ fun LauncherScreen(
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                val scrollState = rememberScrollState()
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(scrollState)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    when (selectedTab) {
-                        0 -> PlayTabContent(
-                            settings = settings,
-                            romStatus = romStatus,
-                            compactHero = isLandscape,
-                            onPlayClick = onPlayClick,
-                            onImportRomClick = onImportRomClick,
-                            onOpenRomTab = { selectedTab = 3 }
-                        )
-                        1 -> Hd2dGraphicsControlsList(
-                            settings = settings,
-                            compact = false,
-                            onUpdate = onUpdateSettings,
-                            onResetVisualDefaults = onResetVisualDefaults
-                        )
-                        2 -> ControlsTabContent(
-                            settings = settings,
-                            onUpdateSettings = onUpdateSettings
-                        )
-                        3 -> RomAndTranslationTabContent(
-                            settings = settings,
-                            romStatus = romStatus,
-                            onImportRomClick = onImportRomClick,
-                            onImportPatchClick = onImportPatchClick,
-                            onRemovePatchClick = onRemovePatchClick,
-                            onToggleUsePatched = { enabled ->
-                                onUpdateSettings(settings.copy(useTranslatedRom = enabled))
-                            },
-                            onExportSramClick = onExportSramClick,
-                            onImportSramClick = onImportSramClick,
-                            onLanguageSelected = onLanguageSelected
-                        )
-                        4 -> AboutTabContent()
+                key(selectedTab) {
+                    val scrollState = rememberScrollState()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(scrollState)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        when (selectedTab) {
+                            0 -> PlayTabContent(
+                                settings = settings,
+                                romStatus = romStatus,
+                                compactHero = isLandscape,
+                                onPlayClick = onPlayClick,
+                                onImportRomClick = onImportRomClick,
+                                onOpenRomTab = { onSelectTab(3) }
+                            )
+                            1 -> Hd2dGraphicsControlsList(
+                                settings = settings,
+                                compact = false,
+                                onUpdate = onUpdateSettings,
+                                onResetVisualDefaults = onResetVisualDefaults
+                            )
+                            2 -> ControlsTabContent(
+                                settings = settings,
+                                onUpdateSettings = onUpdateSettings
+                            )
+                            3 -> RomAndTranslationTabContent(
+                                settings = settings,
+                                romStatus = romStatus,
+                                onImportRomClick = onImportRomClick,
+                                onImportPatchClick = onImportPatchClick,
+                                onRemovePatchClick = onRemovePatchClick,
+                                onToggleUsePatched = { enabled ->
+                                    onUpdateSettings(settings.copy(useTranslatedRom = enabled))
+                                },
+                                onExportSramClick = onExportSramClick,
+                                onImportSramClick = onImportSramClick,
+                                onLanguageSelected = onLanguageSelected
+                            )
+                            4 -> AboutTabContent()
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
                     }
-                    Spacer(modifier = Modifier.height(16.dp))
                 }
 
                 if (busyMessage != null) {
@@ -582,13 +600,21 @@ private fun AboutLinkRow(
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(14.dp)
+    var focused by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 56.dp)
             .clip(shape)
-            .background(ZeldaColors.ForestDeep.safeAlpha(0.76f))
-            .border(BorderStroke(1.dp, accent.safeAlpha(0.32f)), shape)
+            .background(ZeldaColors.ForestDeep.safeAlpha(if (focused) 0.94f else 0.76f))
+            .border(
+                BorderStroke(
+                    width = if (focused) 2.dp else 1.dp,
+                    color = if (focused) ZeldaColors.PicoriGoldBright else accent.safeAlpha(0.32f)
+                ),
+                shape
+            )
+            .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

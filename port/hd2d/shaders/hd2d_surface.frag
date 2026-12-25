@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_surface.frag — Pass 2: Surface Renewal, Hybrid World-Space Normal Map,
  * PBR-Lite Material Classification, Contact AO & Optional HD Pack Override.
@@ -33,6 +35,11 @@ layout(set = 3, binding = 0, std140) uniform SurfaceParams {
 layout(location = 0) in vec2 vTexCoord;
 layout(location = 0) out vec4 oNormalRough;
 layout(location = 1) out vec4 oSurfaceAux;
+
+vec3 safeNormalize3(vec3 v, vec3 fallback) {
+    float l2 = dot(v, v);
+    return (l2 > 1e-8) ? (v * inversesqrt(l2)) : fallback;
+}
 
 float luma(vec3 c) {
     return dot(c, vec3(0.299, 0.587, 0.114));
@@ -245,7 +252,7 @@ void main() {
         strength *= 0.25;
     }
 
-    vec3 n = normalize(vec3(-gx * strength * 2.4, -gy * strength * 2.4 - isEnt * 0.10, 1.0));
+    vec3 n = safeNormalize3(vec3(-gx * strength * 2.4, -gy * strength * 2.4 - isEnt * 0.10, 1.0), vec3(0.0, 0.0, 1.0));
 
     /* 3. Material PBR-Lite Roughness & Specular Mask */
     float roughness = 0.80;
@@ -302,8 +309,8 @@ void main() {
         if (params.packWeights.y > 0.001 && isEnt < 0.5) {
             vec4 pn = texture(uPackNormal, packUv);
             if (pn.a > 0.01) {
-                vec3 pNorm = normalize(pn.rgb * 2.0 - 1.0);
-                n = normalize(mix(n, pNorm, params.packWeights.y * pn.a));
+                vec3 pNorm = safeNormalize3(pn.rgb * 2.0 - 1.0, vec3(0.0, 0.0, 1.0));
+                n = safeNormalize3(mix(n, pNorm, params.packWeights.y * pn.a), vec3(0.0, 0.0, 1.0));
             }
         }
         if (params.packWeights.z > 0.001 && isEnt < 0.5) {

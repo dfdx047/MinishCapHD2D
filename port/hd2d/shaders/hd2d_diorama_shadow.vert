@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_diorama_shadow.vert — Pass A: 3D Directional Shadow Map vertex shader.
  * Projects extruded 2.5D room geometry, props, and entity billboards into the

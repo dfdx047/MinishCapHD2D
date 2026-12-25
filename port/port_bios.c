@@ -133,7 +133,11 @@ static void Port_UpdateInput(void) {
          * to the overlay. The soft-slot configuration overlay piggybacks
          * on this behaviour while it's the active focus. */
         if (Port_DebugMenu_IsOpen() || Port_SoftSlots_ConfigIsOpen() || Port_InGameSettingsModalIsOpen() ||
-            Port_RandoFileMenu_IsOpen() || Port_LevelEditor_IsOpen()) {
+            Port_RandoFileMenu_IsOpen() || Port_LevelEditor_IsOpen()
+#ifdef __ANDROID__
+            || Port_Android_IsOverlayOpen()
+#endif
+        ) {
             *(vu16*)(gIoMem + REG_OFFSET_KEYINPUT) = keyinput;
             /* The one-frame edge cache must be cleared on this path too: the
              * event loop keeps stamping edges for keys/pad buttons the overlays
@@ -289,6 +293,8 @@ static void Port_PumpEvents(void) {
         if (e.type == SDL_EVENT_GAMEPAD_ADDED || e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
             (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && abs(e.gaxis.value) > 8000)) {
             Port_Android_NotifyGamepadActivity(true);
+        } else if (e.type == SDL_EVENT_GAMEPAD_REMOVED) {
+            Port_Android_NotifyGamepadActivity(SDL_HasGamepad());
         }
         if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e.type == SDL_EVENT_GAMEPAD_BUTTON_UP ||
             e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
@@ -597,6 +603,13 @@ static void Port_PumpEvents(void) {
 
 #ifdef __ANDROID__
     {
+        static bool sInitialPadChecked = false;
+        if (!sInitialPadChecked) {
+            sInitialPadChecked = true;
+            if (SDL_HasGamepad()) {
+                Port_Android_NotifyGamepadActivity(true);
+            }
+        }
         const bool inGameplay = (gMain.task == TASK_GAME && gMain.state == GAMETASK_MAIN &&
                                  gMain.substate != GAMEMAIN_SUBTASK && gMain.substate != GAMEMAIN_BARRELUPDATE &&
                                  gMapBottom.bgSettings != NULL);

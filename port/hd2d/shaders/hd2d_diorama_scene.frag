@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_diorama_scene.frag — Pass B: 2.5D Diorama Lit Scene (RGBA16F).
  *
@@ -56,6 +58,17 @@ layout(set = 3, binding = 1, std140) uniform LightArray {
 
 const uint FLAG_FLICKER    = 2u;
 const uint FLAG_SOFT_PULSE = 8u;
+
+vec3 safeNormalize3(vec3 v, vec3 fallback) {
+    float l2 = dot(v, v);
+    return (l2 > 1e-8) ? (v * inversesqrt(l2)) : fallback;
+}
+
+vec3 sanitizeHdr(vec3 c) {
+    bvec3 bad = bvec3(isnan(c.x) || isinf(c.x), isnan(c.y) || isinf(c.y), isnan(c.z) || isinf(c.z));
+    vec3 clean = mix(c, vec3(0.0), bad);
+    return clamp(clean, vec3(0.0), vec3(8.0));
+}
 
 float hash21(vec2 p) {
     vec2 q = fract(p * vec2(0.1031, 0.1030));
@@ -320,7 +333,8 @@ void main() {
             /* Flowing cellular caustics + delicate horizontal wave-crest sparkles */
             vec2 p1 = vec2(qW.x * 0.10, qW.y * 0.14) + vec2(t * 0.32, t * 0.18);
             vec2 p2 = vec2(qW.x * 0.13, qW.y * 0.18) + vec2(-t * 0.24, t * 0.28);
-            float ridge = pow(clamp(1.0 - abs(vNoise(p1) - vNoise(p2)) * 2.1, 0.0, 1.0), 3.0);
+            float rBase = clamp(1.0 - abs(vNoise(p1) - vNoise(p2)) * 2.1, 0.0, 1.0);
+            float ridge = rBase * rBase * rBase;
             albedo += vec3(0.24, 0.78, 0.98) * (ridge * 0.14 * wInt);
 
             vec2 gc = vec2(qW.x * 0.15, qW.y * 0.55) + vec2(t * 0.36, sin(qW.x * 0.08 + t) * 0.3);
@@ -344,8 +358,8 @@ void main() {
     }
 
     /* === 3D Diorama Directional Lighting + Shadow Mapping + Contact AO === */
-    vec3 N = normalize(vNormal);
-    vec3 sunDir = normalize(u.sunDirAndElev.xyz);
+    vec3 N = safeNormalize3(vNormal, vec3(0.0, 1.0, 0.0));
+    vec3 sunDir = safeNormalize3(u.sunDirAndElev.xyz, vec3(0.4, 0.8, 0.4));
     int preset = int(u.focusAndDof.w + 0.5);
     int biome = int(u.ambientAndBiome.w + 0.5);
     bool isPopUp = ((matFlags & 128u) != 0u) || (kind == 1u);
@@ -432,5 +446,5 @@ void main() {
 
     vec3 lit = albedo * totalLight;
     float coc = computeTiltShiftCoC(kind, vWorld);
-    oScene = vec4(max(lit, vec3(0.0)), coc);
+    oScene = vec4(sanitizeHdr(lit), clamp(coc, 0.0, 1.0));
 }

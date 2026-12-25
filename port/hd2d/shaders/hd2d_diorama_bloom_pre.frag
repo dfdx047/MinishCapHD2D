@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_diorama_bloom_pre.frag — Pass C1: Selective Sun Bloom & Emissive
  * Prefilter for the 2.5D Diorama mode (RGBA16F).
@@ -19,6 +21,8 @@ layout(location = 0) out vec4 oBloom;
 
 vec3 extractSunBloom(vec2 uv) {
     vec3 c = texture(uDioramaScene, uv).rgb;
+    bvec3 bad = bvec3(isnan(c.x) || isinf(c.x), isnan(c.y) || isinf(c.y), isnan(c.z) || isinf(c.z));
+    c = clamp(mix(c, vec3(0.0), bad), vec3(0.0), vec3(16.0));
     /* Surgical ALTTP Core Bloom: focuses cleanly on HDR emissive cores (charged sword,
      * torches, lava, portals, fairies, water glints) & true sunlit peaks — NEVER
      * producing muddy haze over Link's/Zelda's face or washing out sunlit roofs/paths! */

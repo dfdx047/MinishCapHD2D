@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_bloom_prefilter.frag — Pass 5a: Selective HDR Bloom Prefilter.
  *
@@ -24,6 +26,8 @@ vec3 extractSample(vec2 uv) {
     vec4 meta   = texture(uWorldMeta, uv);
     vec3 light  = texture(uLightMap, uv).rgb;
     vec3 lit    = styled.rgb * light;
+    bvec3 bad   = bvec3(isnan(lit.x) || isinf(lit.x), isnan(lit.y) || isinf(lit.y), isnan(lit.z) || isinf(lit.z));
+    lit         = clamp(mix(lit, vec3(0.0), bad), vec3(0.0), vec3(16.0));
 
     float luma = dot(lit, vec3(0.2126, 0.7152, 0.0722));
     float threshold = params.threshKneeTexel.x;

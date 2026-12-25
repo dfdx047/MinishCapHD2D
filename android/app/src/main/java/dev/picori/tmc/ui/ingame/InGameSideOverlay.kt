@@ -7,7 +7,9 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,9 +44,19 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.delay
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.picori.tmc.R
@@ -178,6 +190,7 @@ fun InGameHudAndSideOverlay(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .displayCutoutPadding()
+                    .systemGestureExclusion()
                     .defaultMinSize(minWidth = 48.dp, minHeight = 56.dp)
                     .clip(handleShape)
                     .background(ZeldaColors.SurfaceCard.safeAlpha(0.72f))
@@ -226,6 +239,13 @@ fun InGameHudAndSideOverlay(
             exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
             modifier = Modifier.align(Alignment.CenterEnd)
         ) {
+            val closeBtnFocus = remember { FocusRequester() }
+            LaunchedEffect(overlayOpen) {
+                if (overlayOpen) {
+                    delay(80L)
+                    runCatching { closeBtnFocus.requestFocus() }
+                }
+            }
             Surface(
                 modifier = Modifier
                     .fillMaxHeight()
@@ -258,14 +278,24 @@ fun InGameHudAndSideOverlay(
                                 maxLines = 1
                             )
                         }
+                        var closeFocused by remember { mutableStateOf(false) }
                         IconButton(
                             onClick = onToggleOverlay,
-                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .focusRequester(closeBtnFocus)
+                                .onFocusChanged { closeFocused = it.isFocused }
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(
+                                    width = if (closeFocused) 2.dp else 0.dp,
+                                    color = if (closeFocused) ZeldaColors.PicoriGoldBright else Color.Transparent,
+                                    shape = RoundedCornerShape(12.dp)
+                                )
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = stringResource(R.string.action_close_overlay),
-                                tint = ZeldaColors.TextPrimary
+                                tint = if (closeFocused) ZeldaColors.PicoriGoldBright else ZeldaColors.TextPrimary
                             )
                         }
                     }
@@ -277,12 +307,22 @@ fun InGameHudAndSideOverlay(
                             .padding(horizontal = 12.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        var pauseFocused by remember { mutableStateOf(false) }
                         OutlinedButton(
                             onClick = onTogglePause,
-                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .onFocusChanged { pauseFocused = it.isFocused },
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, ZeldaColors.HyruleEmerald.safeAlpha(0.6f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ZeldaColors.HyruleEmerald)
+                            border = BorderStroke(
+                                width = if (pauseFocused) 2.2.dp else 1.dp,
+                                color = if (pauseFocused) ZeldaColors.PicoriGoldBright else ZeldaColors.HyruleEmerald.safeAlpha(0.6f)
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (pauseFocused) ZeldaColors.PicoriGold.safeAlpha(0.18f) else Color.Transparent,
+                                contentColor = if (pauseFocused) ZeldaColors.PicoriGoldBright else ZeldaColors.HyruleEmerald
+                            )
                         ) {
                             Icon(
                                 imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
@@ -294,12 +334,22 @@ fun InGameHudAndSideOverlay(
                                 maxLines = 1
                             )
                         }
+                        var exitFocused by remember { mutableStateOf(false) }
                         OutlinedButton(
                             onClick = onExitToLauncher,
-                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .onFocusChanged { exitFocused = it.isFocused },
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, ZeldaColors.DangerRed.safeAlpha(0.55f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ZeldaColors.DangerRed)
+                            border = BorderStroke(
+                                width = if (exitFocused) 2.2.dp else 1.dp,
+                                color = if (exitFocused) ZeldaColors.PicoriGoldBright else ZeldaColors.DangerRed.safeAlpha(0.55f)
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (exitFocused) ZeldaColors.DangerRed.safeAlpha(0.20f) else Color.Transparent,
+                                contentColor = ZeldaColors.DangerRed
+                            )
                         ) {
                             Icon(imageVector = Icons.AutoMirrored.Rounded.ExitToApp, contentDescription = null)
                             Spacer(modifier = Modifier.width(4.dp))
@@ -313,15 +363,23 @@ fun InGameHudAndSideOverlay(
                     }
 
                     // Quick Action: Live On-Screen Touch Position Editor
+                    var editFocused by remember { mutableStateOf(false) }
                     OutlinedButton(
                         onClick = onEnterEditLayout,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 2.dp)
-                            .defaultMinSize(minHeight = 44.dp),
+                            .defaultMinSize(minHeight = 44.dp)
+                            .onFocusChanged { editFocused = it.isFocused },
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, ZeldaColors.PicoriGold.safeAlpha(0.65f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ZeldaColors.PicoriGoldBright)
+                        border = BorderStroke(
+                            width = if (editFocused) 2.2.dp else 1.dp,
+                            color = if (editFocused) ZeldaColors.PicoriGoldBright else ZeldaColors.PicoriGold.safeAlpha(0.65f)
+                        ),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (editFocused) ZeldaColors.PicoriGold.safeAlpha(0.18f) else Color.Transparent,
+                            contentColor = ZeldaColors.PicoriGoldBright
+                        )
                     ) {
                         Icon(imageVector = Icons.Rounded.OpenWith, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))

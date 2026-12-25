@@ -319,6 +319,8 @@ struct DioramaState {
     SDL_GPUTransferBuffer* xfer_map = nullptr;
 
     /* Sized targets (recreated on resize / preset change). */
+    bool targets_cleared = false;
+    bool static_tex_cleared = false;
     int shadow_size = 0;
     SDL_GPUTexture* shadow_tex = nullptr;
 
@@ -1690,6 +1692,7 @@ void ReleaseSizedTargets(SDL_GPUDevice* dev) {
     sD.shadow_size = 0;
     sD.scene_w = sD.scene_h = 0;
     sD.dof_w = sD.dof_h = 0;
+    sD.targets_cleared = false;
 }
 
 bool EnsureInit(const Hd2dDioramaSharedGpu& sh) {
@@ -1892,12 +1895,12 @@ bool EnsureInit(const Hd2dDioramaSharedGpu& sh) {
 bool EnsureTargets(const Hd2dDioramaSharedGpu& sh, int swapW, int swapH, int preset) {
 #ifdef __ANDROID__
     /* Multi-GPU Android scalability:
-     * Low (Mali/RG Cube/Mi A3): 512 shadow, 0.70x scene, 0.50x DoF (targets 60 FPS)
-     * Medium (POCO X6 Pro / RP5): 1024 shadow, 0.85x scene, 0.50x DoF
-     * High (Odin 3 / flagships): 2048 shadow, 1.00x scene, 0.75x DoF */
+     * Low (Adreno 610 / Mali entry): 512 shadow, 0.38x scene, 0.25x DoF (still >1.5x GBA res!)
+     * Medium (POCO X6 Pro Mali-G615 / RP5): 1024 shadow, 0.72x scene, 0.45x DoF
+     * High (Odin 3 Adreno 830 / flagships): 2048 shadow, 1.00x scene, 0.65x DoF */
     const int wantShadow = (preset <= HD2D_PRESET_LOW) ? 512 : (preset == HD2D_PRESET_MEDIUM ? 1024 : 2048);
-    const float sceneScale = (preset <= HD2D_PRESET_LOW) ? 0.70f : (preset == HD2D_PRESET_MEDIUM ? 0.85f : 1.0f);
-    const float dofScale = (preset >= HD2D_PRESET_HIGH) ? 0.75f : 0.50f;
+    const float sceneScale = (preset <= HD2D_PRESET_LOW) ? 0.38f : (preset == HD2D_PRESET_MEDIUM ? 0.72f : 1.0f);
+    const float dofScale = (preset <= HD2D_PRESET_LOW) ? 0.25f : (preset == HD2D_PRESET_MEDIUM ? 0.45f : 0.65f);
 #else
     const int wantShadow = (preset >= HD2D_PRESET_HIGH) ? 2048 : 1024;
     const float sceneScale = (preset <= HD2D_PRESET_LOW) ? 0.75f : (preset == HD2D_PRESET_MEDIUM ? 0.85f : 1.0f);
@@ -2011,6 +2014,8 @@ void Hd2d_Diorama_Shutdown(SDL_GPUDevice* dev) {
     sD.dev = nullptr;
     sD.ready = false;
     sD.init_tried = false;
+    sD.targets_cleared = false;
+    sD.static_tex_cleared = false;
     sD.map_key = 0;
     sD.map_vert_count = 0;
 }
@@ -2086,8 +2091,15 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     const float entNorm[3] = { 0.22f, 0.89f, 0.40f };
     const float flatNorm[3] = { 0.0f, 1.0f, 0.0f };
 
+    const bool isOutdoorScene = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
+    /* In outdoor Mirage mode (default remaster), Pass A is skipped and Pass B reads only
+     * WorldColor/WorldMeta/MatTex/HeightTex -> skip per-frame 128-OAM decode and 162 KB
+     * VRAM/Map/Palette uploads completely once static textures are initialized! */
+    const bool mirageOutdoorFastUpload = (mirageMode && isOutdoorScene && sD.static_tex_cleared);
+
     int dynN = 0;
-    for (int i = 127; i >= 0; --i) {
+    if (!mirageOutdoorFastUpload) {
+        for (int i = 127; i >= 0; --i) {
         const PortVoxelOamTag tag = gPortVoxelOamTags[i];
         if (tag.kind == PORT_VOXEL_OAM_HUD) continue;
         if (mirageMode && tag.kind == PORT_VOXEL_OAM_DECAL) continue; /* decals don't cast 3D shadows */
@@ -2139,6 +2151,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
             std::memcpy(c, d, sizeof(c));
         }
         EmitQuadUv(sD.dyn_verts, kMaxDynVerts, dynN, c, norm, o.uv, 1u | (mflags << 4), o.tile, o.pal, o.rowParam);
+        }
     }
     const int spriteVerts = dynN;
 
@@ -2187,47 +2200,55 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         EmitQuad(sD.dyn_verts, kMaxDynVerts, dynN, c, flatNorm, 0, 0, w, 160, 2u, 160u, 0u, 0u);
     }
 
-    /* 3. Coalesced GPU Upload (VRAM + Maps + Palette + BG3 + DynVerts + MapVerts when dirty). */
+    /* 3. Coalesced GPU Upload (skip 162KB VRAM/Map/Pal copies in outdoor Mirage fast path!). */
+    const Uint32 bgOff = kVramBytes + 2 * kMapBytes + kPalBytes;
+    const Uint32 vertOff = bgOff + kBgAuxBytes;
+    const bool uploadBgAux = !mirageOutdoorFastUpload && (hasBack || !sD.static_tex_cleared);
     auto* dst = static_cast<Uint8*>(SDL_MapGPUTransferBuffer(sh.dev, sD.xfer_dyn, true));
     if (!dst) return false;
-    std::memcpy(dst, gVram, kVramBytes);
-    std::memcpy(dst + kVramBytes, gMapDataBottomSpecial, kMapBytes);
-    std::memcpy(dst + kVramBytes + kMapBytes, gMapDataTopSpecial, kMapBytes);
 
-    static Uint32 pal[512];
+    if (!mirageOutdoorFastUpload) {
+        std::memcpy(dst, gVram, kVramBytes);
+        std::memcpy(dst + kVramBytes, gMapDataBottomSpecial, kMapBytes);
+        std::memcpy(dst + kVramBytes + kMapBytes, gMapDataTopSpecial, kMapBytes);
+
+        static Uint32 pal[512];
 #if defined(__ARM_NEON) || defined(__aarch64__)
-    /* ARM NEON vectorized RGB555 -> RGBA8888 palette unpacking (8 entries/iter). */
-    const uint16x8_t vMask5 = vdupq_n_u16(31u);
-    const uint8x8_t vAlpha = vdup_n_u8(0xFFu);
-    for (int bank = 0; bank < 2; ++bank) {
-        const u16* srcPal = (bank == 0) ? gBgPltt : gObjPltt;
-        Uint8* dstBytes = reinterpret_cast<Uint8*>(&pal[bank * 256]);
-        for (int i = 0; i < 256; i += 8) {
-            const uint16x8_t c = vld1q_u16(&srcPal[i]);
-            uint8x8x4_t rgba;
-            rgba.val[0] = vmovn_u16(vshlq_n_u16(vandq_u16(c, vMask5), 3));
-            rgba.val[1] = vmovn_u16(vshlq_n_u16(vandq_u16(vshrq_n_u16(c, 5), vMask5), 3));
-            rgba.val[2] = vmovn_u16(vshlq_n_u16(vandq_u16(vshrq_n_u16(c, 10), vMask5), 3));
-            rgba.val[3] = vAlpha;
-            vst4_u8(dstBytes + i * 4, rgba);
+        /* ARM NEON vectorized RGB555 -> RGBA8888 palette unpacking (8 entries/iter). */
+        const uint16x8_t vMask5 = vdupq_n_u16(31u);
+        const uint8x8_t vAlpha = vdup_n_u8(0xFFu);
+        for (int bank = 0; bank < 2; ++bank) {
+            const u16* srcPal = (bank == 0) ? gBgPltt : gObjPltt;
+            Uint8* dstBytes = reinterpret_cast<Uint8*>(&pal[bank * 256]);
+            for (int i = 0; i < 256; i += 8) {
+                const uint16x8_t c = vld1q_u16(&srcPal[i]);
+                uint8x8x4_t rgba;
+                rgba.val[0] = vmovn_u16(vshlq_n_u16(vandq_u16(c, vMask5), 3));
+                rgba.val[1] = vmovn_u16(vshlq_n_u16(vandq_u16(vshrq_n_u16(c, 5), vMask5), 3));
+                rgba.val[2] = vmovn_u16(vshlq_n_u16(vandq_u16(vshrq_n_u16(c, 10), vMask5), 3));
+                rgba.val[3] = vAlpha;
+                vst4_u8(dstBytes + i * 4, rgba);
+            }
+        }
+#else
+        for (int i = 0; i < 512; ++i) {
+            const u16 c = (i < 256) ? gBgPltt[i] : gObjPltt[i - 256];
+            const Uint32 r = (c & 31u) << 3, g = ((c >> 5) & 31u) << 3, b = ((c >> 10) & 31u) << 3;
+            pal[i] = r | (g << 8) | (b << 16) | 0xFF000000u;
+        }
+#endif
+        Port_PPU_ColorCorrectBuffer(pal, 512);
+        std::memcpy(dst + kVramBytes + 2 * kMapBytes, pal, sizeof(pal));
+
+        if (hasBack) {
+            Port_PPU_ColorCorrectBuffer(&sD.bgaux_pixels[160 * MODE1_GBA_WIDTH], MODE1_GBA_WIDTH * 160);
+        } else if (!sD.static_tex_cleared) {
+            std::memset(sD.bgaux_pixels, 0, sizeof(sD.bgaux_pixels));
+        }
+        if (uploadBgAux) {
+            std::memcpy(dst + bgOff, sD.bgaux_pixels, sizeof(sD.bgaux_pixels));
         }
     }
-#else
-    for (int i = 0; i < 512; ++i) {
-        const u16 c = (i < 256) ? gBgPltt[i] : gObjPltt[i - 256];
-        const Uint32 r = (c & 31u) << 3, g = ((c >> 5) & 31u) << 3, b = ((c >> 10) & 31u) << 3;
-        pal[i] = r | (g << 8) | (b << 16) | 0xFF000000u;
-    }
-#endif
-    Port_PPU_ColorCorrectBuffer(pal, 512);
-    std::memcpy(dst + kVramBytes + 2 * kMapBytes, pal, sizeof(pal));
-
-    const Uint32 bgOff = kVramBytes + 2 * kMapBytes + kPalBytes;
-    if (hasBack) {
-        Port_PPU_ColorCorrectBuffer(&sD.bgaux_pixels[160 * MODE1_GBA_WIDTH], MODE1_GBA_WIDTH * 160);
-        std::memcpy(dst + bgOff, sD.bgaux_pixels, sizeof(sD.bgaux_pixels));
-    }
-    const Uint32 vertOff = bgOff + kBgAuxBytes;
     if (dynN > 0) std::memcpy(dst + vertOff, sD.dyn_verts, (size_t)dynN * sizeof(DioramaVert));
     SDL_UnmapGPUTransferBuffer(sh.dev, sD.xfer_dyn);
 
@@ -2242,10 +2263,12 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         r.texture = t; r.w = w; r.h = h; r.d = 1;
         SDL_UploadToGPUTexture(cp, &src, &r, false);
     };
-    upTex(sD.vram_tex, 0, 256, 384);
-    upTex(sD.map_tex, kVramBytes, 128, 256);
-    upTex(sD.pal_tex, kVramBytes + 2 * kMapBytes, 512, 1);
-    if (hasBack) upTex(sD.bgaux_tex, bgOff, MODE1_GBA_WIDTH, 480);
+    if (!mirageOutdoorFastUpload) {
+        upTex(sD.vram_tex, 0, 256, 384);
+        upTex(sD.map_tex, kVramBytes, 128, 256);
+        upTex(sD.pal_tex, kVramBytes + 2 * kMapBytes, 512, 1);
+        if (uploadBgAux) upTex(sD.bgaux_tex, bgOff, MODE1_GBA_WIDTH, 480);
+    }
 
     const Uint32 dynFirst = (Uint32)kMaxMapVerts;
     if (dynN > 0) {
@@ -2254,10 +2277,12 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
                                   (Uint32)(dynN * sizeof(DioramaVert)) };
         SDL_UploadToGPUBuffer(cp, &vsrc, &vdst, false);
     }
-    if (mapDirty) {
+    if (mapDirty || !sD.static_tex_cleared) {
         auto* m = static_cast<Uint8*>(SDL_MapGPUTransferBuffer(sh.dev, sD.xfer_map, true));
         if (m) {
-            std::memcpy(m, sD.map_verts, (size_t)sD.map_vert_count * sizeof(DioramaVert));
+            if (sD.map_vert_count > 0) {
+                std::memcpy(m, sD.map_verts, (size_t)sD.map_vert_count * sizeof(DioramaVert));
+            }
             std::memcpy(m + sizeof(sD.map_verts), sD.mask_pixels, sizeof(sD.mask_pixels));
             std::memcpy(m + sizeof(sD.map_verts) + sizeof(sD.mask_pixels), sD.height_pixels, sizeof(sD.height_pixels));
             SDL_UnmapGPUTransferBuffer(sh.dev, sD.xfer_map);
@@ -2284,6 +2309,40 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         }
     }
     SDL_EndGPUCopyPass(cp);
+    sD.static_tex_cleared = true;
+
+    /* One-time clean initialization of newly created render/depth targets so Arm Mali
+     * Valhall NEVER samples VK_IMAGE_LAYOUT_UNDEFINED / uninitialized FP16 NaN VRAM
+     * when Pass A (outdoor Mirage), Pass B/C (clean interior), or Pass D (DoF off) is skipped! */
+    if (!sD.targets_cleared) {
+        auto clearColorTex = [&](SDL_GPUTexture* tex) {
+            if (!tex) return;
+            SDL_GPUColorTargetInfo ct{};
+            ct.texture = tex;
+            ct.clear_color = { 0.0f, 0.0f, 0.0f, 0.0f };
+            ct.load_op = SDL_GPU_LOADOP_CLEAR;
+            ct.store_op = SDL_GPU_STOREOP_STORE;
+            SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+            if (rp) SDL_EndGPURenderPass(rp);
+        };
+        if (sD.shadow_tex) {
+            SDL_GPUDepthStencilTargetInfo dep{};
+            dep.texture = sD.shadow_tex;
+            dep.clear_depth = 1.0f;
+            dep.load_op = SDL_GPU_LOADOP_CLEAR;
+            dep.store_op = SDL_GPU_STOREOP_STORE;
+            dep.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+            dep.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+            SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, nullptr, 0, &dep);
+            if (rp) SDL_EndGPURenderPass(rp);
+        }
+        clearColorTex(sD.scene_tex);
+        clearColorTex(sD.dof_tmp);
+        clearColorTex(sD.dof_out);
+        clearColorTex(sD.bloom_down[0]);
+        clearColorTex(sD.bloom_up[0]);
+        sD.targets_cleared = true;
+    }
 
     /* 4. Telephoto Camera & Texel-Snapped Orthographic Sun Shadow Matrix. */
     const float fovRad = cfg->diorama_fov_deg * kPi / 180.0f;
@@ -2335,7 +2394,6 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
      * Skipped in clean house interiors AND in outdoor Mirage mode (where organic
      * pixel-silhouette raymarch shadows run directly in Pass B with zero 16x16 boxes!).
      * ========================================================================= */
-    const bool isOutdoorScene = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
     if (!world->is_clean_interior && !(mirageMode && isOutdoorScene)) {
         SDL_GPUDepthStencilTargetInfo dep{};
         dep.texture = sD.shadow_tex;
@@ -2736,9 +2794,9 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     }
 
     /* =========================================================================
-     * PASS C: Selective Sun Bloom & Emissive Glow (Dual-Kawase, 3-4 mips)
+     * PASS C: Selective Sun Bloom & Emissive Glow (Dual-Kawase, 2-4 mips)
      * ========================================================================= */
-    const int bloomLevels = (cfg->preset >= HD2D_PRESET_HIGH) ? 4 : 3;
+    const int bloomLevels = (cfg->preset <= HD2D_PRESET_LOW) ? 2 : ((cfg->preset >= HD2D_PRESET_HIGH) ? 4 : 3);
     if (!world->is_clean_interior) {
         const bool sunnyBiome = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
         BloomPreUbo bp{};
@@ -2805,7 +2863,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
                         (cfg->diorama_dof_strength > 0.001f);
     if (runDof) {
         const float maxRad = (cfg->preset >= HD2D_PRESET_HIGH) ? 16.0f
-                           : (cfg->preset == HD2D_PRESET_MEDIUM) ? 13.5f : 10.5f;
+                           : (cfg->preset == HD2D_PRESET_MEDIUM) ? 13.5f : 6.5f;
         /* Pass D1: Horizontal blur scene_tex -> dof_tmp */
         {
             DofParamsUbo dp{};

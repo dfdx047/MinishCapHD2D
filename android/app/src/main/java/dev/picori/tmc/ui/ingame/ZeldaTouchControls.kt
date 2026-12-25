@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -35,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +59,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -135,14 +138,31 @@ fun ZeldaTouchControls(
         onMaskChanged(total)
     }
 
+    fun clearAllMasks() {
+        dpadMask = 0
+        btnAMask = 0
+        btnBMask = 0
+        btnLMask = 0
+        btnRMask = 0
+        btnStartMask = 0
+        btnSelectMask = 0
+        onMaskChanged(0)
+    }
+
+    LaunchedEffect(editLayoutMode) {
+        if (editLayoutMode) {
+            clearAllMasks()
+        }
+    }
+
     fun hapticTap() {
-        if (settings.hapticsEnabled) {
+        if (currentSettings.hapticsEnabled) {
             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         }
     }
 
     DisposableEffect(Unit) {
-        onDispose { onMaskChanged(0) }
+        onDispose { clearAllMasks() }
     }
 
     val scale = settings.touchScale.coerceIn(0.75f, 1.35f)
@@ -522,19 +542,27 @@ private fun LiquidGlassShortcutPill(
 ) {
     val g = glassGlow.coerceIn(0.20f, 1.40f)
     val shape = RoundedCornerShape(50)
+    val currentOnPress by rememberUpdatedState(onPressChange)
+    val currentHoldMode by rememberUpdatedState(holdMode)
     val touchMod = if (interactive) {
-        Modifier.pointerInput(holdMode) {
+        Modifier.pointerInput(interactive) {
             awaitEachGesture {
                 var wasDown = false
-                while (true) {
-                    val ev = awaitPointerEvent()
-                    val anyDown = ev.changes.any { it.pressed }
-                    ev.changes.forEach { it.consume() }
-                    if (anyDown != wasDown) {
-                        wasDown = anyDown
-                        onPressChange(anyDown)
+                try {
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val anyDown = ev.changes.any { it.pressed }
+                        ev.changes.forEach { it.consume() }
+                        if (anyDown != wasDown) {
+                            wasDown = anyDown
+                            currentOnPress(anyDown)
+                        }
+                        if (!anyDown) break
                     }
-                    if (!anyDown) break
+                } finally {
+                    if (wasDown && currentHoldMode) {
+                        currentOnPress(false)
+                    }
                 }
             }
         }
@@ -616,7 +644,9 @@ private fun GameplayActionCluster(
     val kinstoneSize = (44f * scale).dp
 
     Box(
-        modifier = Modifier.size(width = (176f * scale).dp, height = (154f * scale).dp)
+        modifier = Modifier
+            .size(width = (176f * scale).dp, height = (154f * scale).dp)
+            .systemGestureExclusion()
     ) {
         // Upper-right: Compact Kinstone (L)
         LiquidGlassIconOrb(
@@ -695,7 +725,9 @@ private fun CompactMenuActionCluster(
     val tabSize = (38f * scale).coerceIn(34f, 48f).dp
 
     Box(
-        modifier = Modifier.size(width = (138f * scale).dp, height = (112f * scale).dp)
+        modifier = Modifier
+            .size(width = (138f * scale).dp, height = (112f * scale).dp)
+            .systemGestureExclusion()
     ) {
         // Compact Menu Page Switchers (‹ L and › R)
         Row(
@@ -1242,15 +1274,33 @@ private fun LiquidGlassIconOrb(
     modifier: Modifier = Modifier,
     onPressChange: (Boolean) -> Unit
 ) {
+    val currentOnPress by rememberUpdatedState(onPressChange)
+
+    DisposableEffect(interactive) {
+        onDispose {
+            currentOnPress(false)
+        }
+    }
+
     val inputMod = if (interactive) {
-        Modifier.pointerInput(glyph) {
+        Modifier.pointerInput(interactive) {
             awaitEachGesture {
-                while (true) {
-                    val ev = awaitPointerEvent()
-                    val anyDown = ev.changes.any { it.pressed }
-                    ev.changes.forEach { it.consume() }
-                    onPressChange(anyDown)
-                    if (!anyDown) break
+                var isDown = false
+                try {
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val anyDown = ev.changes.any { it.pressed }
+                        ev.changes.forEach { it.consume() }
+                        if (anyDown != isDown) {
+                            isDown = anyDown
+                            currentOnPress(anyDown)
+                        }
+                        if (!anyDown) break
+                    }
+                } finally {
+                    if (isDown) {
+                        currentOnPress(false)
+                    }
                 }
             }
         }
@@ -1281,34 +1331,54 @@ private fun LiquidGlassDpad(
     onMaskChange: (Int) -> Unit
 ) {
     val g = glassGlow.coerceIn(0.20f, 1.40f)
+    val currentOnMask by rememberUpdatedState(onMaskChange)
+
+    DisposableEffect(interactive) {
+        onDispose {
+            currentOnMask(0)
+        }
+    }
+
     val dpadTouchMod = if (interactive) {
-        Modifier.pointerInput(Unit) {
+        Modifier.pointerInput(interactive) {
             awaitEachGesture {
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val pressed = event.changes.firstOrNull { it.pressed }
-                    if (pressed == null) {
-                        onMaskChange(0)
-                        break
+                var activePointerId: PointerId? = null
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val tracked = if (activePointerId != null) {
+                            event.changes.firstOrNull { it.id == activePointerId && it.pressed }
+                        } else {
+                            null
+                        }
+                        val pointer = tracked ?: event.changes.firstOrNull { it.pressed }
+                        if (pointer == null) {
+                            activePointerId = null
+                            currentOnMask(0)
+                            break
+                        }
+                        activePointerId = pointer.id
+                        pointer.consume()
+                        val cx = this.size.width * 0.5f
+                        val cy = this.size.height * 0.5f
+                        val dx = pointer.position.x - cx
+                        val dy = pointer.position.y - cy
+                        val dist = hypot(dx, dy)
+                        val deadzone = this.size.width * 0.12f
+                        if (dist < deadzone) {
+                            currentOnMask(0)
+                        } else {
+                            val deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble()))
+                            var mask = 0
+                            if (deg in -67.5..67.5) mask = mask or NativeBridge.GBA_MASK_RIGHT
+                            if (deg >= 112.5 || deg <= -112.5) mask = mask or NativeBridge.GBA_MASK_LEFT
+                            if (deg in 22.5..157.5) mask = mask or NativeBridge.GBA_MASK_DOWN
+                            if (deg in -157.5..-22.5) mask = mask or NativeBridge.GBA_MASK_UP
+                            currentOnMask(mask)
+                        }
                     }
-                    pressed.consume()
-                    val cx = this.size.width * 0.5f
-                    val cy = this.size.height * 0.5f
-                    val dx = pressed.position.x - cx
-                    val dy = pressed.position.y - cy
-                    val dist = hypot(dx, dy)
-                    val deadzone = this.size.width * 0.13f
-                    if (dist < deadzone) {
-                        onMaskChange(0)
-                    } else {
-                        val deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble()))
-                        var mask = 0
-                        if (deg in -67.5..67.5) mask = mask or NativeBridge.GBA_MASK_RIGHT
-                        if (deg >= 112.5 || deg <= -112.5) mask = mask or NativeBridge.GBA_MASK_LEFT
-                        if (deg in 22.5..157.5) mask = mask or NativeBridge.GBA_MASK_DOWN
-                        if (deg in -157.5..-22.5) mask = mask or NativeBridge.GBA_MASK_UP
-                        onMaskChange(mask)
-                    }
+                } finally {
+                    currentOnMask(0)
                 }
             }
         }
@@ -1318,6 +1388,7 @@ private fun LiquidGlassDpad(
     Box(
         modifier = modifier
             .size(size)
+            .systemGestureExclusion()
             .clip(CircleShape)
             .then(dpadTouchMod)
     ) {

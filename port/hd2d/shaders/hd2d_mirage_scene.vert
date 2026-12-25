@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_mirage_scene.vert — Pass B (Diorama Mirage / Pokemon Style):
  * Projects ONE single continuous world quad through the telephoto tilted

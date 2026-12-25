@@ -1,4 +1,6 @@
 #version 450
+precision highp float;
+precision highp int;
 /*
  * hd2d_composite.frag — Pass 6: Final Presentation Composite (swap_w x swap_h).
  *
@@ -234,68 +236,66 @@ void main() {
     }
 
     /* === Final HD-2D Composition === */
-    vec3 litWorld = sampleLitWorld(vTexCoord, logicalSize, params.worldScrollAndTime.w);
-    litWorld += bloomRgb * params.gradingAndBloom.x;
+    /* Fast menu/title bypass: skip litWorld/atmosphere when effW == 0 (60 FPS on Adreno 610!) */
+    vec3 outRgb;
+    if (effW <= 0.001) {
+        outRgb = remasterMenuCrisp(vTexCoord, logicalSize);
+    } else {
+        vec3 litWorld = sampleLitWorld(vTexCoord, logicalSize, params.worldScrollAndTime.w);
+        litWorld += bloomRgb * params.gradingAndBloom.x;
 
-    /* 2D Volumetric Atmosphere anchored in World-Space (God Rays + Low Fog) */
-    if (params.atmoParams.z > 0.5) {
-        vec2 worldPx = vTexCoord * logicalSize + params.worldScrollAndTime.xy;
-        float t = params.worldScrollAndTime.z;
+        /* 2D Volumetric Atmosphere anchored in World-Space (God Rays + Low Fog) */
+        if (params.atmoParams.z > 0.5) {
+            vec2 worldPx = vTexCoord * logicalSize + params.worldScrollAndTime.xy;
+            float t = params.worldScrollAndTime.z;
 
-        /* A. Diagonal God Rays (DQ III HD-2D): anchored in world-space, soft shafts
-         * descending diagonally from upper-left canopy/window openings. */
-        float rayOp = params.atmoParams.x;
-        if (rayOp > 0.005) {
-            float diagCoord = worldPx.x * 0.78 - worldPx.y * 0.56;
-            float shaft1 = sin(diagCoord * 0.065 + 0.4) * 0.5 + 0.5;
-            float shaft2 = sin(diagCoord * 0.125 - 1.3 + t * 0.14) * 0.5 + 0.5;
-            float beam = pow(shaft1, 3.0) * 0.65 + pow(shaft2, 4.0) * 0.35;
-            /* Fade smoothly toward bottom of screen so shafts feel like upper canopy/windows. */
-            float vertFade = smoothstep(0.95, 0.10, vTexCoord.y) * smoothstep(0.0, 0.08, vTexCoord.y);
-            float shimmer = 0.88 + 0.12 * sin(t * 0.65 + diagCoord * 0.02);
-            vec3 rayColor = (biome == 1) ? vec3(0.98, 1.00, 0.78)
-                          : (biome == 2) ? vec3(1.00, 0.90, 0.66)
-                          : (biome == 4) ? vec3(1.00, 0.55, 0.25)
-                          : vec3(0.95, 0.97, 1.00);
-            litWorld += rayColor * (beam * vertFade * shimmer * rayOp * 0.55);
+            float rayOp = params.atmoParams.x;
+            if (rayOp > 0.005) {
+                float diagCoord = worldPx.x * 0.78 - worldPx.y * 0.56;
+                float shaft1 = sin(diagCoord * 0.065 + 0.4) * 0.5 + 0.5;
+                float shaft2 = sin(diagCoord * 0.125 - 1.3 + t * 0.14) * 0.5 + 0.5;
+                float s1 = clamp(shaft1, 0.0, 1.0);
+                float s2 = clamp(shaft2, 0.0, 1.0);
+                float s2_2 = s2 * s2;
+                float beam = (s1 * s1 * s1) * 0.65 + (s2_2 * s2_2) * 0.35;
+                float vertFade = smoothstep(0.95, 0.10, vTexCoord.y) * smoothstep(0.0, 0.08, vTexCoord.y);
+                float shimmer = 0.88 + 0.12 * sin(t * 0.65 + diagCoord * 0.02);
+                vec3 rayColor = (biome == 1) ? vec3(0.98, 1.00, 0.78)
+                              : (biome == 2) ? vec3(1.00, 0.90, 0.66)
+                              : (biome == 4) ? vec3(1.00, 0.55, 0.25)
+                              : vec3(0.95, 0.97, 1.00);
+                litWorld += rayColor * (beam * vertFade * shimmer * rayOp * 0.55);
+            }
+
+            float fogOp = params.atmoParams.y;
+            if (fogOp > 0.005) {
+                vec2 fUv1 = worldPx * 0.014 + vec2(t * 0.09, -t * 0.03);
+                vec2 fUv2 = worldPx * 0.026 + vec2(-t * 0.06, t * 0.04);
+                float mist = vNoise(fUv1) * 0.62 + vNoise(fUv2) * 0.38;
+                mist = smoothstep(0.32, 0.88, mist);
+                float edgeStrat = mix(0.55, 1.15, smoothstep(0.15, 0.95, vTexCoord.y));
+                float sceneLuma = dot(litWorld, vec3(0.299, 0.587, 0.114));
+                float blackGuard = smoothstep(0.03, 0.18, sceneLuma);
+                float fAlpha = clamp(mist * edgeStrat * fogOp * 0.45 * blackGuard, 0.0, 0.28);
+                litWorld = mix(litWorld, max(litWorld, params.fogColorAndDark.rgb * (0.55 + 0.45 * sceneLuma)), fAlpha);
+            }
         }
 
-        /* B. Layered Low Animated Fog (Eastward): two slow world-space mist layers
-         * blended with contrast-preserving weighting so deep blacks NEVER turn grey! */
-        float fogOp = params.atmoParams.y;
-        if (fogOp > 0.005) {
-            vec2 fUv1 = worldPx * 0.014 + vec2(t * 0.09, -t * 0.03);
-            vec2 fUv2 = worldPx * 0.026 + vec2(-t * 0.06, t * 0.04);
-            float mist = vNoise(fUv1) * 0.62 + vNoise(fUv2) * 0.38;
-            mist = smoothstep(0.32, 0.88, mist);
-            /* Subtle depth stratification (heavier near lower/outer edges, clear center). */
-            float edgeStrat = mix(0.55, 1.15, smoothstep(0.15, 0.95, vTexCoord.y));
-            /* Contrast guard: fade fog down in near-black voids so blacks stay ink-rich. */
-            float sceneLuma = dot(litWorld, vec3(0.299, 0.587, 0.114));
-            float blackGuard = smoothstep(0.03, 0.18, sceneLuma);
-            float fAlpha = clamp(mist * edgeStrat * fogOp * 0.45 * blackGuard, 0.0, 0.28);
-            litWorld = mix(litWorld, max(litWorld, params.fogColorAndDark.rgb * (0.55 + 0.45 * sceneLuma)), fAlpha);
+        litWorld = softHighlightRolloff(litWorld);
+        litWorld = applyBiomeGrade(litWorld, params.gradingAndBloom.y, biome);
+
+        float vigStr = params.gradingAndBloom.z;
+        if (vigStr > 0.001) {
+            vec2 centered = vTexCoord - 0.5;
+            float d2 = dot(centered, centered);
+            float vig = 1.0 - smoothstep(0.18, 0.68, d2) * vigStr;
+            litWorld *= vig;
         }
+
+        vec3 hd2dFinal = mix(litWorld, hudRgba.rgb, hudRgba.a);
+        vec3 menuCrisp = (effW < 0.98) ? remasterMenuCrisp(vTexCoord, logicalSize) : origRgb;
+        outRgb = mix(menuCrisp, hd2dFinal, effW);
     }
-
-    litWorld = softHighlightRolloff(litWorld);
-    litWorld = applyBiomeGrade(litWorld, params.gradingAndBloom.y, biome);
-
-    /* Subtle radial vignette (stronger in dungeons/dark rooms, almost invisible in overworld). */
-    float vigStr = params.gradingAndBloom.z;
-    if (vigStr > 0.001) {
-        vec2 centered = vTexCoord - 0.5;
-        float d2 = dot(centered, centered);
-        float vig = 1.0 - smoothstep(0.18, 0.68, d2) * vigStr;
-        litWorld *= vig;
-    }
-
-    /* Composite 100% pure, unlit, unbloomed, unblurred HUD over the lit world. */
-    vec3 hd2dFinal = mix(litWorld, hudRgba.rgb, hudRgba.a);
-
-    /* Crisp remastered menu/title rendering when outside gameplay (effW -> 0). */
-    vec3 menuCrisp = (effW < 0.98) ? remasterMenuCrisp(vTexCoord, logicalSize) : origRgb;
-    vec3 outRgb = mix(menuCrisp, hd2dFinal, effW);
 
     /* Split-Screen 50/50 comparison mode: left = Original, right = HD-2D. */
     if (params.splitAndDebug.x > 0.5) {
@@ -308,5 +308,6 @@ void main() {
         }
     }
 
-    oColor = vec4(outRgb, 1.0);
+    bvec3 bad = bvec3(isnan(outRgb.x) || isinf(outRgb.x), isnan(outRgb.y) || isinf(outRgb.y), isnan(outRgb.z) || isinf(outRgb.z));
+    oColor = vec4(clamp(mix(outRgb, vec3(0.0), bad), 0.0, 1.0), 1.0);
 }
