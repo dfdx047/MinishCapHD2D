@@ -8,6 +8,7 @@
 #include "hd2d_world.h"
 #include "port_hd2d.h"
 
+#include <cstdio>
 #include <imgui.h>
 
 extern "C" {

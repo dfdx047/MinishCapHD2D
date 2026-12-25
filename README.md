@@ -9,7 +9,9 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v1.0.0-2ecc71?style=for-the-badge" alt="Version v1.0.0">
+  <img src="https://img.shields.io/badge/Version-v1.1.0-2ecc71?style=for-the-badge" alt="Version v1.1.0">
+  <img src="https://img.shields.io/github/downloads/dfdx047/MinishCapHD2D/total?style=for-the-badge&color=27ae60" alt="Total Downloads">
+  <img src="https://img.shields.io/badge/Android-9%20--%2017%20(arm64)-3ddc84?style=for-the-badge" alt="Android 9-17">
   <img src="https://img.shields.io/badge/Graphics-Vulkan%201.1%20HD--2D-f1c40f?style=for-the-badge" alt="Vulkan 1.1 HD-2D">
   <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20Android-3498db?style=for-the-badge" alt="Windows, Linux & Android">
   <img src="https://img.shields.io/badge/Performance-Up%20to%20120%2F144%2B%20FPS-9b59b6?style=for-the-badge" alt="120/144+ FPS">
@@ -61,7 +63,12 @@ It preserves every crisp pixel and faithful color of the 2004 Game Boy Advance c
 - **Pixel-Silhouette Organic Shadows:** True multi-layer outdoor shadows cast from `BG1` & `OBJ` silhouettes with deterministic 5-tap smoothing — zero blocky artifacts, zero grain, zero pop-in.
 - **Dynamic Atmosphere:** Moving cloud shadows, directional sunbeams, low ground mist, and floating `✦` firefly/ember particles tuned per biome (Hyrule Field, Hyrule Town, Minish Woods, Lake Hylia, Deepwood Shrine, Cave of Flames).
 - **HDR Water & Magma Shaders:** Specular reflections, shoreline foam, and incandescent lava bloom in RGBA16F HDR (with automatic `R11G11B10F` / `RGBA8` fallback for all mobile GPUs).
-- **100% Faithful Interiors:** Clean, warm lighting inside houses and interiors with zero unwanted outdoor cloud/shadow bleed.
+- **Physical Interior Remaster + Full Day/Night Inside Rooms:** Atmospheric dimmed interiors where real physical sources (Smith's House forge + sparks, hearths, ovens, lamps, sunlit/moonlit windows & doorways) illuminate rooms with directional shadows and 8-tap Contact AO — fully synchronized with the live 6-phase Day/Night cycle.
+- **Living World (Gusting Wind & 24-Min Day/Night Cycle):** Intermittent outdoor wind gusts swaying foliage canopies, tall grass, and ground wind streaks, plus a continuous 6-phase Day/Night spline (Dawn, Morning, Noon, Golden Hour, Dusk, Silver-Blue Moonlight Night with fireflies) with quick time presets.
+- **Native Expanded Portrait & Stretch-Free Ultrawide (20:9 / 21:9):** True 1:1 vertical viewport expansion with dedicated ergonomic portrait touch controls, bottom-drawer Live Studio overlay, live Landscape ↔ Portrait rotation without restarting, and zero-stretch Ultrawide support.
+- **Adreno 610 / Entry-Mobile Extreme Perf Fast Path:** CPU-MRT + 2-pass RGBA8 zero-spill mobile shaders delivering **60 FPS (16.5 ms)** on Xiaomi Mi A3 (Snapdragon 665 / Adreno 610) — a **32× speedup** from 1.9 FPS!
+- **Complete Embedded PT-BR Translation + Pixel-Art HUD:** 100% of all 80 text tables (2,909 non-empty slots, 0 control-code errors, full Portuguese accents) + 15 pixel-art 4bpp HUD R/A/B button sprites (`Rolar`, `Falar`, `Abrir`, `Ler`, `Erguer`, `OPÇÕES`, etc.), selectable directly from the Android Launcher Main Tab or PC F8 menu (with external `.bps/.ips/.ups` patch priority preserved).
+- **Full Manual Graphics Studio (Custom Profile):** Expose every knob individually in both Launcher & Live Side Overlay (`Light`, `Balanced`, `Maximum`, auto-`Custom`), with per-section & global reset, internal scale (`Auto / 1×–4×`), shadow/AO/bloom/lighting toggles, particle limit (`Off / 32–160`), and Interior Darkness / Light Strength sliders.
 - **Dedicated Tilt-Shift Toggle:** Optional Diorama Tilt-Shift depth-of-field with true **zero-cost GPU bypass** when disabled.
 - **Live 50/50 Split Comparison & Instant Original ↔ HD-2D Toggle:** Compare Original GBA and HD-2D side-by-side live without restarting (`F2` on Linux, Live Overlay on Android).
 

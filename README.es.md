@@ -9,7 +9,9 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Versi%C3%B3n-v1.0.0-2ecc71?style=for-the-badge" alt="Versión v1.0.0">
+  <img src="https://img.shields.io/badge/Versi%C3%B3n-v1.1.0-2ecc71?style=for-the-badge" alt="Versión v1.1.0">
+  <img src="https://img.shields.io/github/downloads/dfdx047/MinishCapHD2D/total?style=for-the-badge&color=27ae60" alt="Total Downloads">
+  <img src="https://img.shields.io/badge/Android-9%20--%2017%20(arm64)-3ddc84?style=for-the-badge" alt="Android 9-17">
   <img src="https://img.shields.io/badge/Gr%C3%A1ficos-Vulkan%201.1%20HD--2D-f1c40f?style=for-the-badge" alt="Vulkan 1.1 HD-2D">
   <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Linux%20%7C%20Android-3498db?style=for-the-badge" alt="Windows, Linux & Android">
   <img src="https://img.shields.io/badge/Rendimiento-Hasta%20120%2F144%2B%20FPS-9b59b6?style=for-the-badge" alt="Hasta 120/144+ FPS">
@@ -61,7 +63,12 @@ Conserva el pixel art nítido y la paleta fiel del clásico de Game Boy Advance 
 - **Sombras Orgánicas por Silueta Real:** Sombras exteriores multicapa proyectadas desde las siluetas reales de `BG1` y `OBJ` con suavizado determinista de 5 muestras — sin bloques 16×16, sin ruido y sin cortes en los bordes.
 - **Atmósfera Dinámica por Bioma:** Sombras de nubes en movimiento, rayos solares direccionales, niebla baja y partículas `✦` ajustadas por zona (Hyrule Field, Hyrule Town, Minish Woods, Lake Hylia, Deepwood Shrine, Cave of Flames).
 - **Shaders de Agua y Magma en HDR:** Reflejos especulares, espuma costera y bloom de lava en RGBA16F (con respaldo automático `R11G11B10F` / `RGBA8` para todas las GPUs móviles).
-- **Interiores 100% Fieles:** Iluminación limpia y cálida dentro de casas e interiores sin filtración de sombras o nubes exteriores.
+- **Remaster Físico de Interiores + Día/Noche Interno:** Interiores más íntimos donde fuentes reales (fragua de Smith con chispas, chimeneas, hornos, lámparas y ventanas/puertas solares o bajo luz de luna) iluminan la sala con sombras direccionales y Contact AO en sincronía con el ciclo Día/Noche.
+- **Mundo Vivo (Viento en Ráfagas y Ciclo Día/Noche de 24 min):** Ráfagas intermitentes que mecen copas de árboles y hierba alta + ciclo continuo de 6 fases con atajos rápidos.
+- **Modo Retrato Nativo Expandido y Ultrawide 20:9/21:9 sin Estirar:** Rotación en vivo Paisaje ↔ Retrato sin reiniciar y controles verticales dedicados.
+- **Optimización Extrema Móvil (Adreno 610 / Mi A3):** Pipeline rápido CPU-MRT + 2-pass RGBA8 logrando **60–61 FPS (16.5 ms)** en Xiaomi Mi A3 (ganancia de **32×**).
+- **Traducción PT-BR 100% Integrada + HUD Pixel Art:** 80/80 tablas completas con acentos + 15 sprites 4bpp del HUD, seleccionable directamente desde la pestaña principal del Launcher o F8 en PC.
+- **Estudio Gráfico Manual Completo (Perfil Personalizado):** Todos los controles individuales sincronizados entre Launcher y Side Overlay con restablecimiento por sección y general.
 - **Interruptor Dedicado de Desenfoque Tilt-Shift:** Desenfoque Diorama opcional con **bypass real en GPU (coste cero)** al desactivarlo.
 - **Comparación 50/50 en Vivo y Cambio Instantáneo Original ↔ HD-2D:** Alterna sin reiniciar (`F2` en Linux o desde el Overlay Lateral en Android).
 
