@@ -1544,8 +1544,8 @@ extern "C" bool Port_HD2D_NeedsSourceFramebuffer(void) {
         return true;
     }
     /* Only skip CPU VirtuaPPU + sSourceTexture upload during active full-effect gameplay
-     * (never in menus, fades, transitions, or clean interiors where original_tex is shown). */
-    if (!sTelemetry.active || !sTelemetry.is_gameplay || sWorld.is_clean_interior ||
+     * (never in menus or fades where original_tex is shown). */
+    if (!sTelemetry.active || !sTelemetry.is_gameplay ||
         sTelemetry.effect_weight < 0.98f || !Hd2d_Diorama_IsApplicable()) {
         return true;
     }
@@ -1781,12 +1781,10 @@ bool Port_HD2D_Present(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swap_tex, int 
     sTelemetry.light_w = sGpu.light_w;
     sTelemetry.light_h = sGpu.light_h;
 
-    /* Fast menu/title/file-select & clean-interior bypass: when outside gameplay
-     * (effect_weight == 0) OR inside a clean house/shop interior (where composite
-     * outputs pure sharp original_tex), skip UploadFrameGpuData + Pass 1 (8-SSBO MRT)
-     * + Diorama passes completely (7 FPS -> 60 FPS on Adreno 610!). */
+    /* Fast menu/title/file-select bypass: when outside gameplay (effect_weight == 0),
+     * skip MRT + Diorama passes completely (60 FPS in menus on all GPUs!). */
     const bool menuFastPath =
-        ((!sWorld.is_gameplay && sWorld.effect_weight <= 0.001f) || sWorld.is_clean_interior) &&
+        (!sWorld.is_gameplay && sWorld.effect_weight <= 0.001f) &&
         cfg->debug_view == HD2D_DEBUG_FINAL;
 
     if (!sGpu.targets_cleared) {

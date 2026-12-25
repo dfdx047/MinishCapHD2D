@@ -88,13 +88,15 @@ void main() {
     highp vec2 roomPx = vec2(vWorld.x, vWorld.z * invZ);
     highp vec2 screenPx = clampedUv * logicalSize;
 
-    /* 8x8 MaterialMap lookup (water / lava / swamp / ice / tall grass). */
+    /* 8x8 MaterialMap lookup (water / lava / swamp / ice / tall grass / interior Contact AO). */
     highp vec2 matUv = ((screenPx + u.occInfoAndWater.xy) * 0.125) / max(u.occInfoAndWater.zw, vec2(1.0));
     int matId = 0;
     int auxVal = 0;
+    float occVal = 0.0;
     if (matUv.x >= 0.0 && matUv.x <= 1.0 && matUv.y >= 0.0 && matUv.y <= 1.0) {
         vec4 mc = texture(uMatTex, matUv);
         matId = int(floor(mc.r * 255.0 / 25.0 + 0.5));
+        occVal = mc.b;
         auxVal = int(floor(mc.a * 255.0 + 0.5));
     }
 
@@ -134,9 +136,22 @@ void main() {
         }
     }
 
-    /* 3-step organic BG1 canopy & character shadow raymarch (3 texture fetches total!). */
+    /* 3-step organic BG1 canopy & character shadow raymarch + lightweight Interior Contact AO & shadow! */
     float shadowVis = 1.0;
-    if (biome <= 1 && !isBg1Canopy && u.sunDirAndShadow.w > 0.005) {
+    float contactAo = 1.0;
+    if (biome == 2 && !isEntity && occVal < 0.40) {
+        highp vec2 invOcc = 1.0 / max(u.occInfoAndWater.zw, vec2(1.0));
+        float n1 = texture(uMatTex, clamp(matUv + vec2( invOcc.x, 0.0), vec2(0.0), vec2(1.0))).b
+                 + texture(uMatTex, clamp(matUv + vec2(-invOcc.x, 0.0), vec2(0.0), vec2(1.0))).b
+                 + texture(uMatTex, clamp(matUv + vec2( 0.0, invOcc.y), vec2(0.0), vec2(1.0))).b
+                 + texture(uMatTex, clamp(matUv + vec2( 0.0,-invOcc.y), vec2(0.0), vec2(1.0))).b;
+        contactAo = clamp(1.0 - smoothstep(0.15, 0.85, n1 * 0.25) * u.shadowTintAndAO.w * 0.30, 0.72, 1.0);
+        if (u.sunDirAndShadow.w > 0.005) {
+            highp vec2 eUv = clamp(clampedUv + vec2(0.0, 3.0 * invLog.y), vec2(0.002), vec2(0.998));
+            float ent = step(0.5, texture(uWorldMeta, eUv).b);
+            shadowVis = 1.0 - ent * 0.36 * u.sunDirAndShadow.w;
+        }
+    } else if (biome <= 1 && !isBg1Canopy && u.sunDirAndShadow.w > 0.005) {
         highp vec2 s2d = vec2(u.sunDirAndShadow.x, u.sunDirAndShadow.z);
         highp float sl = max(length(s2d), 1e-4);
         s2d /= sl;
@@ -152,7 +167,7 @@ void main() {
         shadowVis = 1.0 - clamp(occ * u.sunDirAndShadow.w, 0.0, 0.88);
     }
 
-    vec3 ambRgb = u.ambientAndBiome.rgb;
+    vec3 ambRgb = u.ambientAndBiome.rgb * contactAo;
     vec3 sunlit = ambRgb + u.sunColorAndSoft.rgb;
     float shadeFloor = (biome == 1) ? 0.52 : ((biome == 0) ? 0.58 : 0.78);
     vec3 shadowFill = ambRgb * mix(vec3(1.0), u.shadowTintAndAO.rgb, 0.88) * shadeFloor;

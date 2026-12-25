@@ -307,7 +307,62 @@ void main() {
     }
 
     float rawShadow = 1.0;
-    if (biome <= 1 && u.sunDirAndShadow.w > 0.005) {
+    vec2 interiorDomDir = vec2(0.0, 0.85);
+    if (biome == 2) {
+        /* Bloco 5 Physical Interior Remaster:
+         * Find nearest dominant interior light source (fireplace, forge, lamp, window, doorway)
+         * and cast soft grounded shadows on furniture, walls, Link & NPCs away from that light! */
+        int ilCount = min(int(u.scrollAndTime.w + 0.5), 16);
+        float bestWeight = 0.0;
+        for (int i = 0; i < 16; ++i) {
+            if (i >= ilCount) break;
+            vec4 pdi = lightBuf.lights[i].posRadInt;
+            vec2 toL = vec2(pdi.x - vWorld.x, (pdi.y - vWorld.z) * invZScale);
+            float d = length(toL);
+            float rad = max(pdi.z, 1.0);
+            if (d < rad * 1.45 && d > 1.5) {
+                float w = pdi.w * (1.0 - d / (rad * 1.45));
+                if (w > bestWeight) {
+                    bestWeight = w;
+                    interiorDomDir = toL / d;
+                }
+            }
+        }
+        if (u.sunDirAndShadow.w > 0.005 && !isBg1Canopy) {
+            vec2 invLog = 1.0 / logicalSize;
+            vec2 perpI = vec2(-interiorDomDir.y, interiorDomDir.x);
+            float occI = 0.0;
+            /* 1. Grounded character/NPC directional shadow away from dominant interior light */
+            if (!isEntity && occVal < 0.45) {
+                vec2 footOff = vec2(0.0, 3.5 * invLog.y);
+                for (int s = 0; s < 4; ++s) {
+                    float dpx = 2.0 + float(s) * 2.2;
+                    vec2 sUv = clamp((screenPx + interiorDomDir * dpx) * invLog, vec2(0.002), vec2(0.998));
+                    float e0 = step(0.5, texture(uWorldMeta, sUv).b)
+                             * (1.0 - step(0.5, texture(uWorldMeta, clamp(sUv + footOff, vec2(0.002), vec2(0.998))).b));
+                    float e1 = step(0.5, texture(uWorldMeta, clamp(sUv + perpI * invLog, vec2(0.002), vec2(0.998))).b);
+                    float e2 = step(0.5, texture(uWorldMeta, clamp(sUv - perpI * invLog, vec2(0.002), vec2(0.998))).b);
+                    float cov = e0 * 0.56 + (e1 + e2) * 0.22;
+                    occI = max(occI, cov * (1.0 - float(s) * 0.20) * 0.58);
+                }
+                /* 2. Soft furniture/table/bed/wall cast shadow onto wooden/stone floor */
+                for (int s = 0; s < 4; ++s) {
+                    float dpx = 3.5 + float(s) * 3.0;
+                    vec2 fPx = screenPx + interiorDomDir * dpx;
+                    vec2 fMatUv = ((fPx + u.occInfoAndWater.xy) * (1.0 / 8.0)) / u.occInfoAndWater.zw;
+                    if (fMatUv.x >= 0.0 && fMatUv.x <= 1.0 && fMatUv.y >= 0.0 && fMatUv.y <= 1.0) {
+                        float fOcc = texture(uMatTex, fMatUv).b;
+                        if (fOcc > 0.45) {
+                            float fCont = bg2StructContour(texture(uWorldColor, clamp(fPx * invLog, vec2(0.002), vec2(0.998))).rgb);
+                            float w = (0.45 + 0.55 * fCont) * (1.0 - float(s) * 0.20) * 0.42;
+                            occI = max(occI, w);
+                        }
+                    }
+                }
+            }
+            rawShadow = 1.0 - clamp(occI, 0.0, 0.62);
+        }
+    } else if (biome <= 1 && u.sunDirAndShadow.w > 0.005) {
         vec2 sun2d = vec2(u.sunDirAndShadow.x, u.sunDirAndShadow.z);
         float sunLen = length(sun2d);
         sun2d = (sunLen > 1e-4) ? (sun2d / sunLen) : vec2(0.55, 0.83);
@@ -463,10 +518,28 @@ void main() {
     }
     float shadowVis = mix(1.0, rawShadow, effShadowStr);
 
-    /* === Deep Organic Ground Contact AO (Dungeons/Caves ONLY — 0% in Outdoors to guarantee ZERO tile grid!) === */
+    /* === Deep Organic Ground Contact AO ===
+     * - Biome 0/1 (Outdoors): 0% tile-grid AO (zero 16x16 boxes!)
+     * - Biome 2 (Remastered Interiors): smooth 8-tap sub-quadrant Contact AO hugging bases
+     *   of walls, tables, beds, shelves, counters, chests & pots!
+     * - Biome 3/4 (Dungeons/Caves): VirtualHeightTex crevice AO */
     float contactAo = 1.0;
     float aoStr = (biome <= 1) ? 0.0 : u.shadowTintAndAO.w;
-    if (aoStr > 0.005 && !isEntity && !isWater && !isLava && hNorm < 0.48) {
+    if (biome == 2 && aoStr > 0.005 && !isEntity && !isWater && !isLava && occVal < 0.40) {
+        vec2 invOcc = 1.0 / max(u.occInfoAndWater.zw, vec2(1.0));
+        vec2 c1 = vec2(0.85) * invOcc;
+        vec2 c2 = vec2(1.45) * invOcc;
+        float n1 = texture(uMatTex, clamp(matUv + vec2( c1.x, 0.0), vec2(0.0), vec2(1.0))).b
+                 + texture(uMatTex, clamp(matUv + vec2(-c1.x, 0.0), vec2(0.0), vec2(1.0))).b
+                 + texture(uMatTex, clamp(matUv + vec2( 0.0, c1.y), vec2(0.0), vec2(1.0))).b
+                 + texture(uMatTex, clamp(matUv + vec2( 0.0,-c1.y), vec2(0.0), vec2(1.0))).b;
+        float n2 = texture(uMatTex, clamp(matUv + vec2( c2.x, c2.y) * 0.707, vec2(0.0), vec2(1.0))).b
+                 + texture(uMatTex, clamp(matUv + vec2(-c2.x, c2.y) * 0.707, vec2(0.0), vec2(1.0))).b
+                 + texture(uMatTex, clamp(matUv + vec2( c2.x,-c2.y) * 0.707, vec2(0.0), vec2(1.0))).b
+                 + texture(uMatTex, clamp(matUv + vec2(-c2.x,-c2.y) * 0.707, vec2(0.0), vec2(1.0))).b;
+        float aoHalo = clamp(n1 * 0.15 + n2 * 0.09, 0.0, 1.0);
+        contactAo = clamp(1.0 - smoothstep(0.10, 0.78, aoHalo) * aoStr * 0.34, 0.68, 1.0);
+    } else if (biome >= 3 && aoStr > 0.005 && !isEntity && !isWater && !isLava && hNorm < 0.48) {
         vec2 invRoom = 1.0 / max(u.roomAndMaxH.xy, vec2(16.0));
         vec2 duv1 = vec2(6.0) * invRoom;
         vec2 duv2 = vec2(11.5) * invRoom;
@@ -499,7 +572,9 @@ void main() {
         vec2 g2 = vec2(lL - lR, lU - lD);
         float edgeGate = smoothstep(0.045, 0.16, length(g2));
         vec3 pNorm = safeNormalize3(vec3(g2.x * (2.5 * normalStr), 1.0, g2.y * (2.5 * normalStr)), vec3(0.0, 1.0, 0.0));
-        vec3 sunN = safeNormalize3(vec3(u.sunDirAndShadow.x, max(u.sunDirAndShadow.y, 0.35), u.sunDirAndShadow.z), vec3(0.0, 1.0, 0.0));
+        vec3 sunN = (biome == 2)
+            ? safeNormalize3(vec3(interiorDomDir.x, 0.62, interiorDomDir.y), vec3(0.0, 0.8, 0.6))
+            : safeNormalize3(vec3(u.sunDirAndShadow.x, max(u.sunDirAndShadow.y, 0.35), u.sunDirAndShadow.z), vec3(0.0, 1.0, 0.0));
         float ndl = clamp(dot(pNorm, sunN) - dot(vec3(0.0, 1.0, 0.0), sunN), -0.42, 0.42) * edgeGate;
         /* Sun-facing slopes get warm golden bevel highlight; opposite slopes deepen cleanly */
         vec3 bevelCol = (ndl >= 0.0) ? vec3(1.06, 1.02, 0.92) : vec3(0.86, 0.93, 1.06);

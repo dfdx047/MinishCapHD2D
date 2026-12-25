@@ -2119,10 +2119,10 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
     const float flatNorm[3] = { 0.0f, 1.0f, 0.0f };
 
     const bool isOutdoorScene = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
-    /* In outdoor Mirage mode (default remaster), Pass A is skipped and Pass B reads only
-     * WorldColor/WorldMeta/MatTex/HeightTex -> skip per-frame 128-OAM decode and 162 KB
-     * VRAM/Map/Palette uploads completely once static textures are initialized! */
-    const bool mirageOutdoorFastUpload = (mirageMode && isOutdoorScene && sD.static_tex_cleared);
+    const bool isInteriorScene = (world->biome == HD2D_BIOME_INTERIOR);
+    /* In outdoor & remastered interior Mirage mode, Pass A is skipped (organic raymarch
+     * shadows + smooth 8x8 Contact AO run directly in Pass B with zero 16x16 shadow boxes!). */
+    const bool mirageOutdoorFastUpload = (mirageMode && (isOutdoorScene || isInteriorScene) && sD.static_tex_cleared);
 
     int dynN = 0;
     if (!mirageOutdoorFastUpload) {
@@ -2430,7 +2430,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
      * Skipped in clean house interiors AND in outdoor Mirage mode (where organic
      * pixel-silhouette raymarch shadows run directly in Pass B with zero 16x16 boxes!).
      * ========================================================================= */
-    if (!world->is_clean_interior && !(mirageMode && isOutdoorScene)) {
+    if (!(mirageMode && (isOutdoorScene || isInteriorScene))) {
         SDL_GPUDepthStencilTargetInfo dep{};
         dep.texture = sD.shadow_tex;
         dep.clear_depth = 1.0f;
@@ -2471,9 +2471,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
      * Skipped completely in clean house/shop interiors (renders 100% clean original
      * sharp-bilinear widescreen + pure 2D isolated HUD in Pass E!).
      * ========================================================================= */
-    if (world->is_clean_interior) {
-        /* Complete bypass: zero shadows, Contact AO, fake lights, clouds, fog, bloom, DoF. */
-    } else if (mirageMode && mirageVertCount > 0) {
+    if (mirageMode && mirageVertCount > 0) {
         SDL_GPUColorTargetInfo ct{};
         ct.texture = sD.scene_tex;
         ct.clear_color = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -2481,7 +2479,7 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
         ct.store_op = SDL_GPU_STOREOP_STORE;
 
         const bool isOutdoor = (world->biome == HD2D_BIOME_OVERWORLD || world->biome == HD2D_BIOME_FOREST);
-        const float biomeShadowMul = isOutdoor ? 1.0f : (world->biome == HD2D_BIOME_INTERIOR ? 0.0f : 0.45f);
+        const float biomeShadowMul = isOutdoor ? 1.0f : (world->biome == HD2D_BIOME_INTERIOR ? 0.72f : 0.45f);
         const float ambMul = cfg->ambient_intensity;
 
         MirageSceneUbo mu{};
@@ -2526,16 +2524,18 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
                 mu.shadowTintAndAO[2] = 0.78f;
             }
         } else if (world->biome == HD2D_BIOME_INTERIOR) {
-            /* Warm, cozy, crisp interiors with gentle window sunlight contrast. */
-            mu.sunColorAndSoft[0] = 0.32f * ambMul;
-            mu.sunColorAndSoft[1] = 0.27f * ambMul;
-            mu.sunColorAndSoft[2] = 0.19f * ambMul;
-            mu.ambientAndBiome[0] = 0.64f * ambMul;
-            mu.ambientAndBiome[1] = 0.60f * ambMul;
-            mu.ambientAndBiome[2] = 0.58f * ambMul;
-            mu.shadowTintAndAO[0] = 0.54f;
-            mu.shadowTintAndAO[1] = 0.58f;
-            mu.shadowTintAndAO[2] = 0.72f;
+            /* Bloco 5 Physical Interior Remaster: cozy lower ambient so fireplaces, forges,
+             * lamps, and Day/Night windows genuinely drive the room's atmosphere & depth! */
+            const float nf = world->night_factor;
+            mu.sunColorAndSoft[0] = (0.20f - 0.08f * nf) * ambMul;
+            mu.sunColorAndSoft[1] = (0.18f - 0.07f * nf) * ambMul;
+            mu.sunColorAndSoft[2] = (0.14f - 0.03f * nf) * ambMul;
+            mu.ambientAndBiome[0] = (0.54f - 0.14f * nf) * ambMul;
+            mu.ambientAndBiome[1] = (0.50f - 0.11f * nf) * ambMul;
+            mu.ambientAndBiome[2] = (0.46f - 0.01f * nf) * ambMul;
+            mu.shadowTintAndAO[0] = 0.44f;
+            mu.shadowTintAndAO[1] = 0.44f;
+            mu.shadowTintAndAO[2] = 0.56f;
         } else {
             /* Deepwood Shrine / Cave of Flames / Twilight: deep indigo/wine shadows + vivid HDR lights. */
             const bool isLavaBiome = (world->biome == HD2D_BIOME_LAVA);
