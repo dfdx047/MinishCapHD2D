@@ -525,9 +525,11 @@ extern "C" {
 
 JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeConfigureLaunch(JNIEnv* env, jclass, jstring jDataDir,
                                                                               jstring jRomPath,
-                                                                              jboolean jIsTranslated) {
+                                                                              jboolean jIsTranslated,
+                                                                              jstring jGameLanguage) {
     const char* dataDir = jDataDir ? env->GetStringUTFChars(jDataDir, nullptr) : nullptr;
     const char* romPath = jRomPath ? env->GetStringUTFChars(jRomPath, nullptr) : nullptr;
+    const char* gameLang = jGameLanguage ? env->GetStringUTFChars(jGameLanguage, nullptr) : nullptr;
     {
         std::lock_guard<std::mutex> lk(sMail.mu);
         sMail.dataDir = dataDir ? dataDir : "";
@@ -537,13 +539,16 @@ JNIEXPORT void JNICALL Java_dev_picori_tmc_NativeBridge_nativeConfigureLaunch(JN
     if (dataDir && dataDir[0]) setenv("TMC_ANDROID_DATA_DIR", dataDir, 1);
     if (romPath && romPath[0]) setenv("TMC_BASEROM", romPath, 1);
     setenv("TMC_TRANSLATED_ROM", jIsTranslated == JNI_TRUE ? "1" : "0", 1);
+    setenv("TMC_GAME_LANGUAGE", (gameLang && gameLang[0]) ? gameLang : "original", 1);
     setenv("TMC_AUTOPLAY", "1", 1);
 
-    __android_log_print(ANDROID_LOG_INFO, kTag, "Launch configured: dataDir=%s rom=%s translated=%d",
-                        dataDir ? dataDir : "(null)", romPath ? romPath : "(null)", jIsTranslated == JNI_TRUE ? 1 : 0);
+    __android_log_print(ANDROID_LOG_INFO, kTag, "Launch configured: dataDir=%s rom=%s translated=%d gameLang=%s",
+                        dataDir ? dataDir : "(null)", romPath ? romPath : "(null)",
+                        jIsTranslated == JNI_TRUE ? 1 : 0, (gameLang && gameLang[0]) ? gameLang : "original");
 
     if (dataDir) env->ReleaseStringUTFChars(jDataDir, dataDir);
     if (romPath) env->ReleaseStringUTFChars(jRomPath, romPath);
+    if (gameLang) env->ReleaseStringUTFChars(jGameLanguage, gameLang);
 }
 
 /* Push ALL HD-2D & Diorama Mirage sliders/toggles atomically in one JNI call. */

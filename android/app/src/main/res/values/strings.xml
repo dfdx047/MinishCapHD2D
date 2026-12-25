@@ -274,4 +274,10 @@
     <string name="time_noon">Noon</string>
     <string name="time_sunset">Sunset</string>
     <string name="time_night">Night</string>
+    <string name="game_lang_section_title">Game Language</string>
+    <string name="game_lang_section_subtitle">Choose Original USA English or complete built-in Brazilian Portuguese (dialogues, menus, items &amp; HUD).</string>
+    <string name="game_lang_external_patch_priority">External ROM patch is currently active and takes priority over built-in language.</string>
+    <string name="game_lang_original">Original (USA English)</string>
+    <string name="game_lang_ptbr">Português (Brasil)</string>
+    <string name="status_lang_ptbr_embedded">PT-BR (Built-in)</string>
 </resources>

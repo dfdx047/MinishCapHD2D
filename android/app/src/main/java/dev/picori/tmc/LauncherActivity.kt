@@ -270,6 +270,7 @@ class LauncherActivity : AppCompatActivity() {
         val intent = Intent(this, GameActivity::class.java).apply {
             putExtra(GameActivity.EXTRA_ROM_PATH, romPath)
             putExtra(GameActivity.EXTRA_IS_TRANSLATED, usePatched)
+            putExtra(GameActivity.EXTRA_GAME_LANGUAGE, settings.gameLanguage)
         }
         startActivity(intent)
     }

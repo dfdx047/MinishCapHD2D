@@ -143,6 +143,7 @@ private object Hd2dSettingsJsonSerializer : Serializer<Hd2dSettings> {
             hotkeyOverlay = j.optInt("hotkeyOverlay", d.hotkeyOverlay),
             hotkeyToggleHd2d = j.optInt("hotkeyToggleHd2d", d.hotkeyToggleHd2d),
             languageTag = j.optString("languageTag", d.languageTag),
+            gameLanguage = j.optString("gameLanguage", d.gameLanguage),
             useTranslatedRom = j.optBoolean("useTranslatedRom", d.useTranslatedRom)
         )
     }
@@ -221,6 +222,7 @@ private object Hd2dSettingsJsonSerializer : Serializer<Hd2dSettings> {
         put("hotkeyOverlay", s.hotkeyOverlay)
         put("hotkeyToggleHd2d", s.hotkeyToggleHd2d)
         put("languageTag", s.languageTag)
+        put("gameLanguage", s.gameLanguage)
         put("useTranslatedRom", s.useTranslatedRom)
     }
 }

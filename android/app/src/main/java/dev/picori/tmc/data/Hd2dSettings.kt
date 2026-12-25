@@ -34,15 +34,15 @@ data class Hd2dSettings(
     val contactAoStrength: Float = 0.85f,          // 0..1.5
 
     // ---- Sunlight & Bloom ----
-    val sunBloomIntensity: Float = 0.46f,          // 0..1.2
+    val sunBloomIntensity: Float = 0.28f,          // 0..1.2 (balanced glow, zero highlight blowout)
     val daylightGradingStrength: Float = 0.65f,    // 0..1.4 (Faithful contrast finish: 0=GBA, 0.65=calibrated)
-    val ambientIntensity: Float = 1.00f,           // 0.5..1.5
-    val dynamicLightIntensity: Float = 1.05f,      // 0..1.8
+    val ambientIntensity: Float = 0.86f,           // 0.5..1.5 (calibrated rich daylight & cozy interiors)
+    val dynamicLightIntensity: Float = 0.82f,      // 0..1.8
 
     // ---- Clouds & Sun Rays ----
     val cloudShadowStrength: Float = 0.34f,        // 0..0.6
     val cloudDriftSpeed: Float = 1.45f,            // 0..2.5
-    val sunRaysIntensity: Float = 0.28f,           // 0..0.5
+    val sunRaysIntensity: Float = 0.18f,           // 0..0.5
     val lowFogIntensity: Float = 0.75f,            // 0..1.5
 
     // ---- Water, Relief & Particles ----
@@ -105,8 +105,9 @@ data class Hd2dSettings(
     val hotkeyToggleHd2d: Int = NativeBridge.HOTKEY_L2,
 
     // ---- Language & Translation ----
-    val languageTag: String = LANG_SYSTEM,         // "", "pt-BR", "en", "es"
-    val useTranslatedRom: Boolean = true           // Active when a PT-BR patch is installed
+    val languageTag: String = LANG_SYSTEM,         // "", "pt-BR", "en", "es" (Launcher UI)
+    val gameLanguage: String = GAME_LANG_ORIGINAL, // "original" (USA EN) or "pt-BR" (Embedded PT-BR)
+    val useTranslatedRom: Boolean = true           // External BPS/IPS/UPS patch priority when installed
 ) {
     /** Reset ONLY the HD-2D / Diorama Mirage visual sliders back to launch calibration. */
     fun resetVisualToLaunchCalibration(): Hd2dSettings {
@@ -215,5 +216,8 @@ data class Hd2dSettings(
         const val LANG_PT_BR = "pt-BR"
         const val LANG_EN = "en"
         const val LANG_ES = "es"
+
+        const val GAME_LANG_ORIGINAL = "original"
+        const val GAME_LANG_PT_BR = "pt-BR"
     }
 }

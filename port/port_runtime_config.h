@@ -354,6 +354,8 @@ int Port_Config_PreferredRegion(void);
 void Port_Config_SetPreferredRegion(int region);
 int Port_Config_PreferredLanguage(void);
 void Port_Config_SetPreferredLanguage(int lang);
+bool Port_Config_GetEmbeddedPtBr(void);
+void Port_Config_SetEmbeddedPtBr(bool on);
 #ifdef launcher
 void Port_Config_SetPortSettingsMenuEnabled(bool enabled);
 const char* Port_Config_InputUiLabel(PortInput input);

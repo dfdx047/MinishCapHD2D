@@ -39,6 +39,10 @@ val stagePublicAssets = tasks.register<Sync>("stagePublicAssets") {
         include("rando/default.logic")
         into("defaults/assets")
     }
+    from("${rootDir}/../assets/lang/pt_br") {
+        include("*.bin")
+        into("lang/pt_br")
+    }
     from("${rootDir}/../port/hd2d/shaders/build") {
         include("*.spv")
         into("shaders")

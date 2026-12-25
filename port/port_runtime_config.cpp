@@ -108,6 +108,7 @@ bool sVoxelWallFade = true;
 int sVoxelPitch = 50;
 int sPreferredRegion = -1;
 int sPreferredLanguage = -1;
+bool sEmbeddedPtBr = false;
 /* Widescreen pillarbox config — applied in port_ppu.cpp's present path.
  * The frame fills as much of the window as its aspect allows; whatever the
  * frame can't cover (title screen, one-screen 240px rooms) defaults to the
@@ -323,6 +324,7 @@ const BoolCfg kBoolCfg[] = {
     { "debug_flag_notifications", &sDebugFlagNotifications, false },
     { "ra_enabled", &sRaEnabled, false },
     { "ra_notifications", &sRaNotifications, true },
+    { "embedded_ptbr", &sEmbeddedPtBr, false },
 };
 const IntCfg kIntCfg[] = {
     { "preferred_region", &sPreferredRegion, -1 },      { "preferred_language", &sPreferredLanguage, -1 },
@@ -1083,6 +1085,16 @@ extern "C" int Port_Config_PreferredLanguage(void) {
 extern "C" void Port_Config_SetPreferredLanguage(int lang) {
     sPreferredLanguage = lang;
     sConfigJson["preferred_language"] = lang;
+    SaveConfig();
+}
+
+extern "C" bool Port_Config_GetEmbeddedPtBr(void) {
+    return sEmbeddedPtBr;
+}
+
+extern "C" void Port_Config_SetEmbeddedPtBr(bool on) {
+    sEmbeddedPtBr = on;
+    sConfigJson["embedded_ptbr"] = on;
     SaveConfig();
 }
 

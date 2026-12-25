@@ -1767,6 +1767,10 @@ extern "C" bool32 Port_LoadSpritePtrsFromAssets(void) {
 extern "C" bool32 Port_LoadTextsFromAssets(void) {
     if (gRomRegion != ROM_REGION_USA)
         return FALSE;
+    const char* translatedEnv = std::getenv("TMC_TRANSLATED_ROM");
+    if (translatedEnv && translatedEnv[0] == '1') {
+        return FALSE;
+    }
     if (!EnsureAssetGroupCache() || !gAssetGroupCache.hasTextData) {
         return FALSE;
     }
@@ -1791,6 +1795,8 @@ extern "C" bool32 Port_LoadTextsFromAssets(void) {
         gAssetGroupCache.textsLoaded = true;
         AssetLogOnce("texts-root", "translations loaded from %s",
                      PathForLog(gAssetGroupCache.assetsRoot / "texts.json").c_str());
+        extern void Port_PTBR_OnAssetsReloaded(void);
+        Port_PTBR_OnAssetsReloaded();
     }
 
     return anyLoaded ? TRUE : FALSE;

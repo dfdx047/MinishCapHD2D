@@ -202,7 +202,10 @@ void main() {
         }
     }
 
-    vec3 lit = albedo * clamp(totalLight, vec3(0.0), vec3(1.6));
+    /* Smooth highlight rolloff starting at 0.90 prevents clipped bright floors/interiors. */
+    vec3 excess = max(totalLight - vec3(0.90), vec3(0.0));
+    vec3 safeLight = min(totalLight, vec3(0.90)) + excess / (vec3(1.0) + excess * 1.55);
+    vec3 lit = albedo * safeLight;
 
     /* Low volumetric mist (forest / dungeon / swamp). */
     float fogDen = u.fogColorAndDensity.w;

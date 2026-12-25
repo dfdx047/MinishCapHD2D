@@ -1782,6 +1782,13 @@ void Port_LoadRom(const char* path) {
             fprintf(stderr, "TMC_TRANSLATED_ROM=1: keeping patched ROM gTranslations & font tables intact.\n");
         }
 
+        /* Apply embedded Brazilian Portuguese (PT-BR) translation if selected
+         * (always yields to external ROM patches when TMC_TRANSLATED_ROM=1). */
+        {
+            extern void Port_PTBR_InitAndApply(void);
+            Port_PTBR_InitAndApply();
+        }
+
         if (Port_LoadSpritePtrsFromAssets()) {
             fprintf(stderr, "gSpritePtrs overridden from extracted assets.\n");
         }

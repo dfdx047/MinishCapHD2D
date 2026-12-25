@@ -46,6 +46,9 @@ extern "C" int Port_GlslpRuntime_IsActive(void);
 #include <cstdio>                /* snprintf — dungeon selector labels */
 
 extern "C" u32* gTranslations[];
+extern "C" bool Port_PTBR_SetEnabled(bool enabled);
+extern "C" bool Port_PTBR_IsActive(void);
+extern "C" bool Port_PTBR_IsAvailable(void);
 extern "C" void Port_ApplyLanguage(void);
 
 #include "port_widescreen.h"
@@ -553,17 +556,24 @@ static bool DrawRegionLanguageControls(bool prelaunch) {
 
     const char* langNames[] = {
         "Auto (ROM/save default)", "Japanese", "English", "French", "German", "Spanish", "Italian",
+        "Português (Brasil — Embutido)",
     };
-    int langIdx = preferredLanguage + 1; // map -1..5 to 0..6
+    const bool ptbrSelected = Port_Config_GetEmbeddedPtBr();
+    int langIdx = ptbrSelected ? 7 : (preferredLanguage + 1); // map -1..5 to 0..6, 7 = PT-BR
 
     ImGui::SetNextItemWidth(270);
     if (ImGui::BeginCombo("Language", langNames[langIdx])) {
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < 8; ++i) {
             bool isSupported = true;
             char label[128];
             std::strcpy(label, langNames[i]);
 
-            if (!prelaunch && i > 0) {
+            if (!prelaunch && i == 7) {
+                if (!Port_PTBR_IsAvailable()) {
+                    isSupported = false;
+                    std::strcat(label, " (USA ROM only)");
+                }
+            } else if (!prelaunch && i > 0) {
                 const int langVal = i - 1;
                 if (gTranslations[langVal] == nullptr) {
                     isSupported = false;
@@ -575,9 +585,21 @@ static bool DrawRegionLanguageControls(bool prelaunch) {
             if (!isSupported)
                 ImGui::BeginDisabled();
             if (ImGui::Selectable(label, selected)) {
-                Port_Config_SetPreferredLanguage(i - 1);
-                if (!prelaunch)
-                    Port_ApplyLanguage();
+                if (i == 7) {
+                    Port_Config_SetEmbeddedPtBr(true);
+                    Port_Config_SetPreferredLanguage(1); // English/USA slot overridden by PT-BR
+                    if (!prelaunch) {
+                        Port_PTBR_SetEnabled(true);
+                        Port_ApplyLanguage();
+                    }
+                } else {
+                    Port_Config_SetEmbeddedPtBr(false);
+                    Port_Config_SetPreferredLanguage(i - 1);
+                    if (!prelaunch) {
+                        Port_PTBR_SetEnabled(false);
+                        Port_ApplyLanguage();
+                    }
+                }
             }
             if (!isSupported)
                 ImGui::EndDisabled();

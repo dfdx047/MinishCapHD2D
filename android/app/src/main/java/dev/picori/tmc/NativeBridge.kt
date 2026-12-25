@@ -81,7 +81,12 @@ object NativeBridge {
     }
 
     @JvmStatic
-    external fun nativeConfigureLaunch(dataDir: String, romPath: String, isTranslated: Boolean)
+    external fun nativeConfigureLaunch(
+        dataDir: String,
+        romPath: String,
+        isTranslated: Boolean,
+        gameLanguage: String = Hd2dSettings.GAME_LANG_ORIGINAL
+    )
 
     @JvmStatic
     external fun nativeApplyAllSettings(

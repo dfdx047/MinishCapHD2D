@@ -274,4 +274,10 @@
     <string name="time_noon">Meio-Dia</string>
     <string name="time_sunset">Pôr do Sol</string>
     <string name="time_night">Noite</string>
+    <string name="game_lang_section_title">Idioma do Jogo</string>
+    <string name="game_lang_section_subtitle">Escolha entre o Original em Inglês (USA) ou a tradução completa em Português do Brasil embutida (diálogos, menus, itens e HUD).</string>
+    <string name="game_lang_external_patch_priority">Um patch externo de ROM está ativo e tem prioridade sobre o idioma embutido.</string>
+    <string name="game_lang_original">Original (Inglês USA)</string>
+    <string name="game_lang_ptbr">Português (Brasil)</string>
+    <string name="status_lang_ptbr_embedded">PT-BR Embutido</string>
 </resources>

@@ -710,8 +710,10 @@ void main() {
         }
     }
 
-    /* Soft knee keeps sunlit clearings & colored lights radiant without hard clipping. */
-    vec3 clampedLight = totalLight / (vec3(1.0) + max(totalLight - vec3(1.22), vec3(0.0)) * 0.45);
+    /* Highlight-safe soft knee starting at 0.92 prevents white/yellow blowout on bright
+     * wood floors, sand, clouds, and multi-light interiors while keeping rich contrast. */
+    vec3 excess = max(totalLight - vec3(0.92), vec3(0.0));
+    vec3 clampedLight = min(totalLight, vec3(0.92)) + excess / (vec3(1.0) + excess * 1.45);
     vec3 lit = albedo * clampedLight;
 
     /* === Low Volumetric Mist with Real Layer Height Separation (ALTTP t02/t08) ===

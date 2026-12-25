@@ -274,4 +274,10 @@
     <string name="time_noon">Mediodía</string>
     <string name="time_sunset">Atardecer</string>
     <string name="time_night">Noche</string>
+    <string name="game_lang_section_title">Idioma del Juego</string>
+    <string name="game_lang_section_subtitle">Elige entre el Original en Inglés (USA) o la traducción completa integrada al Portugués de Brasil (diálogos, menús, objetos y HUD).</string>
+    <string name="game_lang_external_patch_priority">Un parche externo de ROM está activo y tiene prioridad sobre el idioma integrado.</string>
+    <string name="game_lang_original">Original (Inglés USA)</string>
+    <string name="game_lang_ptbr">Português (Brasil)</string>
+    <string name="status_lang_ptbr_embedded">PT-BR Integrado</string>
 </resources>

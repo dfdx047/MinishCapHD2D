@@ -918,6 +918,7 @@ target("tmc_pc")
     end
     add_files("port/port_mods.cpp")     -- Tier 1 mod loader: asset overrides from <exe>/mods/
     add_files("port/port_rom.c")        -- ROM loading & symbol resolution
+    add_files("port/port_ptbr_lang.cpp") -- Embedded PT-BR translation & HUD sprites
     add_files("port/port_region_data.c") -- Compiled USA blobs -> EU/JP ROM counterparts
         -- PC port stubs for undefined symbols
     add_files("port/port_stubs.c")

@@ -119,9 +119,12 @@ class GameActivity : SDLActivity() {
             if (initialSettings.useTranslatedRom && patched.exists()) patched.absolutePath else base.absolutePath
         }
         val isTranslated = intent?.getBooleanExtra(EXTRA_IS_TRANSLATED, false) ?: false
+        val gameLanguage = intent?.getStringExtra(EXTRA_GAME_LANGUAGE).orEmpty().ifBlank {
+            initialSettings.gameLanguage
+        }
 
         if (NativeBridge.ensureLoaded()) {
-            NativeBridge.nativeConfigureLaunch(filesDir.absolutePath, romPath, isTranslated)
+            NativeBridge.nativeConfigureLaunch(filesDir.absolutePath, romPath, isTranslated, gameLanguage)
             activeQuickSlot = initialSettings.quickStateSlot.coerceIn(1, 3)
             NativeBridge.setOverlayOpen(false)
             NativeBridge.setFastForward(1)
@@ -601,5 +604,6 @@ class GameActivity : SDLActivity() {
     companion object {
         const val EXTRA_ROM_PATH = "dev.picori.tmc.EXTRA_ROM_PATH"
         const val EXTRA_IS_TRANSLATED = "dev.picori.tmc.EXTRA_IS_TRANSLATED"
+        const val EXTRA_GAME_LANGUAGE = "dev.picori.tmc.EXTRA_GAME_LANGUAGE"
     }
 }

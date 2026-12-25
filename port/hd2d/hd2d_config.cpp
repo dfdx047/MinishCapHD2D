@@ -181,7 +181,7 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
     cfg->diorama_dof_enabled = true;
     cfg->diorama_dof_strength = 0.62f;
     cfg->diorama_focus_band = 0.34f;
-    cfg->diorama_sun_bloom = 0.46f;
+    cfg->diorama_sun_bloom = 0.28f;
     cfg->diorama_wall_fade = false;
 
     /* Surface Renewal & 2D Flat defaults */
@@ -193,8 +193,8 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
     cfg->specular_strength = 0.85f;
 
     cfg->lighting_enabled = true;
-    cfg->ambient_intensity = 1.00f;
-    cfg->dynamic_light_intensity = 1.05f;
+    cfg->ambient_intensity = 0.86f;
+    cfg->dynamic_light_intensity = 0.82f;
     cfg->shadow_strength = 0.80f;
     cfg->cast_sprite_shadows_enabled = true;
     cfg->cast_sprite_shadow_strength = 0.85f;
@@ -207,14 +207,14 @@ extern "C" void Hd2d_Config_SetDefaults(Hd2dConfig* cfg) {
     cfg->cloud_shadow_strength = 0.34f;
     cfg->cloud_drift_speed = 1.45f;
     cfg->cloud_scale = 1.00f;
-    cfg->sun_rays_overworld = 0.28f;
-    cfg->god_rays_intensity = 0.85f;
-    cfg->fog_intensity = 0.75f;
+    cfg->sun_rays_overworld = 0.18f;
+    cfg->god_rays_intensity = 0.75f;
+    cfg->fog_intensity = 0.72f;
     cfg->particles_enabled = true;
     cfg->particle_density = 1.00f;
 
     cfg->bloom_enabled = true;
-    cfg->bloom_intensity = 0.55f;
+    cfg->bloom_intensity = 0.36f;
     cfg->color_grading = 0.65f;
     cfg->vignette_intensity = 0.85f;
     cfg->tilt_shift_enabled = true;

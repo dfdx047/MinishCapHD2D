@@ -667,6 +667,20 @@ void sub_0801CB20(UIElement* element, UIElementDefinition* definition) {
         SpriteFrame* frame = &ptr->frames[element->frameIndex];
         u32* firstTile = (u32*)(ptr->ptr + frame->firstTileIndex * 0x20);
         u8 numTiles = frame->numTiles;
+#ifdef PC_PORT
+        if (element->type == UI_ELEMENT_TEXT_R || element->type == UI_ELEMENT_TEXT_A ||
+            element->type == UI_ELEMENT_TEXT_B) {
+            extern bool Port_PTBR_IsActive(void);
+            extern const u32* Port_PTBR_GetHudActionTiles(u32 actionId);
+            if (Port_PTBR_IsActive()) {
+                const u32* ptbrTiles = Port_PTBR_GetHudActionTiles(gHUD.buttonText[element->buttonElementId]);
+                if (ptbrTiles != NULL) {
+                    firstTile = (u32*)ptbrTiles;
+                    numTiles = 12;
+                }
+            }
+        }
+#endif
         if (numTiles == 0) {
             element->unk_0_2 = 0;
         } else {

@@ -218,15 +218,15 @@ void EvaluateDayNightCycle(float dt_sec, bool outdoor, const Hd2dConfig* cfg, Hd
         /* 04:30 Pre-Dawn */
         {  4.5f, 152.0f, 32.0f, { 0.26f, 0.33f, 0.48f }, { 0.34f, 0.42f, 0.62f }, { 0.28f, 0.35f, 0.56f }, { 0.22f, 0.30f, 0.48f }, 0.92f },
         /* 06:00 Amanhecer (Rose-gold eastern sunrise, long dramatic shadows) */
-        {  6.0f,  18.0f, 24.0f, { 0.62f, 0.44f, 0.30f }, { 0.56f, 0.53f, 0.66f }, { 0.42f, 0.44f, 0.68f }, { 0.72f, 0.58f, 0.56f }, 0.24f },
+        {  6.0f,  18.0f, 24.0f, { 0.52f, 0.38f, 0.26f }, { 0.48f, 0.46f, 0.56f }, { 0.42f, 0.44f, 0.68f }, { 0.64f, 0.52f, 0.50f }, 0.24f },
         /* 08:30 Manhã (Fresh golden morning) */
-        {  8.5f,  32.0f, 40.0f, { 0.52f, 0.49f, 0.40f }, { 0.55f, 0.58f, 0.65f }, { 0.40f, 0.54f, 0.78f }, { 0.62f, 0.76f, 0.88f }, 0.00f },
-        /* 12:30 Meio-Dia (High bright sun, short grounded shadows, vibrant Capcom daylight) */
-        { 12.5f,  78.0f, 58.0f, { 0.54f, 0.52f, 0.46f }, { 0.58f, 0.60f, 0.65f }, { 0.42f, 0.56f, 0.78f }, { 0.58f, 0.74f, 0.88f }, 0.00f },
+        {  8.5f,  32.0f, 40.0f, { 0.44f, 0.42f, 0.35f }, { 0.48f, 0.50f, 0.56f }, { 0.40f, 0.54f, 0.78f }, { 0.56f, 0.68f, 0.80f }, 0.00f },
+        /* 12:30 Meio-Dia (High sun, rich balanced Capcom daylight without blowout) */
+        { 12.5f,  78.0f, 58.0f, { 0.45f, 0.44f, 0.40f }, { 0.50f, 0.52f, 0.56f }, { 0.42f, 0.56f, 0.78f }, { 0.54f, 0.68f, 0.80f }, 0.00f },
         /* 15:30 Tarde */
-        { 15.5f, 126.0f, 44.0f, { 0.56f, 0.48f, 0.36f }, { 0.56f, 0.56f, 0.63f }, { 0.40f, 0.50f, 0.74f }, { 0.68f, 0.70f, 0.76f }, 0.00f },
+        { 15.5f, 126.0f, 44.0f, { 0.48f, 0.42f, 0.32f }, { 0.48f, 0.48f, 0.54f }, { 0.40f, 0.50f, 0.74f }, { 0.60f, 0.62f, 0.68f }, 0.00f },
         /* 17:45 Golden Hour / Pôr do Sol (Rich amber sun, long warm western shadows) */
-        { 17.75f, 156.0f, 23.0f, { 0.70f, 0.44f, 0.22f }, { 0.52f, 0.46f, 0.56f }, { 0.38f, 0.38f, 0.62f }, { 0.76f, 0.50f, 0.40f }, 0.20f },
+        { 17.75f, 156.0f, 23.0f, { 0.58f, 0.38f, 0.20f }, { 0.44f, 0.40f, 0.48f }, { 0.38f, 0.38f, 0.62f }, { 0.68f, 0.46f, 0.36f }, 0.20f },
         /* 19:30 Crepúsculo (Indigo dusk + fading coral glow) */
         { 19.5f, 170.0f, 26.0f, { 0.36f, 0.28f, 0.40f }, { 0.36f, 0.40f, 0.60f }, { 0.28f, 0.32f, 0.56f }, { 0.34f, 0.34f, 0.54f }, 0.78f },
         /* 21:30 Noite (Moonlight rises) */
@@ -1153,22 +1153,22 @@ void CollectInteriorPhysicalLights(Hd2dWorldSnapshot* out, int scrollLocalX, int
     float winR = golden ? 1.00f : 1.00f;
     float winG = golden ? 0.68f : 0.94f;
     float winB = golden ? 0.34f : 0.80f;
-    float winInt = golden ? 0.88f : 0.84f;
+    float winInt = golden ? 0.58f : 0.54f;
     if (nf > 0.35f) {
         const float nt = Clamp01((nf - 0.35f) / 0.55f);
         winR = Lerp(winR, 0.42f, nt);
         winG = Lerp(winG, 0.62f, nt);
         winB = Lerp(winB, 1.00f, nt);
-        winInt = Lerp(winInt, 0.46f, nt);
+        winInt = Lerp(winInt, 0.36f, nt);
     }
 
     /* 1. Smith's House Forge & Anvil (AREA_HOUSE_INTERIORS_2 rooms 0x10 & 0x11):
-     * Strong flickering orange forge glow + rising sparks illuminating Smith & Link! */
+     * Warm flickering amber forge glow + rising sparks directly from the brick furnace mouth! */
     if (out->area_id == AREA_HOUSE_INTERIORS_2 && (out->room_id == 0x10 || out->room_id == 0x11)) {
-        const float fx = (float)(64 - scrollLocalX);
+        const float fx = (float)(176 - scrollLocalX);
         const float fy = (float)(42 - scrollLocalY);
-        const float nightBoost = 1.0f + nf * 0.35f;
-        PushLight(out, fx, fy, 136.0f, 1.60f * nightBoost, 1.00f, 0.52f, 0.16f,
+        const float nightBoost = 1.0f + nf * 0.25f;
+        PushLight(out, fx, fy, 118.0f, 0.92f * nightBoost, 1.00f, 0.50f, 0.16f,
                   HD2D_LIGHT_FLAG_CASTS_SHADOW | HD2D_LIGHT_FLAG_FLICKER | HD2D_LIGHT_FLAG_EMISSIVE_HALO, 29u,
                   frame_w, frame_h);
         PushEmberEmitter(out, fx + (float)scrollWorldX, fy + (float)scrollWorldY);

@@ -2527,12 +2527,12 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
             /* Bloco 5 Physical Interior Remaster: cozy lower ambient so fireplaces, forges,
              * lamps, and Day/Night windows genuinely drive the room's atmosphere & depth! */
             const float nf = world->night_factor;
-            mu.sunColorAndSoft[0] = (0.20f - 0.08f * nf) * ambMul;
-            mu.sunColorAndSoft[1] = (0.18f - 0.07f * nf) * ambMul;
-            mu.sunColorAndSoft[2] = (0.14f - 0.03f * nf) * ambMul;
-            mu.ambientAndBiome[0] = (0.54f - 0.14f * nf) * ambMul;
-            mu.ambientAndBiome[1] = (0.50f - 0.11f * nf) * ambMul;
-            mu.ambientAndBiome[2] = (0.46f - 0.01f * nf) * ambMul;
+            mu.sunColorAndSoft[0] = (0.14f - 0.05f * nf) * ambMul;
+            mu.sunColorAndSoft[1] = (0.13f - 0.05f * nf) * ambMul;
+            mu.sunColorAndSoft[2] = (0.10f - 0.02f * nf) * ambMul;
+            mu.ambientAndBiome[0] = (0.48f - 0.12f * nf) * ambMul;
+            mu.ambientAndBiome[1] = (0.45f - 0.10f * nf) * ambMul;
+            mu.ambientAndBiome[2] = (0.42f - 0.02f * nf) * ambMul;
             mu.shadowTintAndAO[0] = 0.44f;
             mu.shadowTintAndAO[1] = 0.44f;
             mu.shadowTintAndAO[2] = 0.56f;

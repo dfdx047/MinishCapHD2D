@@ -538,6 +538,23 @@ def stage_rando_logic(dist_dir: Path) -> None:
     shutil.copy2(source, target)
     ok(f"default.logic → {target.relative_to(REPO_ROOT)}")
 
+
+def stage_ptbr_lang(dist_dir: Path) -> None:
+    """Ship embedded PT-BR translation & HUD sprite binaries alongside the binary."""
+    src_dir = REPO_ROOT / "assets" / "lang" / "pt_br"
+    dst_dir = dist_dir / "assets" / "lang" / "pt_br"
+    if not src_dir.is_dir():
+        return
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    for name in ("texts_ptbr.bin", "hud_actions_ptbr.bin"):
+        src = src_dir / name
+        if src.is_file():
+            shutil.copy2(src, dst_dir / name)
+            copied += 1
+    if copied:
+        ok(f"PT-BR translation assets ({copied} files) → {dst_dir.relative_to(REPO_ROOT)}")
+
 def _assets_fingerprint(version: str) -> str:
     """Hash of everything the xmake extract/convert/build_assets tasks read:
     the verified ROM (identified by its expected SHA1), the asset JSON
@@ -809,6 +826,7 @@ def build_version(version: str, env: dict, non_interactive: bool = False,
         # the embedded sounds.json fallback (compiled into the
         # binary by tools/generate_sounds_embed.py) handles audio.
         stage_rando_logic(dist_dir)
+    stage_ptbr_lang(dist_dir)
         stage_voxel_shapes(dist_dir)
         info("Slim mode — ROM assets/, assets_src/, and sounds.json are NOT copied.")
         info("tmc_pc will self-extract assets on first launch using the embedded extractor.")
@@ -843,6 +861,7 @@ def build_version(version: str, env: dict, non_interactive: bool = False,
             if (Path(backup_dir) / rel).is_dir():
                 shutil.copytree(Path(backup_dir) / rel, dist_dir / rel, dirs_exist_ok=True)
     stage_rando_logic(dist_dir)
+    stage_ptbr_lang(dist_dir)
     stage_voxel_shapes(dist_dir)
 
     sounds_src = REPO_ROOT / "assets" / "sounds.json"

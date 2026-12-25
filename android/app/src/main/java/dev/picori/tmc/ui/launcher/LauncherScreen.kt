@@ -221,7 +221,10 @@ fun LauncherScreen(
                                 compactHero = isLandscape,
                                 onPlayClick = onPlayClick,
                                 onImportRomClick = onImportRomClick,
-                                onOpenRomTab = { onSelectTab(3) }
+                                onOpenRomTab = { onSelectTab(3) },
+                                onSelectGameLanguage = { lang ->
+                                    onUpdateSettings(settings.copy(gameLanguage = lang))
+                                }
                             )
                             1 -> Hd2dGraphicsControlsList(
                                 settings = settings,
@@ -291,7 +294,8 @@ private fun PlayTabContent(
     compactHero: Boolean,
     onPlayClick: () -> Unit,
     onImportRomClick: () -> Unit,
-    onOpenRomTab: () -> Unit
+    onOpenRomTab: () -> Unit,
+    onSelectGameLanguage: (String) -> Unit
 ) {
     MinishHeroBanner(compact = compactHero)
 
@@ -395,15 +399,16 @@ private fun PlayTabContent(
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         val patchActive = romStatus.hasPatchedRom && settings.useTranslatedRom
+        val embeddedPtBr = !patchActive && settings.gameLanguage == Hd2dSettings.GAME_LANG_PT_BR
         StatusMiniCard(
             modifier = Modifier.weight(1f),
             label = stringResource(
                 if (romStatus.hasValidUsaRom) R.string.status_rom_ready else R.string.status_rom_missing
             ),
-            value = if (patchActive) {
-                stringResource(R.string.status_patch_active)
-            } else {
-                stringResource(R.string.status_patch_original)
+            value = when {
+                patchActive -> stringResource(R.string.status_patch_active)
+                embeddedPtBr -> stringResource(R.string.status_lang_ptbr_embedded)
+                else -> stringResource(R.string.status_patch_original)
             },
             accent = romStatus.hasValidUsaRom
         )
@@ -416,6 +421,34 @@ private fun PlayTabContent(
                 stringResource(R.string.status_sram_empty)
             },
             accent = romStatus.hasSramSave
+        )
+    }
+
+    // Direct Game Language Selector (Original USA English vs Complete Embedded PT-BR)
+    ZeldaSectionCard(
+        title = stringResource(R.string.game_lang_section_title)
+    ) {
+        Text(
+            text = if (romStatus.hasPatchedRom && settings.useTranslatedRom) {
+                stringResource(R.string.game_lang_external_patch_priority)
+            } else {
+                stringResource(R.string.game_lang_section_subtitle)
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = ZeldaColors.TextSecondary
+        )
+        val isPtBr = settings.gameLanguage == Hd2dSettings.GAME_LANG_PT_BR
+        ZeldaChoiceRow(
+            options = listOf(
+                0 to stringResource(R.string.game_lang_original),
+                1 to stringResource(R.string.game_lang_ptbr)
+            ),
+            selectedValue = if (isPtBr) 1 else 0,
+            onSelected = { idx ->
+                onSelectGameLanguage(
+                    if (idx == 1) Hd2dSettings.GAME_LANG_PT_BR else Hd2dSettings.GAME_LANG_ORIGINAL
+                )
+            }
         )
     }
 

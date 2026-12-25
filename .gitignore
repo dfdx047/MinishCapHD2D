@@ -138,6 +138,11 @@ tools/include/
 tools/lib/
 
 # Matching retail maps from upstream zeldaret/tmc (for per-region address derivation)
+
+# Embedded original PT-BR translation & HUD sprite binaries (zero commercial ROM data)
+!assets/lang/
+!assets/lang/pt_br/
+!assets/lang/pt_br/*.bin
 tools/retail_maps/
 
 # Temporary build/run artifacts
