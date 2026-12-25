@@ -101,9 +101,10 @@
 
     <!-- Widescreen Modes -->
     <string name="ws_label">Proporção de Tela</string>
-    <string name="ws_16_9">Widescreen 16:9</string>
-    <string name="ws_full">Tela Cheia 21:9</string>
-    <string name="ws_gba">Original 3:2</string>
+    <string name="ws_16_9">Widescreen (16:9)</string>
+    <string name="ws_full">Ultrawide (20:9 / 21:9)</string>
+    <string name="ws_gba">Original GBA (3:2)</string>
+    <string name="ws_stretch">Esticar</string>
 
     <!-- Sliders & Toggles -->
     <string name="slider_camera_pitch">Inclinação da Câmera</string>

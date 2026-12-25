@@ -613,9 +613,10 @@ fun Hd2dGraphicsControlsList(
         )
         ZeldaChoiceRow(
             options = listOf(
+                Hd2dSettings.WIDESCREEN_GBA_3_2 to stringResource(R.string.ws_gba),
                 Hd2dSettings.WIDESCREEN_16_9 to stringResource(R.string.ws_16_9),
                 Hd2dSettings.WIDESCREEN_FULL to stringResource(R.string.ws_full),
-                Hd2dSettings.WIDESCREEN_GBA_3_2 to stringResource(R.string.ws_gba)
+                Hd2dSettings.WIDESCREEN_STRETCH to stringResource(R.string.ws_stretch)
             ),
             selectedValue = settings.widescreenMode,
             onSelected = { onUpdate(settings.copy(widescreenMode = it)) }

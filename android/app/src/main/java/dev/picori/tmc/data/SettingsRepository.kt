@@ -97,7 +97,7 @@ private object Hd2dSettingsJsonSerializer : Serializer<Hd2dSettings> {
             particlesEnabled = j.optBoolean("particlesEnabled", d.particlesEnabled),
             microTextureStrength = j.optFloat("microTextureStrength", d.microTextureStrength).coerceIn(0f, 1.5f),
             normalStrength = j.optFloat("normalStrength", d.normalStrength).coerceIn(0f, 1.5f),
-            widescreenMode = j.optInt("widescreenMode", d.widescreenMode).coerceIn(0, 2),
+            widescreenMode = j.optInt("widescreenMode", d.widescreenMode).coerceIn(0, 3),
             targetFps = j.optInt("targetFps", d.targetFps),
             vsyncEnabled = j.optBoolean("vsyncEnabled", d.vsyncEnabled),
             gbaColorCorrection = j.optBoolean("gbaColorCorrection", d.gbaColorCorrection),

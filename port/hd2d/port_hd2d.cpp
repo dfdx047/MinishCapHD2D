@@ -762,25 +762,44 @@ bool EnsureTargets(int logW, int logH, int preset) {
 
 void ComputeViewportRect(int swapW, int swapH, int fbW, int fbH, int& outX, int& outY, int& outW, int& outH) {
 #ifdef __ANDROID__
-    (void)fbW;
-    (void)fbH;
     const PortAspectMode aMode = Port_Config_AspectMode();
-    if (aMode == PORT_ASPECT_ULTRAWIDE_21_9) {
-        /* Tela Cheia: fill 100% of the device screen edge-to-edge. */
+    if (aMode == PORT_ASPECT_SUPER_ULTRAWIDE_32_9) {
+        /* Explicit Stretch mode: only stretches when user explicitly selects Stretch. */
         outX = 0; outY = 0; outW = swapW; outH = swapH;
         return;
     }
-    const int aAspW = (aMode == PORT_ASPECT_WIDESCREEN_16_9) ? 16 : 3;
-    const int aAspH = (aMode == PORT_ASPECT_WIDESCREEN_16_9) ? 9 : 2;
-    if (swapW * aAspH >= swapH * aAspW) {
-        outH = swapH;
-        outW = (swapH * aAspW) / aAspH;
-    } else {
-        outW = swapW;
-        outH = (swapW * aAspH) / aAspW;
+    /* Zero-stretch stage computation:
+     *   - PORT_ASPECT_ULTRAWIDE_21_9: stage = full screen, frame fits fbW:fbH (fills 20:9/21:9
+     *     natively in large outdoor rooms, cleanly pillarboxes 240x160 interiors/menus!).
+     *   - PORT_ASPECT_WIDESCREEN_16_9: stage capped to 16:9, frame fits fbW:fbH cleanly.
+     *   - PORT_ASPECT_NATIVE_3_2: stage capped to 3:2, frame fits fbW:fbH cleanly. */
+    const int safeFbW = std::max(1, fbW);
+    const int safeFbH = std::max(1, fbH);
+    int stageW = swapW;
+    int stageH = swapH;
+    if (aMode == PORT_ASPECT_WIDESCREEN_16_9 || aMode == PORT_ASPECT_NATIVE_3_2) {
+        const int aAspW = (aMode == PORT_ASPECT_WIDESCREEN_16_9) ? 16 : 3;
+        const int aAspH = (aMode == PORT_ASPECT_WIDESCREEN_16_9) ? 9 : 2;
+        if (swapW * aAspH >= swapH * aAspW) {
+            stageH = swapH;
+            stageW = (swapH * aAspW) / aAspH;
+        } else {
+            stageW = swapW;
+            stageH = (swapW * aAspH) / aAspW;
+        }
     }
-    outX = (swapW - outW) / 2;
-    outY = (swapH - outH) / 2;
+    const int stageX = (swapW - stageW) / 2;
+    const int stageY = (swapH - stageH) / 2;
+
+    if (stageW * safeFbH >= stageH * safeFbW) {
+        outH = stageH;
+        outW = (stageH * safeFbW) / safeFbH;
+    } else {
+        outW = stageW;
+        outH = (stageW * safeFbH) / safeFbW;
+    }
+    outX = stageX + (stageW - outW) / 2;
+    outY = stageY + (stageH - outH) / 2;
     return;
 #else
     int aspW = fbW;

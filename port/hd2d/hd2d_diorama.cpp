@@ -2377,15 +2377,23 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
      * overscan, all 4 corners stay 100% inside WorldColor at ANY pitch/FOV/aspect! */
     const float topRayPitch = std::max(0.25f, pitchRad - fovRad * 0.5f);
     const float topWidthRatio = sinPitch / std::sin(topRayPitch);
-    const float sceneAspect = (float)sD.scene_w / (float)std::max(1, sD.scene_h);
-    const float quadAspect = (float)log_w / (float)std::max(1, log_h);
+    /* Match camera projection aspect to the stretch-free logical frame aspect so pixels
+     * stay 1:1 square across 3:2, 16:9, 20:9/21:9 Ultrawide, and small interior rooms! */
+    const float quadAspect = (float)std::max(1, log_w) / (float)std::max(1, log_h);
+    const float rawSceneAspect = (float)sD.scene_w / (float)std::max(1, sD.scene_h);
+#ifdef __ANDROID__
+    const bool explicitStretch = (Port_Config_AspectMode() == PORT_ASPECT_SUPER_ULTRAWIDE_32_9);
+    const float sceneAspect = explicitStretch ? rawSceneAspect : quadAspect;
+#else
+    const float sceneAspect = rawSceneAspect;
+#endif
     const float aspectGuard = std::max(1.0f, sceneAspect / std::max(0.1f, quadAspect));
     const float mirageGuard = mirageMode ? (topWidthRatio * aspectGuard * 1.005f) : 1.0f;
     const float camDist = (80.0f / (std::max(0.5f, cfg->diorama_zoom) * mirageGuard)) / std::tan(fovRad * 0.5f);
     const float eye[3] = { target3[0], camDist * std::sin(pitchRad), target3[2] + camDist * std::cos(pitchRad) };
     const float upYAxis[3] = { 0.0f, 1.0f, 0.0f };
 
-    const Mat4 camMvp = Mul(Perspective(fovRad, (float)sD.scene_w / (float)std::max(1, sD.scene_h), 40.0f, 4000.0f),
+    const Mat4 camMvp = Mul(Perspective(fovRad, sceneAspect, 40.0f, 4000.0f),
                             LookAt(eye, target3, upYAxis));
 
     /* Dynamic full-widescreen shadow frustum + true world-origin texel snapping:
@@ -2948,20 +2956,34 @@ bool Hd2d_Diorama_Render(SDL_GPUCommandBuffer* cmd, const Hd2dDioramaSharedGpu& 
      * PASS E: Final Composite -> swap_tex + Pure 2D HudColor + Native HD Particles
      * ========================================================================= */
     {
-        /* Compute destination viewport inside swapchain (honors Android 16:9 / Full / 3:2 modes). */
+        /* Compute destination viewport inside swapchain (stretch-free 16:9 / Ultrawide 20:9-21:9
+         * / GBA 3:2, and explicit Stretch only when PORT_ASPECT_SUPER_ULTRAWIDE_32_9 is selected). */
         float vpX = 0.0f, vpY = 0.0f, vpW = (float)swap_w, vpH = (float)swap_h;
 #ifdef __ANDROID__
         {
             const PortAspectMode am = Port_Config_AspectMode();
-            if (am == PORT_ASPECT_WIDESCREEN_16_9 || am == PORT_ASPECT_NATIVE_3_2) {
-                const float targetAsp = (am == PORT_ASPECT_WIDESCREEN_16_9) ? (16.0f / 9.0f) : (3.0f / 2.0f);
-                const float swapAsp = (float)swap_w / (float)std::max(1, swap_h);
-                if (swapAsp > targetAsp) {
-                    vpH = (float)swap_h;
-                    vpW = vpH * targetAsp;
+            if (am != PORT_ASPECT_SUPER_ULTRAWIDE_32_9) {
+                float stageW = (float)swap_w;
+                float stageH = (float)swap_h;
+                if (am == PORT_ASPECT_WIDESCREEN_16_9 || am == PORT_ASPECT_NATIVE_3_2) {
+                    const float targetAsp = (am == PORT_ASPECT_WIDESCREEN_16_9) ? (16.0f / 9.0f) : (3.0f / 2.0f);
+                    const float swapAsp = (float)swap_w / (float)std::max(1, swap_h);
+                    if (swapAsp > targetAsp) {
+                        stageH = (float)swap_h;
+                        stageW = stageH * targetAsp;
+                    } else {
+                        stageW = (float)swap_w;
+                        stageH = stageW / targetAsp;
+                    }
+                }
+                const float frameAsp = (float)std::max(1, log_w) / (float)std::max(1, log_h);
+                const float stageAsp = stageW / std::max(1.0f, stageH);
+                if (stageAsp > frameAsp) {
+                    vpH = stageH;
+                    vpW = vpH * frameAsp;
                 } else {
-                    vpW = (float)swap_w;
-                    vpH = vpW / targetAsp;
+                    vpW = stageW;
+                    vpH = vpW / frameAsp;
                 }
                 vpX = ((float)swap_w - vpW) * 0.5f;
                 vpY = ((float)swap_h - vpH) * 0.5f;

@@ -152,13 +152,17 @@ void EnsureStagedLocked(void) {
 
 void ApplyWidescreenMode(int mode) {
     if (mode == 2) {
-        /* Classic GBA 3:2 */
+        /* Original GBA 3:2 (240x160 1:1) */
         Port_Config_SetWidescreenEnabled(false);
         Port_Config_SetAspectMode(PORT_ASPECT_NATIVE_3_2);
     } else if (mode == 1) {
-        /* Fullscreen ultrawide stretch-free */
+        /* Ultrawide native 20:9 / 21:9 stretch-free (reveals extra world width, pillarboxes small rooms) */
         Port_Config_SetWidescreenEnabled(true);
         Port_Config_SetAspectMode(PORT_ASPECT_ULTRAWIDE_21_9);
+    } else if (mode == 3) {
+        /* Explicit Stretch to full screen */
+        Port_Config_SetWidescreenEnabled(true);
+        Port_Config_SetAspectMode(PORT_ASPECT_SUPER_ULTRAWIDE_32_9);
     } else {
         /* 16:9 Widescreen default */
         Port_Config_SetWidescreenEnabled(true);

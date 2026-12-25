@@ -101,9 +101,10 @@
 
     <!-- Widescreen Modes -->
     <string name="ws_label">Relación de Aspecto</string>
-    <string name="ws_16_9">Panorámico 16:9</string>
-    <string name="ws_full">Pantalla Completa 21:9</string>
-    <string name="ws_gba">Original 3:2</string>
+    <string name="ws_16_9">Panorámico (16:9)</string>
+    <string name="ws_full">Ultrawide (20:9 / 21:9)</string>
+    <string name="ws_gba">Original GBA (3:2)</string>
+    <string name="ws_stretch">Estirar</string>
 
     <!-- Sliders & Toggles -->
     <string name="slider_camera_pitch">Inclinación de Cámara</string>

@@ -101,9 +101,10 @@
 
     <!-- Widescreen Modes -->
     <string name="ws_label">Aspect Ratio</string>
-    <string name="ws_16_9">Widescreen 16:9</string>
-    <string name="ws_full">Fullscreen 21:9</string>
-    <string name="ws_gba">Original 3:2</string>
+    <string name="ws_16_9">Widescreen (16:9)</string>
+    <string name="ws_full">Ultrawide (20:9 / 21:9)</string>
+    <string name="ws_gba">Original GBA (3:2)</string>
+    <string name="ws_stretch">Stretch</string>
 
     <!-- Sliders & Toggles -->
     <string name="slider_camera_pitch">Camera Tilt</string>

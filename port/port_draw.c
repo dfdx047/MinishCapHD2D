@@ -651,18 +651,23 @@ u32 CheckOnScreen(Entity* entity) {
 }
 
 /* Draw-only visibility. CheckOnScreen also feeds gameplay (scripts, AI), so
- * it keeps the GBA bounds; the 3D view's tilted camera sees above and beside
- * the GBA screen, so entities there still need sprites. */
+ * it keeps the GBA bounds; widescreen/ultrawide (20:9/21:9) and the 2.5D/3D
+ * tilted camera see beside and above the GBA screen, so entities there must
+ * never pop out at the lateral or vertical edges. */
 static u32 CheckOnScreenForDraw(Entity* entity) {
     if (CheckOnScreen(entity))
         return 1;
-    if (!Port_Voxel_IsDrawing() && !Port_HD2D_IsDioramaActive())
+    const bool wideOr3d = Port_Widescreen_IsActive() || Port_Voxel_IsDrawing() ||
+                          Port_HD2D_IsActive() || Port_HD2D_IsDioramaActive();
+    if (!wideOr3d)
         return 0;
     const s32 x = (s32)entity->x.HALF.HI - (s32)gRoomControls.scroll_x;
     const s32 y = (s32)entity->y.HALF.HI - (s32)gRoomControls.scroll_y + (s32)entity->z.HALF.HI;
     const s32 viewW = Port_Widescreen_EffectiveViewWidth();
-    return x >= -(PORT_VOXEL_DRAW_SIDE_MARGIN + 0x3F) && x < viewW + PORT_VOXEL_DRAW_SIDE_MARGIN + 0x3F &&
-           y >= -(PORT_VOXEL_DRAW_TOP_MARGIN + 0x3F) && y < 160 + 0x3F;
+    const s32 sideMargin = PORT_VOXEL_DRAW_SIDE_MARGIN + 0x50;
+    const s32 topMargin = PORT_VOXEL_DRAW_TOP_MARGIN + 0x40;
+    return x >= -sideMargin && x < viewW + sideMargin &&
+           y >= -topMargin && y < 160 + 0x50;
 }
 
 /* ---- DrawEntity (port of ASM at 0x0800404C) ----

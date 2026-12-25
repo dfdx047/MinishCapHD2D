@@ -165,6 +165,7 @@ data class Hd2dSettings(
         const val WIDESCREEN_16_9 = 0
         const val WIDESCREEN_FULL = 1
         const val WIDESCREEN_GBA_3_2 = 2
+        const val WIDESCREEN_STRETCH = 3
 
         const val FPS_AUTO = -1
         const val FPS_UNLIMITED = 0
