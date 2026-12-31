@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (c) 2026 DFD (dfdx047)
+# Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 """
 poco_stress_overlay.py — Real-hardware stress test on POCO X6 Pro (Mali-G615):
 Switches ALL Render Modes (Diorama Mirage, 2.5D Extruded, HD-2D Flat, GBA Original)

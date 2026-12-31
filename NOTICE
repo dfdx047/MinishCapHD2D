@@ -1,0 +1,38 @@
+Minish Cap HD-2D Remaster (Diorama Mirage)
+Copyright (c) 2026 DFD (dfdx047) — HD-2D Diorama Mirage renderer, Android port & launcher
+Repository: https://github.com/dfdx047/MinishCapHD2D
+
+Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later;
+see LICENSE).
+
+================================================================================
+Additional Terms under GPLv3 Section 7(b) (DFD (dfdx047) contributions only)
+================================================================================
+
+Pursuant to Section 7(b) of the GNU General Public License version 3, the
+following additional requirement applies ONLY to the code, shaders, and
+contributions authored by DFD (dfdx047) in this repository:
+
+  Redistributions and modified versions must preserve reasonable legal notices
+  and author attributions for DFD (dfdx047) — including copyright/SPDX headers
+  in the source files authored by DFD (dfdx047) and the author/project
+  attribution displayed in the application's "About" ("Sobre") screen.
+
+This Section 7(b) requirement applies strictly to DFD (dfdx047)'s own original
+contributions and does NOT add restrictions to, nor alter the licenses of,
+Project Picori, zeldaret/tmc, or any third-party components.
+
+================================================================================
+Upstream & Third-Party Notices
+================================================================================
+
+Built upon:
+- Project Picori (`999sian/tmc`, GPL-3.0)
+- `zeldaret/tmc` decompilation
+- MinishMaker (`minishmaker/randomizer`, GPL-3.0)
+- The Minish Cap Reborn (`Admentus64/The-Minish-Cap-Reborn`, GPL-3.0)
+
+See THIRD-PARTY-LICENSES.md for the complete table of third-party components
+and their licenses (including agbplay LGPL-3.0 and other bundled libraries).
+
+No copyrighted ROM or game assets from Nintendo / Capcom are included.

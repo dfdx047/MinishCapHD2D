@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (c) 2026 DFD (dfdx047)
+# Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 """
 Build embedded Brazilian Portuguese (PT-BR) translation assets for Minish Cap HD-2D:
   1. assets/lang/pt_br/texts_ptbr.bin        (exact GBA gTranslations[1] binary layout)

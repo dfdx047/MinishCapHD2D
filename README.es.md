@@ -198,3 +198,7 @@ Para compilar en Android (NDK r28 + Java 17 + Gradle), consulta [DOCS/ANDROID_PO
 - **Changelogs:** [CHANGELOG.es.md](CHANGELOG.es.md) · [CHANGELOG.md](CHANGELOG.md) · [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md)
 - **Aviso Legal:** [DISCLAIMER.md](DISCLAIMER.md)
 - **Licencia:** Distribuido bajo la **GNU General Public License v3.0** — consulta [LICENSE](LICENSE) y [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).
+
+## Cómo dar crédito
+
+Si haces fork, redistribuyes o reutilizas código escrito por **DFD (dfdx047)** en MinishCapHD2D, conserva [LICENSE](LICENSE), [NOTICE](NOTICE), [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md), los encabezados de copyright/SPDX en los archivos de autoría de **DFD (dfdx047)** y la atribución en la pantalla **Acerca de** (término adicional de la **Sección 7(b)** de la GPLv3 solo para la parte de DFD (dfdx047) — consulta [NOTICE](NOTICE)), acreditando a **DFD (dfdx047)** ([https://github.com/dfdx047/MinishCapHD2D](https://github.com/dfdx047/MinishCapHD2D)) junto con **Project Picori** (`999sian/tmc`) y todos los colaboradores upstream.
