@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 DFD (dfdx047)
+// Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 /*
  * port_hd2d.cpp — 6-Pass SDL3 SDL_GPU (Vulkan 1.1 / SPIR-V) HD-2D Remaster
  * Pipeline + Surface Renewal + Living Water/Lava + Cast Shadows + Native HD VFX.

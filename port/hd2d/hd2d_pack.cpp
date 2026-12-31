@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 DFD (dfdx047)
+// Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 /*
  * hd2d_pack.cpp — Portable SDL_IOFromFile + libpng loader for optional HD
  * Texture/Material Packs (`hd2d_packs/manifest.json`).

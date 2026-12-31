@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 DFD (dfdx047)
+// Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 /*
  * port_android_stubs.cpp — Clean zero-bloat stubs for desktop-only subsystems
  * pruned from the Android arm64-v8a build (Dear ImGui, TTS, PC A11y, Level

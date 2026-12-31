@@ -191,6 +191,10 @@ For Android source builds (NDK r28 + Java 17 + Gradle), see [DOCS/ANDROID_PORT.m
 
 ---
 
+## How to Credit
+
+If you fork, redistribute, or reuse code authored by **DFD (dfdx047)** from MinishCapHD2D, keep [LICENSE](LICENSE), [NOTICE](NOTICE), [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md), the copyright/SPDX headers in files authored by **DFD (dfdx047)**, and the attribution in the **About** screen (GPLv3 **Section 7(b)** additional term for DFD (dfdx047)'s contributions only — see [NOTICE](NOTICE)), crediting **DFD (dfdx047)** ([https://github.com/dfdx047/MinishCapHD2D](https://github.com/dfdx047/MinishCapHD2D)) alongside **Project Picori** (`999sian/tmc`) and all upstream contributors.
+
 ## Credits, Legal & License
 
 - **Upstream Native Port:** [Project Picori (`999sian/tmc`)](https://github.com/999sian/tmc)

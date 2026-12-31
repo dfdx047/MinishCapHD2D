@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 DFD (dfdx047)
+// Additional terms under GPLv3 Section 7(b) apply to DFD (dfdx047) contributions; see NOTICE.
+
 #pragma once
 /*
  * hd2d_diorama.h — 2.5D Diorama Renderer (3D perspective camera, closed extruded
